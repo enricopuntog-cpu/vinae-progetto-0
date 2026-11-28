@@ -39,7 +39,7 @@ update brain.orchestration_settings set max_pending_per_type = $limite;
 drop role if exists wi018_a, wi018_b, wi018_c;
 commit;
 SQL
-  rm -f -- "$out"/prima "$out"/seconda
+  rm -f -- "$out"/prima "$out"/seconda "$out"/barriera
   rmdir -- "$out"
   exit "$status"
 }
@@ -51,9 +51,9 @@ verifica() {
 }
 
 attendi_sessione() {
-  local nome=$1
+  local nome=$1 evento=${2:-PgSleep}
   for _ in $(seq 1 40); do
-    if [ "$(sql "select count(*) from pg_stat_activity where application_name='$nome' and wait_event='PgSleep'")" = "1" ]; then return; fi
+    if [ "$(sql "select count(*) from pg_stat_activity where application_name='$nome' and wait_event='$evento'")" = "1" ]; then return; fi
     sleep 0.05
   done
   echo "WI-018: sincronizzazione della sessione $nome fallita." >&2
@@ -138,11 +138,18 @@ ricerca() {
     set local request.jwt.claims='{\"role\":\"anon\"}';
     set local request.headers='{\"cf-connecting-ip\":\"$1\"}';
     select count(*) from public.vini_cerca('', 'Barolo');
-    select pg_sleep(${2:-0}); rollback;"
+    ${2:-select 1}; rollback;"
 }
-PGAPPNAME=wi018_prima_ricerca ricerca 203.0.113.181 4 >"$out/prima" 2>&1 &
+# La prima ricerca mantiene il posto fino a un segnale esplicito. Il proxy o
+# il runner possono impiegare più tempo senza invalidare il confronto.
+barriera="pg_advisory_xact_lock(hashtextextended('wi018:test:sincronizzazione', 0))"
+PGAPPNAME=wi018_fermo_ricerca sql "begin; set local statement_timeout='30s';
+  select $barriera; select pg_sleep(20); rollback;" >"$out/barriera" 2>&1 &
+fermo=$!
+attendi_sessione wi018_fermo_ricerca
+PGAPPNAME=wi018_prima_ricerca ricerca 203.0.113.181   "set local lock_timeout='20s'; set local statement_timeout='25s'; select $barriera" >"$out/prima" 2>&1 &
 prima=$!
-attendi_sessione wi018_prima_ricerca
+attendi_sessione wi018_prima_ricerca advisory
 esito_seconda=ok
 ricerca 203.0.113.181 >"$out/seconda" 2>&1 || esito_seconda=rifiutata
 if [ "$esito_seconda" = rifiutata ] && ! grep -q 'troppe_ricerche_in_corso' "$out/seconda"; then
@@ -150,7 +157,9 @@ if [ "$esito_seconda" = rifiutata ] && ! grep -q 'troppe_ricerche_in_corso' "$ou
 fi
 ricerca 203.0.113.182 >/dev/null
 verifica "un'altra origine usa il pool mentre il posto della prima è ancora occupato" \
-  "$(sql "select count(*) from pg_stat_activity where application_name='wi018_prima_ricerca' and wait_event='PgSleep'")" "1"
+  "$(sql "select count(*) from pg_stat_activity where application_name='wi018_prima_ricerca' and wait_event='advisory'")" "1"
+sql "select pg_cancel_backend(pid) from pg_stat_activity where application_name='wi018_fermo_ricerca'" >/dev/null
+wait "$fermo" || grep -q 'canceling statement due to user request' "$out/barriera"
 wait "$prima"
 ricerca 203.0.113.181 >/dev/null
 verifica "ai default la stessa origine viene rifiutata durante la contesa e riparte dopo il rilascio" \
