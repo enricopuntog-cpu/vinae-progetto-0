@@ -129,18 +129,22 @@ e bundle Git del checkpoint conservati per il seguito.
 Review indipendente richiesta sul solo delta funzionale, in particolare lock
 e limiti, ruolo delle porte DB, widget e policy CSP, uso delle foto e contratto
 legacy. Evidenze versionate nelle griglie e nei test collegati dal gate 12g.
-ACL e RLS Production sono rimaste come misurate. Prima di aprire una PR
-verificare o disabilitare nel percorso autorizzato il trigger automatico
-Supabase Preview. Il precedente #331 ha creato una Preview autorizzata
-separatamente. La documentazione Supabase aggiornata prevede anche il trigger
-alla creazione di un ramo se automatic branching è attivo. La configurazione
-effettiva del trigger per questa pubblicazione non è attestata. Push, PR, CI
-remota, merge e deploy WI-018 restano pendenti.
+ACL e RLS Production sono rimaste come misurate. La dashboard Supabase,
+letta via Computer Use, mostra deploy Production su `main`, automatic
+branching attivo e filtro «Supabase changes only» attivo. Una PR con
+questo delta è quindi idonea a creare una Preview. La documentazione
+include anche la creazione di un ramo GitHub nel comportamento automatico.
+Il checkpoint GitHub usa il solo tag `wi-018-checkpoint-20261128`, soggetto
+alle regole Git verificate per i tag. Le workflow di deploy e CI del
+repository rispondono a `main` o a pull request, e le integrazioni di deploy
+sono collegate a rami o PR. Il tag è un riferimento Git di revisione.
+Ramo remoto, PR, CI remota, merge e deploy WI-018 restano pendenti.
 [Changelog Supabase](https://supabase.com/changelog.md)
 [Integrazione GitHub](https://supabase.com/docs/guides/deployment/branching/github-integration)
+[Contesti Netlify](https://docs.netlify.com/deploy/deploy-overview/)
 
 Skill impiegate nel perimetro disponibile, Supabase, Supabase Postgres Best
-Practices e checklist Vinea di sicurezza, test e review. Usati il preflight di
+Practices, Computer Use e checklist Vinea di sicurezza, test e review. Usati il preflight di
 `vinea-task`, il profilo `vinea-architecture-mapper` e le regole di isolamento
 di `vinea-browser-qa` come riferimenti. I playbook esterni richiesti per
 test-driven development, debugging e verifica finale non erano presenti nelle
