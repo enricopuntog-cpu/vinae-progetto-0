@@ -111,6 +111,27 @@ verifica "la revoca concorrente alla presa invalida il lease e impedisce una nuo
   "$(head -n 1 "$out/prima") $(sql "select status || ' ' || (lease_token is null) from brain.tasks where id='$root_d'") $(sql "select count(*) from brain.claim_task_core('wi018_c',300)")" \
   "$root_d annullato true 0"
 
+# Entrambe le sessioni accodano più tipi. La prima tiene aperta la
+# transazione dopo il primo accodamento, la seconda procede in ordine inverso.
+PGAPPNAME=wi018_primo_tipo sql "begin;
+  select brain.enqueue_task('fixture.primo','Primo');
+  select pg_sleep(2);
+  select brain.enqueue_task('fixture.secondo','Secondo');
+  rollback;" >"$out/prima" 2>&1 &
+prima=$!
+attendi_sessione wi018_primo_tipo
+esito_seconda=ok
+sql "begin;
+  select brain.enqueue_task('fixture.secondo','Secondo');
+  select brain.enqueue_task('fixture.primo','Primo');
+  rollback;" >"$out/seconda" 2>&1 || esito_seconda=bloccata
+esito_prima=ok
+wait "$prima" || esito_prima=bloccata
+verifica "due transazioni multi-tipo in ordine opposto completano senza deadlock" "$esito_prima/$esito_seconda" "ok/ok"
+if [ "$esito_prima/$esito_seconda" != "ok/ok" ]; then
+  cat "$out/prima" "$out/seconda" >&2
+fi
+
 ricerca() {
   sql "begin;
     set local request.method='POST';
@@ -119,7 +140,7 @@ ricerca() {
     select count(*) from public.vini_cerca('', 'Barolo');
     select pg_sleep(${2:-0}); rollback;"
 }
-PGAPPNAME=wi018_prima_ricerca ricerca 203.0.113.181 2 >"$out/prima" 2>&1 &
+PGAPPNAME=wi018_prima_ricerca ricerca 203.0.113.181 4 >"$out/prima" 2>&1 &
 prima=$!
 attendi_sessione wi018_prima_ricerca
 esito_seconda=ok
