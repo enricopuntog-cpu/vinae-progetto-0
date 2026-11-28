@@ -75,6 +75,10 @@ Aprire soltanto ciò che serve al task:
   verification-before-completion, systematic-debugging per il runner e Computer Use per la dashboard in sola lettura.
 
   Dall'[audit WI-016](../docs/audits/WI-016-CONSOLIDATED-REVIEW.md) restano questi blocchi.
+  Il [checkpoint locale WI-018](../docs/audits/WI-018-SECURITY-ABUSE.md)
+  contiene le correzioni di concorrenza, le prove e la matrice dei gate
+  ancora aperti. La pulizia schedulata dei temporanei AI resta in WI-019
+  e l'efficienza della prenotazione economica resta in WI-020.
 
   1. Misurare la contesa dei contatori di ricerca, verificare il client precedente, coprire le API pubbliche dirette a Supabase e integrare CAPTCHA Auth, quote upload e validazione effettiva del contenuto.
   2. Provare derivazione da radici concorrenti e annullamento simultaneo dei task. Misurare l'efficienza economica della prenotazione AI conservativa. Verificare la pulizia dei temporanei AI a lotti e con lo scheduler. Attestare la disattivazione effettiva del legacy AI e l'assenza di credenziali operative prima di aprire il gateway.
