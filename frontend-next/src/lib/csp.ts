@@ -8,9 +8,12 @@ export function buildPageCsp(nonce: string, supabaseUrl?: string, development = 
   }
   const socket = new URL(api);
   socket.protocol = api.protocol === "https:" ? "wss:" : "ws:";
+  const turnstile = process.env.NEXT_PUBLIC_AUTH_TURNSTILE_SITE_KEY
+    ? " https://challenges.cloudflare.com"
+    : "";
   return [
     "default-src 'self'",
-    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' https://js.stripe.com${development ? " 'unsafe-eval'" : ""}`,
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' https://js.stripe.com${turnstile}${development ? " 'unsafe-eval'" : ""}`,
     "script-src-attr 'none'",
     // Radix, charts and React set inline styles. This does not allow scripts.
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
@@ -19,7 +22,7 @@ export function buildPageCsp(nonce: string, supabaseUrl?: string, development = 
     `connect-src 'self' ${api.origin} ${socket.origin} https://api.stripe.com${development ? " ws://localhost:* ws://127.0.0.1:*" : ""}`,
     "worker-src 'self' blob:",
     // Payment Element (VPM-015B5D): Stripe.js e le sue pagine di autenticazione.
-    "frame-src https://js.stripe.com https://hooks.stripe.com",
+    `frame-src https://js.stripe.com https://hooks.stripe.com${turnstile}`,
     "frame-ancestors 'none'",
     "base-uri 'self'",
     "form-action 'self'",

@@ -355,8 +355,14 @@ describe("riuso delle fotografie fra cantina e annunci", () => {
     // Un percorso di cantina dentro `listings.immagini` darebbe un URL
     // pubblico verso un oggetto che li' non esiste.
     const sorgente = azioni();
-    expect(sorgente).toInclude("destinationBucket: BUCKET_ANNUNCI");
-    expect(sorgente).toInclude(".from(BUCKET_CANTINA)");
+    const lettura = sorgente.indexOf(".from(BUCKET_CANTINA).download(origine)");
+    const validazione = sorgente.indexOf("await preparaUploadServer(privata, mime)");
+    const pubblicazione = sorgente.indexOf(".from(BUCKET_ANNUNCI).upload(destinazione, bytes");
+    expect(lettura).toBeGreaterThan(-1);
+    expect(validazione).toBeGreaterThan(lettura);
+    expect(pubblicazione).toBeGreaterThan(validazione);
+    expect(sorgente).toInclude("if (!bytes) continue");
+    expect(sorgente).toInclude("upsert: false");
   });
 
   it("non accetta percorsi dal client, ma solo l'id della bottiglia", () => {

@@ -46,6 +46,7 @@ configurazione Stripe di test non sono stati verificati nell'ambiente scelto.
 |---|---|---|
 | `NEXT_PUBLIC_SUPABASE_URL` | client/server | URL progetto Supabase. |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | client/server | Chiave publishable/anon soggetta a RLS. |
+| `NEXT_PUBLIC_AUTH_TURNSTILE_SITE_KEY` | client/server | Chiave pubblica del widget Auth. Vuota per default. Configurarla sul frontend prima di autorizzare la verifica nativa in Supabase Auth. Il segreto Turnstile risiede soltanto in Supabase Auth. |
 | `SUPABASE_SERVICE_ROLE_KEY` | solo server | Bypassa RLS; mai nel browser o nei log. |
 | `PAYMENTS_ENABLED` | solo server | Kill switch del checkout e del webhook. |
 | `NEXT_PUBLIC_PHASE_7_PAYMENTS_ENABLED` | client | Visibilità UI soltanto; non autorizza operazioni. |
@@ -705,16 +706,9 @@ con il provider di identità scelto.
 
 ### Provider AI
 
-| Variabile | Default | Descrizione |
-|---|---|---|
-| `AI_PROVIDER` | `disabled` | `disabled` oppure `openai`. |
-| `OPENAI_API_KEY` | vuota | Richiesta solo con `AI_PROVIDER=openai`. |
-| `OPENAI_MODEL` | `gpt-4.1-mini` | Modello configurabile senza cambiare il dominio. |
-| `AI_TIMEOUT_SECONDS` | `30` | Timeout massimo per una richiesta al provider. |
-| `AI_MAX_OUTPUT_TOKENS` | `800` | Limite massimo dell’output richiesto al provider. |
-
-Con `AI_PROVIDER=disabled` gli endpoint restano protetti e restituiscono un errore
-controllato; la suite automatica usa un provider fake iniettato.
+Il backend legacy costruisce sempre il provider disabilitato. La suite
+automatica usa un provider fake iniettato. L'unico percorso previsto per
+traffico verso un fornitore è il gateway delle Edge Function.
 
 ### Storico Sommelier
 
@@ -766,7 +760,6 @@ AUTH_JWT_ISSUER=https://identity.example.it/
 AUTH_JWT_AUDIENCE=vinea-api
 AUTH_ROLES_CLAIM=roles
 
-AI_PROVIDER=disabled
 ```
 
 Questo esempio non rende l’applicazione production-ready: restano necessarie le

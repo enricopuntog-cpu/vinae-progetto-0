@@ -2,6 +2,7 @@
 
 import { eUuidValido, fotoDirettaAmmessa } from "@/lib/listing/foto-riusabile";
 import { codiceErrore } from "@/lib/errore-per-log";
+import { MAX_BYTE_FOTO_VINO, preparaUploadServer } from "@/lib/images/prepara-upload-server";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { BUCKET_CANTINA } from "@/services/cellar-service";
 import { BUCKET_ANNUNCI } from "@/services/listing-service";
@@ -37,7 +38,7 @@ const ESTENSIONI: Record<string, string> = {
 };
 
 /** Deve restare allineato con `file_size_limit` di entrambi i bucket. */
-const DIMENSIONE_MASSIMA = 5 * 1024 * 1024;
+const DIMENSIONE_MASSIMA = MAX_BYTE_FOTO_VINO;
 
 export type UsoFoto = "annuncio" | "cantina";
 export type UploadFirmato = { bucket: string; percorso: string; token: string };
@@ -119,10 +120,9 @@ export type RiusoDaCantina = {
  * file scelti da lui — la stessa ragione per cui `firmaUploadFoto` costruisce
  * il percorso qui invece di accettarlo.
  *
- * La copia gira con la sessione dell'utente, quindi passa da entrambe le
- * policy: `cantina_select_propria_cartella` sull'origine e
- * `annunci_insert_propria_cartella` sulla destinazione. Il percorso nuovo
- * comincia con il suo id, com'è richiesto da tutte e due.
+ * La sessione dell'utente passa da entrambe le policy Storage. Il server
+ * decodifica la foto privata e carica i soli byte ricodificati in un nuovo
+ * percorso. Eventuali sostituzioni del file privato non cambiano quei byte.
  */
 export async function riusaFotoDellaBottiglia(
   bottleUnitId: string,
@@ -169,18 +169,27 @@ export async function riusaFotoDellaBottiglia(
     }
 
     const estensione = origine.split(".").pop()?.toLowerCase();
-    if (!estensione || !Object.values(ESTENSIONI).includes(estensione)) continue;
+    const mime = Object.entries(ESTENSIONI).find(([, valore]) => valore === estensione)?.[0];
+    if (!mime) continue;
+
+    const { data: privata, error: erroreLettura } = await client.storage.from(BUCKET_CANTINA).download(origine);
+    if (erroreLettura || !privata) {
+      console.error("[vendi] lettura foto privata fallita:", codiceErrore(erroreLettura));
+      continue;
+    }
+    const bytes = await preparaUploadServer(privata, mime);
+    if (!bytes) continue;
 
     const destinazione = `${uid}/${crypto.randomUUID()}.${estensione}`;
-    const { error } = await client.storage
-      .from(BUCKET_CANTINA)
-      .copy(origine, destinazione, { destinationBucket: BUCKET_ANNUNCI });
-
+    const { error } = await client.storage.from(BUCKET_ANNUNCI).upload(destinazione, bytes, {
+      contentType: mime,
+      upsert: false,
+    });
     if (error) {
       // Una foto che non si copia non ferma le altre: il venditore ne trova
       // qualcuna di meno e può aggiungerne, che è molto meglio di uno step
       // vuoto senza spiegazione.
-      console.error(`[vendi] copia foto ${origine} fallita:`, codiceErrore(error));
+      console.error("[vendi] pubblicazione foto riusata fallita:", codiceErrore(error));
       continue;
     }
 

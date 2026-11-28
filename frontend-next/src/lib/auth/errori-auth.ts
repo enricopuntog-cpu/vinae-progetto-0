@@ -28,6 +28,7 @@ export const CODICI_ERRORE_AUTH = [
   "credenziali-non-valide",
   "email-non-valida",
   "troppi-tentativi",
+  "verifica-anti-bot-non-riuscita",
   "magic-link-non-inviato",
   "oauth-annullato",
   "oauth-rifiutato",
@@ -93,6 +94,7 @@ export const MESSAGGI_ERRORE_AUTH: Record<CodiceErroreAuth, string> = {
   "credenziali-non-valide": "Email o password non corrette. Controlla i dati e riprova.",
   "email-non-valida": "L'indirizzo email non sembra valido. Correggilo e riprova.",
   "troppi-tentativi": "Troppi tentativi ravvicinati. Attendi qualche minuto e riprova.",
+  "verifica-anti-bot-non-riuscita": "La verifica di sicurezza non è riuscita. Riprova per continuare.",
   "magic-link-non-inviato":
     "Non è stato possibile inviare il link di accesso. Riprova fra qualche istante.",
   "oauth-annullato": "Accesso annullato prima di completarlo. Puoi riprovare quando vuoi.",
