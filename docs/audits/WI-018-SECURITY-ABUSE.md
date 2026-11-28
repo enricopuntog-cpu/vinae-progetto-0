@@ -1,6 +1,148 @@
 # WI-018 — Sicurezza e protezione dagli abusi
 
-## Esito del 28 novembre 2026
+## Continuazione BUILD del 28 novembre 2026
+
+**BUILD verificato in locale. Candidato per review indipendente. Attivazioni OFF.**
+
+Delta funzionale del secondo BUILD su `codex/wi-018-security-abuse`:
+`b9cc18e` per Brain, `b2a2921` per Storage e `5c9cc13` per Auth. SHA di codice e test `438f84b0a38294aff3207ab98b5903e856536af8`. Base del lavoro
+`f99047a510149e62f54c0aed2dcf39e1981ce354`. La migration del primo checkpoint
+`20261202100000` è rimasta congelata. Le due migration additive sono
+`20261202110000_wi_018_media_pubblici.sql` e
+`20261202120000_wi_018_brain_ordine_lock.sql`.
+
+| Superficie | Enforcement e consumer | Evidenza e limite |
+| --- | --- | --- |
+| Ricezione Annunci e Partner | Le Server Actions risolvono il titolare con `auth.getUser`. Solo il server firma una chiave nel bucket privato `media-pubblici-ingresso`. Il database consente la scrittura solo durante la prenotazione. Il client usa la stessa API Storage firmata, con destinazione privata e conferma server successiva. | HTTP Storage locale 8/8 con token emesso prima del cutover. Inclusi upload diretti, nuova firma pubblica, download firmato e accesso cross-user al privato, replay, sostituzione e rilascio. |
+| Decodifica e quota | Limite per titolare/bucket in transazione, un claim di decodifica per titolare, quattro globali e uno per processo. Il server riusa Sharp e il validatore strutturale, controlla i byte, mantiene i formati e ricodifica senza EXIF. | Quattro test del servizio con Sharp effettivo. Il caso di ultimo posto concorrente ammette una richiesta. Prova SQL sui limiti cumulativi per bucket 2/2. |
+| Pubblicazione, associazione e rimozione | Policy restrittive per anon e authenticated più guardia sui metadati Storage per le capacità già emesse. Solo i byte ricodificati vengono inviati alla destinazione pubblica e la stessa transazione Storage registra ID e versione. I trigger delle tabelle rifiutano le nuove associazioni senza corrispondenza di proprietà, bucket, oggetto e versione. La rimozione passa dalla stessa riga bloccata e richiede assenza di riferimenti. | Logistica 49/49, Partner 31/31, incluso WebP storico non associabile. Annunci, foto confezione, editor venditore, riuso da Cantina e servizio Partner riusano la stessa porta. La prova di pubblicazione incerta riconcilia l'esito dal database. |
+| Media storici e client cached | Visibilità e URL pubblici storici conservati. I riferimenti già presenti restano nella loro riga come dati storici. La Cantina privata conserva la firma esistente e riusa il percorso validato soltanto per la copia pubblica. | Il GET di un oggetto anteriore resta 200. La sostituzione è respinta. Le altre superfici pubbliche sono `avatar-profili` e `club-covers`, con scritture proprie e fuori dalle nuove associazioni Annunci/Partner. Zero oggetti in entrambi al momento della lettura. |
+| Origine Data API e ricerca | `public_listings`, viste SEO e letture STABLE Partner restano pubbliche. Tabelle private e colonne riservate restano protette da grant/RLS. `vini_cerca` usa la porta protetta POST. | GET/HEAD loopback rispettivamente 200 su proiezione pubblica, 401 su `wines.creato_da` e 405 sulla RPC di ricerca. Production conferma gli ACL della colonna e la volatilità delle firme. Le letture pubbliche legittime restano fuori dal contatore scrivente. Due sessioni con origine attestata comune condividono una sola ammissione e la UI gestisce il 429. La frequenza di rifiuto per utenti dietro un NAT reale resta da misurare. |
+| Brain | Lock dell'ammissione comune prima dell'operazione e della riga lease. Il conteggio rimane per tipo. Firme, ruoli, retry e deduplica invariati. | RED `deadlock detected` con due transazioni multi-tipo in ordine opposto. La stessa prova termina dopo il delta. Griglia WI-018 6/6 con sessioni sincronizzate. Il delta serializza ammissione e revoca anche per tipi diversi. |
+| Auth | Turnstile predisposto nel primo checkpoint e spento nel servizio hosted. Policy CSP enforcing del candidato con nonce, script e frame del provider consentiti. | Chromium conferma annullamento con Escape, callback di scadenza e blocco rete. Nessuna chiamata Auth nei tre casi. I test ufficiali hanno rilevato il rifiuto di ready() con lo script dinamico. Dopo il fix, Chromium ha osservato due frame e il passaggio di un token sintetico alla richiesta Auth intercettata. Sul servizio Auth isolato, verifica OTP 30 richieste poi 429, identità distinta 403. Configurazione hosted invariata. |
+| Legacy FastAPI | Il candidato usa soltanto il provider disabilitato. | Nessun deployment FastAPI identificato nell'inventario GitHub. Il deploy Netlify verificato è del frontend Next.js. Manca un'attestazione del runtime legacy, o della disattivazione del suo accesso al fornitore. Gate AI chiuso. |
+
+### Verifiche locali del delta
+
+- Gate database 12g coperto in due segmenti sullo stack di 155 migration.
+  Il prefisso Windows è passato fino al test del worker a eccezione
+  dell'arresto SIGTERM, uscito 143 nel runner Windows. Ripresa Linux dallo
+  stesso controllo, 41/41 per processi e concorrenza WI-016, senza rieseguire
+  il prefisso. Dalla ripresa alla fine, green, 177/177 controlli E2E finali
+  e zero residui nella griglia. Log per review nel riepilogo
+  `WI-018-completion-verifiche.txt`. Il repository mantiene intatte le
+  asserzioni del gate. La prova WI-018 di ricerca usa una barriera fra
+  sessioni per tenere occupato il posto durante la verifica.
+
+- Frontend Next.js, 4.213/4.213 test, TypeScript e build verdi, lint con
+  cinque avvisi preesistenti e zero errori. Soglia CI portata a 4.197.
+  Regressione Auth 5/6 RED e 6/6 GREEN. Il bundle usa una sitekey pubblica
+  di test esclusivamente nel banco. Il test browser ha controllato la
+  presenza del token, senza registrarne il valore. Il servizio nativo
+  aveva già accettato e rifiutato i casi sintetici nel primo checkpoint.
+- Chromium ha navigato Accedi, Registrati, Vendi, Cantina e Partner sui
+  due bundle, 10/10. Nel candidato, un JPEG caricato da Vendi ha
+  attraversato l'ingresso privato. Sul bundle precedente ricostruito
+  dalla base WI-017 tramite Webpack, con la stessa API locale, la Cantina dell'utente è
+  rimasta leggibile e il vecchio upload pubblico ha dato un rifiuto
+  visibile. Il test Partner autenticato ha verificato il rifiuto della
+  scrittura precedente e, nel candidato, ingresso privato, WebP pubblicato
+  e vetrina salvata. Per una scheda con asset cached sul deploy resta da misurare
+  la finestra di aggiornamento effettiva.
+- Il test Auth di rate limit ha usato un'identità fissa nel proxy
+  locale di prova, come richiesto dal middleware di GoTrue 2.196.0.
+  Un conteggio con quella porta senza header non misurava il limite.
+  Il test non attesta il comportamento della rete hosted.
+- Backend FastAPI invariato rispetto all'albero verificato del primo
+  checkpoint, 37 test erano verdi con Ruff e compileall.
+  [Integrazione widget Cloudflare](https://developers.cloudflare.com/turnstile/get-started/client-side-rendering/)
+  [GoTrue rate limit middleware](https://github.com/supabase/auth/blob/v2.196.0/internal/api/middleware.go)
+
+### Soglie da approvare prima del rilascio
+
+- Annunci, 5 MiB a file JPEG/PNG/WebP/AVIF, 120 oggetti e 300 MiB per
+  titolare. Vetrina, WebP 2 MiB, 24 oggetti e 24 MiB per titolare. I limiti
+  per file conservano quelli dei bucket; quelli cumulativi sono nuovi.
+- Due prenotazioni in corso per titolare, 64 globali, cinque minuti di
+  ricezione. Una convalida per titolare, quattro globali, 90 secondi di lease e
+  timeout Sharp di 5 secondi. Restano il limite di 40 MP, lato 12.000 e un
+  frame del validatore del primo checkpoint. Le quote cumulative sono
+  configurabili nella tabella privata. Il tempo di upload può richiedere
+  un nuovo invio su connessioni inferiori a circa 140 kbit/s a 5 MiB.
+- Recovery su richiesta in lotti di 12. Rilascio della prenotazione alla
+  scadenza e smaltimento degli ingressi a nuove richieste. Gli oggetti nuovi
+  pubblicati senza associazione diventano candidati alla rimozione dopo
+  24 ore. Con traffico assente serve avviare il recupero controllato.
+- Il bucket privato aggiunge una copia temporanea. A quota piena, 64
+  prenotazioni da 5 MiB possono impegnare fino a 320 MiB simultanei di ingresso
+  utile. Un caricamento tipico usa due richieste applicative e trasferimenti
+  Storage per ricezione, lettura server, pubblicazione e pulizia. La
+  ricezione diretta rispetta 5 MiB con il limite binario delle richieste
+  buffered Netlify. Impatto su traffico e costi reali ancora da misurare.
+  [Limiti Netlify Functions](https://docs.netlify.com/build/functions/configuration/)
+  [Signed upload Supabase](https://supabase.com/docs/reference/javascript/file-buckets-createsigneduploadurl)
+
+### Cutover e ripristino
+
+1. Prima della finestra verificare che la chiave server già prevista dal
+   progetto sia configurata per il frontend di destinazione, senza leggere o
+   esporre il valore. Provare il percorso sicuro e il comportamento delle
+   capacità storiche sullo Storage equivalente alla release hosted.
+2. Coordinare il passaggio dello schema e del bundle. Se non sono attivabili
+   insieme, mantenere sospesi i nuovi upload pubblici per la durata del
+   passaggio. Lasciare disponibili le letture e gli URL storici. Far
+   aggiornare le pagine cached. Gli upload del bundle precedente verso i due
+   bucket pubblici vengono respinti e i loro token non ottengono una finestra
+   speciale. Storage documenta una validità nominale di due ore delle firme.
+3. In caso di regressione, mantenere le policy restrittive e sospendere le
+   nuove scritture interessate. Le porte di prenotazione e di inizio verifica
+   possono essere sospese con una revoca circoscritta a `service_role`.
+   Riparare in avanti i metadati o il server,
+   preservando gli oggetti e i manifest esistenti. L'enforcement dei
+   metadati è stato provato con Storage 1.72.1 locale, compreso il test
+   transazionale del provider con versione provvisoria. Una versione
+   hosted differente deve superare la stessa prova prima del cutover.
+   [Storage RLS](https://supabase.com/docs/guides/storage/security/access-control)
+   [Codice Storage v1.72.1](https://github.com/supabase/storage/blob/v1.72.1/src/storage/uploader.ts)
+
+### Review e rilascio
+
+Review indipendente sul solo delta ad alto rischio. Verificare la frontiera
+fra signer e pubblicatore, la chiave server, le condizioni della guardia
+Storage, il lock di associazione e rimozione, il nuovo ordine Brain e i limiti
+riportati per i bundle. Sono disponibili le due migration additive, le
+griglie, l'harness HTTP e i commit. Le verifiche BUILD sono evidenze di
+implementazione. Il mandato mantiene obbligatoria la review indipendente.
+
+Production in sola lettura. Ledger 152 e ultima migration `20261201151000`,
+solo ramo `main`. Netlify READY `6b0ac0a2b233b94bb8a98f29` sul merge WI-017.
+Nessuna nuova Preview, deploy o spesa attribuibile al BUILD. Nessuna
+attivazione. Banco e runner locali rimossi, zero container e volumi WI-018 e nessun server Next di test in ascolto. Le evidenze sono conservate insieme al checkpoint. Soglie e cutover Storage, policy di rete sull'origine,
+configurazione Turnstile e relativo gate di attivazione, eventuale Preview
+e attestazione del runtime legacy restano decisioni da coordinare. WI-019
+mantiene la verifica della pulizia a lotti dei temporanei AI. WI-020 mantiene
+la verifica dell'efficienza della riserva economica.
+
+Il percorso di pubblicazione usa il tag `wi-018-completion-20261128`, senza
+aprire branch remoto o PR che possano avviare la Preview. Il tag storico
+rimane immutato. Per le verifiche hosted, l'alternativa a consumo zero
+rimane un ambiente isolato equivalente già autorizzato. Se la review
+richiede una nuova Preview, chiedere autorizzazione per un solo ramo
+Micro con fixture sintetiche, spegnimento e verifica entro un'ora.
+Stima compute 0,01344 USD per un'ora, più eventuale uso di disco,
+traffico e Storage. Il limite di spesa complessivo resta da concordare.
+[Costi Supabase Branching](https://supabase.com/docs/guides/platform/manage-your-usage/branching)
+
+Skill utilizzate come istruzioni o checklist: Supabase, Supabase Postgres
+Best Practices, vinea-task per il preflight, profilo
+vinea-architecture-mapper, vinea-security, vinea-test, vinea-browser-qa e
+vinea-review. I playbook esterni TDD, systematic-debugging e
+verification-before-completion non erano disponibili nel worktree; applicate
+prove RED/GREEN e diagnosi delimitate. Runtime Codex basato su GPT-6;
+variante ed effort effettivi non esposti. Nessun cambio modello o subagente.
+
+
+## Primo checkpoint del 28 novembre 2026
 
 **Candidato parziale, attivazioni spente, rilascio sospeso.** Base verificata
 `29ecc6c5dfc0600ac6c86357d753b3afa6b67e6a`, PR #331 e #332 mergiate.
