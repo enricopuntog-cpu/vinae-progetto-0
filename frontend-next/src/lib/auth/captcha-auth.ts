@@ -2,7 +2,6 @@ const SCRIPT_TURNSTILE = "https://challenges.cloudflare.com/turnstile/v0/api.js?
 const SCADENZA_MS = 120_000;
 
 type Turnstile = {
-  ready(callback: () => void): void;
   render(contenitore: HTMLElement, opzioni: {
     sitekey: string;
     "response-field": false;
@@ -70,25 +69,21 @@ export async function richiediCaptchaAuth(sitekey = process.env.NEXT_PUBLIC_AUTH
     }
 
     function monta() {
+      if (conclusa) return;
       const api = turnstile();
       if (!api) return termina();
       try {
-        api.ready(() => {
-          if (conclusa) return;
-          try {
-            widget = api.render(contenitore, {
-              sitekey: chiave,
-              "response-field": false,
-              callback: (token) => termina(token),
-              "error-callback": () => termina(),
-              "expired-callback": () => termina(),
-              "timeout-callback": () => termina(),
-            });
-            if (conclusa) api.remove(widget);
-          } catch {
-            termina();
-          }
+        // Il listener load è già la barriera. Il provider rifiuta ready()
+        // quando il browser ha caricato lo script dinamico come asincrono.
+        widget = api.render(contenitore, {
+          sitekey: chiave,
+          "response-field": false,
+          callback: (token) => termina(token),
+          "error-callback": () => termina(),
+          "expired-callback": () => termina(),
+          "timeout-callback": () => termina(),
         });
+        if (conclusa) api.remove(widget);
       } catch {
         termina();
       }

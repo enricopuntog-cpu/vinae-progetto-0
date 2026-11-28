@@ -79,6 +79,18 @@ describe("Turnstile per Supabase Auth", () => {
     expect(rimuovi).toHaveBeenCalledTimes(invii.length);
   });
 
+  it("rende il widget dopo il caricamento senza usare ready su uno script asincrono", async () => {
+    Object.assign(window, { turnstile: {
+      ready: () => { throw new Error("ready non disponibile per script asincrono"); },
+      render: (_elemento: HTMLElement, callback: CallbackWidget) => {
+        callback.callback("token-fixture");
+        return "fixture";
+      },
+      remove: rimuovi,
+    } });
+    expect(await richiediCaptchaAuth("chiave-fixture")).toEqual({ ok: true, token: "token-fixture" });
+  });
+
   it("chiude su scadenza e annulla l'invio al provider", async () => {
     process.env[nomeChiave] = "chiave-fixture";
     widgetFinto();
