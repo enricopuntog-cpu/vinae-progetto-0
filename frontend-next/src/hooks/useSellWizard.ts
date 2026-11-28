@@ -5,6 +5,7 @@ import { messaggioEsitoProposta, origineConsenso, proposteDisponibiliPerNuovoVin
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { firmaUploadFoto, riusaFotoDellaBottiglia } from "@/app/vendi/actions";
+import { caricaMediaPubblico } from "@/lib/images/carica-media-pubblico";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { createCellarService } from "@/services/cellar-service";
 import { createListingService } from "@/services/listing-service";
@@ -646,27 +647,30 @@ export function useSellWizard({
 
     setFotoInCorso(true);
     try {
-      const firma = await firmaUploadFoto(
-        file.type,
-        file.size,
-        daCantina ? "annuncio" : "cantina",
-      );
-      if (!firma.ok) {
-        toast.error(firma.error);
-        return false;
+      let percorso: string;
+      if (daCantina) {
+        const caricata = await caricaMediaPubblico(client, "annunci", file);
+        if (!caricata.ok) {
+          toast.error(caricata.error);
+          return false;
+        }
+        percorso = caricata.data;
+      } else {
+        const firma = await firmaUploadFoto(file.type, file.size, "cantina");
+        if (!firma.ok) {
+          toast.error(firma.error);
+          return false;
+        }
+        const { error } = await client.storage.from(firma.data.bucket)
+          .uploadToSignedUrl(firma.data.percorso, firma.data.token, file);
+        if (error) {
+          console.error("[vendi] upload privato fallito:", codiceErrore(error));
+          toast.error("Caricamento non riuscito. Riprova.");
+          return false;
+        }
+        percorso = firma.data.percorso;
       }
-
-      const { error } = await client.storage
-        .from(firma.data.bucket)
-        .uploadToSignedUrl(firma.data.percorso, firma.data.token, file);
-
-      if (error) {
-        console.error("[vendi] upload fallito:", codiceErrore(error));
-        toast.error("Caricamento non riuscito. Riprova.");
-        return false;
-      }
-
-      setFoto((f) => [...f, { percorso: firma.data.percorso, anteprima: URL.createObjectURL(file) }]);
+      setFoto((f) => [...f, { percorso, anteprima: URL.createObjectURL(file) }]);
       toast.success("Fotografia caricata");
       return true;
     } finally {
@@ -712,14 +716,7 @@ export function useSellWizard({
     }
   }, []);
 
-  /**
-   * Carica una fotografia della confezione originale.
-   *
-   * Stessa porta delle fotografie della bottiglia — `firmaUploadFoto` decide
-   * percorso e token, il bucket `annunci` e i suoi limiti restano quelli — con
-   * due differenze: l'uso è sempre `"annuncio"` perché queste immagini sono
-   * pubbliche quanto l'annuncio, e l'esito finisce in `fotoConfezione`.
-   */
+  /** Le fotografie della confezione usano la stessa validazione delle foto pubbliche. */
   const caricaFotoConfezione = useCallback(async (file: File) => {
     const client = getSupabaseClient();
     if (!client) {
@@ -736,27 +733,14 @@ export function useSellWizard({
 
     setFotoConfezioneInCorso(true);
     try {
-      const firma = await firmaUploadFoto(file.type, file.size, "annuncio");
-      if (!firma.ok) {
-        toast.error(firma.error);
+      const caricata = await caricaMediaPubblico(client, "annunci", file);
+      if (!caricata.ok) {
+        toast.error(caricata.error);
         return;
       }
-
-      const { error } = await client.storage
-        .from(firma.data.bucket)
-        .uploadToSignedUrl(firma.data.percorso, firma.data.token, file);
-
-      if (error) {
-        // Un caricamento fallito non tocca quelle già caricate: l'array
-        // cresce solo in caso di successo.
-        console.error("[vendi] upload confezione fallito:", codiceErrore(error));
-        toast.error("Caricamento non riuscito. Riprova.");
-        return;
-      }
-
       setFotoConfezione((f) => [
         ...f,
-        { percorso: firma.data.percorso, anteprima: URL.createObjectURL(file) },
+        { percorso: caricata.data, anteprima: URL.createObjectURL(file) },
       ]);
       toast.success("Fotografia caricata");
     } finally {

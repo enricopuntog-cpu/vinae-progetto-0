@@ -103,7 +103,7 @@ describe("il passo Consegna del wizard", () => {
   it("carica le fotografie della confezione dalla porta del bucket annunci", () => {
     // Stessa firma, stesso bucket, stessi limiti di `actions.ts`: nessuna
     // seconda strada verso lo Storage.
-    expect(hook).toInclude('firmaUploadFoto(file.type, file.size, "annuncio")');
+    expect(hook).toInclude('caricaMediaPubblico(client, "annunci", file)');
     expect(hook).toInclude("uploadToSignedUrl");
     expect(hook).not.toMatch(/from\(["']annunci["']\)|createBucket|\.storage\.from\(["'](?!annunci)/);
   });

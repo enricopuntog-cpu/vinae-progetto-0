@@ -145,13 +145,14 @@ describe("editor fotografico del proprietario", () => {
     expect(sorgente).not.toInclude("anteprima: percorsiFoto");
   });
 
-  it("firma e carica soltanto nel bucket pubblico annunci", () => {
+  it("pubblica nel bucket annunci attraverso la validazione server", () => {
     const sorgente = proprietario();
+    const ponte = senzaCommenti(leggi("src/lib/images/carica-media-pubblico.ts"));
 
-    expect(sorgente).toInclude('firmaUploadFoto(file.type, file.size, "annuncio")');
-    expect(sorgente).toInclude("firma.data.bucket !== BUCKET_ANNUNCI");
-    expect(sorgente).toInclude(".from(BUCKET_ANNUNCI)");
-    expect(sorgente).toInclude(".uploadToSignedUrl(");
+    expect(sorgente).toInclude("caricaMediaPubblico(client, BUCKET_ANNUNCI, file)");
+    expect(sorgente).not.toInclude(".uploadToSignedUrl(");
+    expect(ponte).toInclude(".from(ingresso).uploadToSignedUrl(");
+    expect(ponte).toInclude("confermaIngressoMedia(bucket, firma.data.percorso)");
   });
 
   it("fa convergere tutte le chiusure sulla pulizia dei soli upload di sessione", () => {
@@ -355,14 +356,14 @@ describe("riuso delle fotografie fra cantina e annunci", () => {
     // Un percorso di cantina dentro `listings.immagini` darebbe un URL
     // pubblico verso un oggetto che li' non esiste.
     const sorgente = azioni();
-    const lettura = sorgente.indexOf(".from(BUCKET_CANTINA).download(origine)");
-    const validazione = sorgente.indexOf("await preparaUploadServer(privata, mime)");
-    const pubblicazione = sorgente.indexOf(".from(BUCKET_ANNUNCI).upload(destinazione, bytes");
-    expect(lettura).toBeGreaterThan(-1);
-    expect(validazione).toBeGreaterThan(lettura);
+    const servizio = senzaCommenti(leggi("src/lib/images/media-pubblici-server.ts"));
+    expect(sorgente).toInclude(".from(BUCKET_CANTINA).download(origine)");
+    expect(sorgente).toInclude("pubblicaMedia(media, uid, BUCKET_ANNUNCI, percorso, async () =>");
+    const validazione = servizio.indexOf("await preparaUploadServer(file, data.mime");
+    const pubblicazione = servizio.indexOf(".from(bucket).upload(percorso, bytes");
+    expect(validazione).toBeGreaterThan(-1);
     expect(pubblicazione).toBeGreaterThan(validazione);
-    expect(sorgente).toInclude("if (!bytes) continue");
-    expect(sorgente).toInclude("upsert: false");
+    expect(servizio).toInclude("upsert: false");
   });
 
   it("non accetta percorsi dal client, ma solo l'id della bottiglia", () => {
@@ -376,7 +377,7 @@ describe("riuso delle fotografie fra cantina e annunci", () => {
   it("costruisce il percorso di destinazione dall'utente della sessione", () => {
     const sorgente = azioni();
     expect(sorgente).toInclude("const uid = utente.user.id;");
-    expect(sorgente).toMatch(/\$\{uid\}\/\$\{crypto\.randomUUID\(\)\}/);
+    expect(sorgente).toInclude("media, uid, BUCKET_ANNUNCI, null, crypto.randomUUID(), mime");
   });
 
   it("chiede conferma del prezzo ereditato invece di applicarlo in silenzio", () => {

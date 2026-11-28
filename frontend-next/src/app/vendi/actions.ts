@@ -1,33 +1,13 @@
 "use server";
 
-import { eUuidValido, fotoDirettaAmmessa } from "@/lib/listing/foto-riusabile";
+import { eUuidValido } from "@/lib/listing/foto-riusabile";
 import { codiceErrore } from "@/lib/errore-per-log";
-import { MAX_BYTE_FOTO_VINO, preparaUploadServer } from "@/lib/images/prepara-upload-server";
+import { MAX_BYTE_FOTO_VINO } from "@/lib/images/prepara-upload-server";
+import { clientMediaPubblici, prenotaMediaPubblico, pubblicaMedia } from "@/lib/images/media-pubblici-server";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { BUCKET_CANTINA } from "@/services/cellar-service";
 import { BUCKET_ANNUNCI } from "@/services/listing-service";
 import type { Result } from "@/services/types";
-
-/**
- * Firma di un upload verso il bucket pubblico `annunci` o quello privato
- * `cantina`, scelto dal percorso già deciso nel wizard.
- *
- * PERCHÉ IL PERCORSO LO SCEGLIE IL SERVER. Il browser manda solo tipo e
- * dimensione del file; il percorso `<uid>/<uuid>.<estensione>` lo costruisce
- * questa funzione, dopo aver letto chi è l'utente dalla sessione. Un client che
- * proponesse il proprio percorso potrebbe tentare di scrivere nella cartella di
- * qualcun altro, o di sovrascrivere una foto esistente indovinandone il nome.
- *
- * Le policy dei due bucket ricontrollano comunque che la prima cartella del
- * percorso sia l'id di chi scrive: questa funzione è comoda, la policy è la
- * garanzia. Anche i limiti di tipo e dimensione sono doppi — qui per dare un
- * messaggio sensato, e su
- * `storage.buckets` (allowed_mime_types, file_size_limit) perché è lì che
- * vengono applicati davvero, anche a chi salta del tutto l'interfaccia.
- *
- * Le Server Function sono raggiungibili con una POST diretta, non solo dalla
- * UI: l'autorizzazione va verificata qui dentro, ed è la prima cosa che fa.
- */
 
 /** Deve restare allineato con `allowed_mime_types` di entrambi i bucket. */
 const ESTENSIONI: Record<string, string> = {
@@ -48,6 +28,10 @@ export async function firmaUploadFoto(
   dimensione: number,
   uso: UsoFoto,
 ): Promise<Result<UploadFirmato>> {
+  // Il vecchio bundle può ancora caricare in Cantina, che resta privata.
+  if (uso !== "cantina") {
+    return { ok: false, error: "Aggiorna la pagina per caricare fotografie pubbliche." };
+  }
   const client = await getSupabaseServerClient();
   if (!client) {
     return { ok: false, error: "Connessione a Supabase non configurata." };
@@ -67,7 +51,7 @@ export async function firmaUploadFoto(
   }
 
   const percorso = `${utente.user.id}/${crypto.randomUUID()}.${estensione}`;
-  const bucket = uso === "annuncio" ? BUCKET_ANNUNCI : BUCKET_CANTINA;
+  const bucket = BUCKET_CANTINA;
 
   const { data, error } = await client.storage
     .from(bucket)
@@ -101,28 +85,9 @@ export type RiusoDaCantina = {
 };
 
 /**
- * Le fotografie della bottiglia, copiate dal bucket privato `cantina` a quello
- * pubblico `annunci`, più il prezzo dell'ultimo annuncio.
- *
- * PERCHÉ SI COPIA E NON SI REFERENZIA. `cantina` è privato e si legge solo con
- * un URL firmato a scadenza; `annunci` è pubblico e `listings.immagini` viene
- * ricomposto in URL pubblico da `urlImmagine()`. Mettere un percorso di
- * `cantina` dentro `listings.immagini` produrrebbe un URL pubblico verso un
- * oggetto che in quel bucket non esiste: un'immagine rotta per chi compra. E
- * puntare l'annuncio pubblico al file privato non è comunque una scelta
- * disponibile — sarebbe pubblicare il contenuto della cantina di qualcuno per
- * il fatto di averlo messo in vendita una volta. Copiare lascia l'originale
- * privato dov'è, e mette in vendita una copia.
- *
- * PERCHÉ IL CLIENT NON MANDA I PERCORSI. Riceve solo l'id della bottiglia: i
- * percorsi li legge il server da `bottle_units.immagini`, e la RLS decide se
- * quella riga è sua. Un client che proponesse i percorsi chiederebbe di copiare
- * file scelti da lui — la stessa ragione per cui `firmaUploadFoto` costruisce
- * il percorso qui invece di accettarlo.
- *
- * La sessione dell'utente passa da entrambe le policy Storage. Il server
- * decodifica la foto privata e carica i soli byte ricodificati in un nuovo
- * percorso. Eventuali sostituzioni del file privato non cambiano quei byte.
+ * Legge solo foto della bottiglia visibile al proprietario tramite le sue RLS.
+ * La copia pubblica è prenotata e ricodificata, come un nuovo caricamento;
+ * l'originale rimane nella Cantina privata.
  */
 export async function riusaFotoDellaBottiglia(
   bottleUnitId: string,
@@ -157,43 +122,24 @@ export async function riusaFotoDellaBottiglia(
   const percorsiCantina = (bottiglia.immagini as string[] | null) ?? [];
 
   const foto: FotoRiusata[] = [];
-  for (const origine of percorsiCantina) {
-    // Le illustrazioni dei dati di prova (`/images/...`) non stanno in nessun
-    // bucket: si passano così come sono, che è già ciò che `urlImmagine()` fa
-    // con loro. Ogni altro indirizzo assoluto si scarta.
-    if (origine.startsWith("/") || /^[a-z][a-z0-9+.-]*:/i.test(origine)) {
-      if (fotoDirettaAmmessa(origine, process.env.NEXT_PUBLIC_SUPABASE_URL)) {
-        foto.push({ percorso: origine, anteprima: origine });
-      }
-      continue;
-    }
-
+  const media = clientMediaPubblici();
+  for (const origine of media ? percorsiCantina.slice(0, 6) : []) {
+    if (!origine.startsWith(`${uid}/`)) continue;
     const estensione = origine.split(".").pop()?.toLowerCase();
     const mime = Object.entries(ESTENSIONI).find(([, valore]) => valore === estensione)?.[0];
-    if (!mime) continue;
+    if (!mime || !media) continue;
 
-    const { data: privata, error: erroreLettura } = await client.storage.from(BUCKET_CANTINA).download(origine);
-    if (erroreLettura || !privata) {
-      console.error("[vendi] lettura foto privata fallita:", codiceErrore(erroreLettura));
-      continue;
-    }
-    const bytes = await preparaUploadServer(privata, mime);
-    if (!bytes) continue;
-
-    const destinazione = `${uid}/${crypto.randomUUID()}.${estensione}`;
-    const { error } = await client.storage.from(BUCKET_ANNUNCI).upload(destinazione, bytes, {
-      contentType: mime,
-      upsert: false,
+    const prenotazione = await prenotaMediaPubblico(
+      media, uid, BUCKET_ANNUNCI, null, crypto.randomUUID(), mime,
+    );
+    if (!prenotazione.ok) continue;
+    const { percorso } = prenotazione.data;
+    const pubblicazione = await pubblicaMedia(media, uid, BUCKET_ANNUNCI, percorso, async () => {
+      const { data, error } = await client.storage.from(BUCKET_CANTINA).download(origine);
+      if (error) console.warn("[vendi] lettura foto privata fallita", codiceErrore(error));
+      return data;
     });
-    if (error) {
-      // Una foto che non si copia non ferma le altre: il venditore ne trova
-      // qualcuna di meno e può aggiungerne, che è molto meglio di uno step
-      // vuoto senza spiegazione.
-      console.error("[vendi] pubblicazione foto riusata fallita:", codiceErrore(error));
-      continue;
-    }
-
-    foto.push({ percorso: destinazione, anteprima: urlPubblicoAnnunci(destinazione) });
+    if (pubblicazione.ok) foto.push({ percorso, anteprima: urlPubblicoAnnunci(percorso) });
   }
 
   const { data: ultimo } = await client

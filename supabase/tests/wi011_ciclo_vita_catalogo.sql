@@ -393,6 +393,10 @@ select pg_temp.rec(47, 'pubblicazione ritirata con motivo: di nuovo invisibile',
 -- ---------------------------------------------------------------------------------------------
 -- 7. Acquisizione dagli annunci pubblici
 -- ---------------------------------------------------------------------------------------------
+\ir wi018_media_fixture.sql
+do $$ begin
+  perform pg_temp.media_fixture('annunci', 'annunci/wi011.webp', pg_temp.f('a')::uuid);
+end $$;
 insert into public.listings (id, slug, seller_id, bottle_unit_id, stato, prezzo_cents, storia, immagini, published_at)
 values ('11000000-0000-4000-8000-000000000301', 'wi011-annuncio', pg_temp.f('a')::uuid, '11000000-0000-4000-8000-000000000201',
         'attivo', 123456, 'STORIA-RISERVATA-WI011', array['annunci/wi011.webp'], now());

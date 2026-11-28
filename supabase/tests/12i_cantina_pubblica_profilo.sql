@@ -138,6 +138,13 @@ insert into public.bottle_units (
 --   201 sulla 101  attivo   -> pubblico, e l'unico che deve collegarsi
 --   202 sulla 102  attivo   -> su una bottiglia APERTA: incoerente, non pubblico
 --   203 sulla 101  scaduto  -> storico terminale, non pubblico
+\ir wi018_media_fixture.sql
+do $$ declare p text; begin
+  for p in select unnest(array['annunci/grid-12i.webp','annunci/grid-12i-storico.webp','annunci/grid-12i-102.webp']) loop
+    perform pg_temp.media_fixture('annunci', p, 'ca000000-0000-4000-8000-000000000001');
+  end loop;
+end $$;
+
 insert into public.listings (
   id, slug, seller_id, bottle_unit_id, stato, prezzo_cents, immagini, published_at
 ) values (

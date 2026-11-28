@@ -1,9 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { messaggioErrorePartner, type ErroreRpc } from "@/lib/partner/partner";
-import { MIME_IMMAGINE_VETRINA } from "@/lib/partner/prepara-immagine-vetrina";
+import { eliminaMediaPubblici } from "@/app/vendi/media-actions";
+import { caricaMediaPubblico } from "@/lib/images/carica-media-pubblico";
 import {
   BUCKET_PARTNER_VETRINE,
-  nuovoPercorsoMedia,
   parseVetrinaMia,
   parseVetrinaPubblica,
 } from "@/lib/partner/vetrina";
@@ -44,7 +44,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 
 export function creaVetrinaPartnerService(
   client: SupabaseClient | null,
-  nuovoUuid: () => string = () => crypto.randomUUID(),
+  media = { caricaMediaPubblico, eliminaMediaPubblici },
 ): VetrinaPartnerService {
   return {
     async mia() {
@@ -74,22 +74,17 @@ export function creaVetrinaPartnerService(
 
     async caricaMedia(cartella, file) {
       if (!client) return senzaClient();
-      const percorso = nuovoPercorsoMedia(cartella, nuovoUuid().toLowerCase());
-      if (!percorso) return { ok: false, error: RICADUTA };
-      const { error } = await client.storage
-        .from(BUCKET_PARTNER_VETRINE)
-        .upload(percorso, file, { contentType: MIME_IMMAGINE_VETRINA, upsert: false });
-      if (error) {
-        console.error("[vetrina-partner] caricamento fallito", { message: error.message });
-        return { ok: false, error: "Non è stato possibile caricare l'immagine. Riprova." };
+      const parti = cartella.split("/");
+      if (parti.length !== 2 || !UUID.test(parti[0]) || !UUID.test(parti[1])) {
+        return { ok: false, error: RICADUTA };
       }
-      return { ok: true, data: percorso };
+      return media.caricaMediaPubblico(client, BUCKET_PARTNER_VETRINE, file, parti[1]);
     },
 
     async cancellaMedia(percorsi) {
       if (!client || percorsi.length === 0) return;
-      const { error } = await client.storage.from(BUCKET_PARTNER_VETRINE).remove(percorsi);
-      if (error) console.error("[vetrina-partner] pulizia file non riuscita", { message: error.message });
+      const esito = await media.eliminaMediaPubblici(BUCKET_PARTNER_VETRINE, percorsi);
+      if (!esito.ok) console.warn("[vetrina-partner] pulizia file da ripetere");
     },
   };
 }

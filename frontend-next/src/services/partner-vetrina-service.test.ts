@@ -14,7 +14,7 @@ const T = "11111111-1111-4111-8111-111111111111";
 const P = "22222222-2222-4222-8222-222222222222";
 const U = "55555555-5555-4555-8555-555555555555";
 
-function client(risposte: Risposta[], storage?: { upload?: Risposta; remove?: Risposta }) {
+function client(risposte: Risposta[]) {
   const chiamate: Array<{ tipo: string; args: unknown[] }> = [];
   const c = {
     rpc: (nome: string, args?: unknown) => {
@@ -34,18 +34,6 @@ function client(risposte: Risposta[], storage?: { upload?: Risposta; remove?: Ri
         },
       };
       return q;
-    },
-    storage: {
-      from: (bucket: string) => ({
-        upload: (...a: unknown[]) => {
-          chiamate.push({ tipo: `storage:${bucket}.upload`, args: a });
-          return Promise.resolve(storage?.upload ?? { data: {}, error: null });
-        },
-        remove: (...a: unknown[]) => {
-          chiamate.push({ tipo: `storage:${bucket}.remove`, args: a });
-          return Promise.resolve(storage?.remove ?? { data: [], error: null });
-        },
-      }),
     },
   } as unknown as SupabaseClient;
   return { c, chiamate };
@@ -103,30 +91,46 @@ describe("VetrinaPartnerService (titolare)", () => {
     expect(esito).toEqual({ ok: false, error: "La vetrina non è modificabile nello stato attuale del Partner." });
   });
 
-  it("carica nella cartella del server, come file nuovo WebP senza sovrascrivere", async () => {
+  it("inoltra il WebP al percorso server del Partner indicato", async () => {
     const { c, chiamate } = client([]);
     const blob = new Blob(["x"], { type: "image/webp" });
-    const esito = await creaVetrinaPartnerService(c, () => U.toUpperCase()).caricaMedia(`${T}/${P}`, blob);
-    expect(esito).toEqual({ ok: true, data: `${T}/${P}/${U}.webp` });
-    expect(chiamate[0]).toEqual({
-      tipo: `storage:${BUCKET_PARTNER_VETRINE}.upload`,
-      args: [`${T}/${P}/${U}.webp`, blob, { contentType: "image/webp", upsert: false }],
-    });
+    const percorso = `${T}/${P}/${U}.webp`;
+    const media = {
+      caricaMediaPubblico: async (...args: unknown[]) => {
+        chiamate.push({ tipo: "carica", args });
+        return { ok: true as const, data: percorso };
+      },
+      eliminaMediaPubblici: async () => ({ ok: true as const, data: null }),
+    };
+    expect(await creaVetrinaPartnerService(c, media).caricaMedia(`${T}/${P}`, blob))
+      .toEqual({ ok: true, data: percorso });
+    expect(chiamate).toEqual([{ tipo: "carica", args: [c, BUCKET_PARTNER_VETRINE, blob, P] }]);
   });
 
   it("non carica fuori da una cartella valida", async () => {
-    const { c, chiamate } = client([]);
-    const esito = await creaVetrinaPartnerService(c, () => U).caricaMedia(`${T}/../${P}`, new Blob());
+    const { c } = client([]);
+    const media = {
+      caricaMediaPubblico: async () => { throw new Error("non deve inviare il file"); },
+      eliminaMediaPubblici: async () => ({ ok: true as const, data: null }),
+    };
+    const esito = await creaVetrinaPartnerService(c, media).caricaMedia(`${T}/../${P}`, new Blob());
     expect(esito.ok).toBe(false);
-    expect(chiamate).toEqual([]);
   });
 
   it("la pulizia dei file è best effort e non chiama nulla se non c'è nulla", async () => {
-    const { c, chiamate } = client([], { remove: { data: null, error: { message: "in uso" } } });
-    await creaVetrinaPartnerService(c).cancellaMedia([]);
+    const { c, chiamate } = client([]);
+    const media = {
+      caricaMediaPubblico: async () => { throw new Error("non deve inviare il file"); },
+      eliminaMediaPubblici: async (...args: unknown[]) => {
+        chiamate.push({ tipo: "elimina", args });
+        return { ok: false as const, error: "in uso" };
+      },
+    };
+    const servizio = creaVetrinaPartnerService(c, media);
+    await servizio.cancellaMedia([]);
     expect(chiamate).toEqual([]);
-    await creaVetrinaPartnerService(c).cancellaMedia(["x"]);
-    expect(chiamate[0]?.tipo).toBe(`storage:${BUCKET_PARTNER_VETRINE}.remove`);
+    await servizio.cancellaMedia(["x"]);
+    expect(chiamate).toEqual([{ tipo: "elimina", args: [BUCKET_PARTNER_VETRINE, ["x"]] }]);
   });
 
   it("senza client: errore leggibile, nessuna eccezione", async () => {

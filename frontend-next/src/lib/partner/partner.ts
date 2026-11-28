@@ -289,6 +289,7 @@ const MESSAGGI_HINT: Record<string, string> = {
   troppe_foto: "Puoi pubblicare al massimo quattro fotografie.",
   media_duplicato: "La stessa immagine è stata usata due volte.",
   media_non_valido: "Una delle immagini non appartiene alla tua vetrina. Caricala di nuovo.",
+  immagini_non_validate: "Una delle immagini non è stata verificata. Aggiorna la pagina e caricala di nuovo.",
   media_non_trovato: "Una delle immagini non è stata trovata. Caricala di nuovo.",
   partner_checkout_non_disponibile: "Gli acquisti da Partner Vinea non sono ancora disponibili.",
   // Sicurezza Partner (revoca).

@@ -81,6 +81,8 @@ from generate_series(1, 3) as n;
 --    che esplode.
 -- L3 303: annuncio dell'ordine SENZA contestazione: niente di suo deve comparire
 --    in nessuna delle tre viste.
+-- Il fascicolo include un annuncio storico creato prima del gate media.
+set local session_replication_role = replica;
 insert into public.listings (
   id, slug, seller_id, bottle_unit_id, stato, prezzo_cents, condizione,
   immagini, confezione_originale_tipo, confezione_originale_foto,
@@ -102,6 +104,8 @@ insert into public.listings (
    '1e000000-0000-4000-8000-000000000001', '1e000000-0000-4000-8000-000000000203',
    'venduto', 5300, 'Ottimo', '{}', null, '{}', null,
    now() - interval '30 days', null);
+
+set local session_replication_role = origin;
 
 -- O1 401 contestato, spedito e consegnato: il fascicolo pieno.
 -- O2 402 contestato senza spedizione registrata: i campi di viaggio devono
