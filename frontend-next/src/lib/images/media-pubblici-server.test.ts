@@ -1,50 +1,43 @@
 import { describe, expect, it } from "bun:test";
 import sharp from "sharp";
 
-import {
-  BUCKET_INGRESSO, pubblicaMedia, supportaMedia, type ClientMediaPubblici,
-} from "@/lib/images/media-pubblici-server";
+import { pubblicaMedia, rimuoviMediaPubblici, type ClientMediaPubblici } from "@/lib/images/media-pubblici-server";
 
 const MIME = "image/jpeg";
 const PERCORSO = "proprietario/immagine.jpg";
 
-function banco(file: Blob, pubblicato = false, rimozioneConfermata = true) {
+function banco({
+  replay = false, valida = true, committa = true, elimina = false, differita = false,
+}: { replay?: boolean; valida?: boolean; committa?: boolean; elimina?: boolean; differita?: boolean } = {}) {
   const chiamate: string[] = [];
   let bytes: Buffer | undefined;
   const client = {
     rpc: async (name: string, args: Record<string, unknown>) => {
       chiamate.push(name);
       if (name === "media_pubblici_inizia") {
-        return { data: pubblicato ? { stato: "pubblicato" } : { stato: "in_validazione", mime: MIME } };
+        expect(args.p_usa_ingresso).toBe(false);
+        return { data: replay ? { stato: "pubblicato" } : { stato: "in_validazione", mime: MIME } };
       }
-      if (name === "media_pubblici_valida") return { data: true };
-      if (name === "media_pubblici_esito") return { data: bytes !== undefined };
-      if (name === "media_pubblici_recupera_ingressi") {
-        expect(args.p_ingresso).toBe(`annunci/${PERCORSO}`);
-        return { data: [args.p_ingresso] };
-      }
-      if (name === "media_pubblici_chiude_ingresso") {
-        expect(args.p_rimossi).toEqual([`annunci/${PERCORSO}`]);
-        expect(typeof args.p_recupero).toBe("string");
-      }
+      if (name === "media_pubblici_valida") return { data: valida };
+      if (name === "media_pubblici_esito") return { data: committa && bytes !== undefined };
+      if (name === "media_pubblici_prepara_rimozione") return { data: differita ? [] : [PERCORSO] };
+      if (name === "media_pubblici_rimozione_pendente") return { data: differita };
+      if (name === "media_pubblici_chiude_rimozione") expect(args.p_percorsi).toEqual([PERCORSO]);
       return { data: null };
     },
     eliminaOggetto: async (bucket: string, percorso: string) => {
-      expect(percorso).toBe(`annunci/${PERCORSO}`);
+      expect(percorso).toBe(PERCORSO);
       chiamate.push(`remove:${bucket}`);
-      return rimozioneConfermata;
+      return elimina;
     },
     storage: {
       from: (bucket: string) => ({
-        download: async (key: string) => {
-          chiamate.push(`download:${bucket}/${key}`);
-          return { data: file };
-        },
         upload: async (key: string, payload: Buffer, options: { upsert: boolean }) => {
           chiamate.push(`upload:${bucket}/${key}`);
           expect(options.upsert).toBe(false);
           bytes = payload;
-          // I byte possono essere stati accettati mentre si perde la risposta.
+          if (!committa) throw new DOMException("timeout", "TimeoutError");
+          // Simula commit riuscito con risposta non consegnata al server.
           return { error: { statusCode: "503" } };
         },
       }),
@@ -53,53 +46,74 @@ function banco(file: Blob, pubblicato = false, rimozioneConfermata = true) {
   return { client, chiamate, risultato: () => bytes };
 }
 
-describe("pubblicazione media con ingresso privato", () => {
-  it("conferma la pubblicazione dopo una risposta Storage incerta e pubblica i byte senza EXIF", async () => {
-    const jpeg = await sharp({ create: { width: 3, height: 2, channels: 3, background: "black" } })
-      .withExif({ IFD0: { Artist: "fixture" } }).jpeg().toBuffer();
-    const { client, chiamate, risultato } = banco(new Blob([new Uint8Array(jpeg)], { type: MIME }));
+async function foto() {
+  const jpeg = await sharp({ create: { width: 3, height: 2, channels: 3, background: "black" } })
+    .withExif({ IFD0: { Artist: "fixture" } }).jpeg().toBuffer();
+  return new Blob([new Uint8Array(jpeg)], { type: MIME });
+}
 
-    expect(await pubblicaMedia(client, "proprietario", "annunci", PERCORSO))
+describe("pubblicazione media da ricezione effimera", () => {
+  it("conferma il commit anche con risposta Storage persa e rimuove EXIF", async () => {
+    const { client, chiamate, risultato } = banco();
+    expect(await pubblicaMedia(client, "proprietario", "annunci", PERCORSO, foto))
       .toEqual({ ok: true, data: PERCORSO });
     expect(chiamate).toEqual([
-      "media_pubblici_inizia", `download:${BUCKET_INGRESSO}/annunci/${PERCORSO}`,
-      "media_pubblici_valida", `upload:annunci/${PERCORSO}`, "media_pubblici_esito",
-      "media_pubblici_recupera_ingressi", `remove:${BUCKET_INGRESSO}`, "media_pubblici_chiude_ingresso",
+      "media_pubblici_inizia", "media_pubblici_valida", `upload:annunci/${PERCORSO}`, "media_pubblici_esito",
     ]);
     expect((await sharp(risultato()!).metadata()).exif).toBeUndefined();
   });
 
-  it("rifiuta byte incompatibili e libera l'ingresso senza dichiararli validi", async () => {
-    const { client, chiamate, risultato } = banco(new Blob(["testo sintetico"], { type: MIME }));
-    expect((await pubblicaMedia(client, "proprietario", "annunci", PERCORSO)).ok).toBe(false);
+  it("rifiuta byte incompatibili senza inviarli a Storage", async () => {
+    const { client, chiamate, risultato } = banco();
+    const sorgente = async () => new Blob(["testo sintetico"], { type: MIME });
+    expect((await pubblicaMedia(client, "proprietario", "annunci", PERCORSO, sorgente)).ok).toBe(false);
     expect(risultato()).toBeUndefined();
+    expect(chiamate).toEqual(["media_pubblici_inizia", "media_pubblici_esito"]);
+  });
+
+  it("chiude il lease quando la ricezione è interrotta", async () => {
+    const { client, chiamate } = banco();
+    expect((await pubblicaMedia(client, "proprietario", "annunci", PERCORSO, async () => null)).ok).toBe(false);
+    expect(chiamate).toEqual(["media_pubblici_inizia", "media_pubblici_esito"]);
+  });
+
+  it("non invia una scrittura se il lease è scaduto o il breaker è intervenuto", async () => {
+    const { client, chiamate } = banco({ valida: false });
+    expect((await pubblicaMedia(client, "proprietario", "annunci", PERCORSO, foto)).ok).toBe(false);
+    expect(chiamate).toEqual(["media_pubblici_inizia", "media_pubblici_valida", "media_pubblici_esito"]);
+  });
+
+  it("consulta il manifest dopo un timeout durante la scrittura, senza ripetere l'upload", async () => {
+    const { client, chiamate } = banco({ committa: false });
+    expect((await pubblicaMedia(client, "proprietario", "annunci", PERCORSO, foto)).ok).toBe(false);
     expect(chiamate).toEqual([
-      "media_pubblici_inizia", `download:${BUCKET_INGRESSO}/annunci/${PERCORSO}`,
-      "media_pubblici_esito", "media_pubblici_recupera_ingressi",
-      `remove:${BUCKET_INGRESSO}`, "media_pubblici_chiude_ingresso",
+      "media_pubblici_inizia", "media_pubblici_valida", `upload:annunci/${PERCORSO}`, "media_pubblici_esito",
     ]);
   });
 
-  it("trattiene l'ingresso se la rimozione non è confermata da Storage", async () => {
-    const { client, chiamate } = banco(new Blob(["testo sintetico"], { type: MIME }), false, false);
-    expect((await pubblicaMedia(client, "proprietario", "annunci", PERCORSO)).ok).toBe(false);
-    expect(chiamate).toContain(`remove:${BUCKET_INGRESSO}`);
-    expect(chiamate).not.toContain("media_pubblici_chiude_ingresso");
-  });
-
-  it("un replay già pubblicato non scarica, decodifica o sovrascrive il file", async () => {
-    const { client, chiamate } = banco(new Blob(), true);
-    expect(await pubblicaMedia(client, "proprietario", "annunci", PERCORSO))
-      .toEqual({ ok: true, data: PERCORSO });
+  it("un replay pubblicato non legge, decodifica o sovrascrive il file", async () => {
+    const { client, chiamate } = banco({ replay: true });
+    expect(await pubblicaMedia(client, "proprietario", "annunci", PERCORSO, async () => {
+      throw new Error("La sorgente non deve essere letta");
+    })).toEqual({ ok: true, data: PERCORSO });
     expect(chiamate).toEqual(["media_pubblici_inizia"]);
   });
 
-  it("mantiene i limiti distinti di Annunci e Partner", () => {
-    expect(supportaMedia("annunci", "image/avif", 5 * 1024 ** 2)).toBe(true);
-    expect(supportaMedia("annunci", "image/avif", 5 * 1024 ** 2 + 1)).toBe(false);
-    expect(supportaMedia("partner-vetrine", "image/avif", 50)).toBe(false);
-    expect(supportaMedia("partner-vetrine", "image/webp", 2 * 1024 ** 2)).toBe(true);
-    expect(supportaMedia("partner-vetrine", "image/webp", 2 * 1024 ** 2 + 1)).toBe(false);
+  it("conserva il manifest per una rimozione incerta", async () => {
+    const { client, chiamate } = banco();
+    expect(await rimuoviMediaPubblici(client, "proprietario", "annunci", [PERCORSO])).toBe(false);
+    expect(chiamate).toEqual(["media_pubblici_prepara_rimozione", "remove:annunci"]);
+  });
+
+  it("segnala una rimozione differita e chiude soltanto quelle confermate", async () => {
+    const differita = banco({ differita: true });
+    expect(await rimuoviMediaPubblici(differita.client, "proprietario", "annunci", [PERCORSO])).toBe(false);
+    expect(differita.chiamate).toEqual(["media_pubblici_prepara_rimozione", "media_pubblici_rimozione_pendente"]);
+    const rimossa = banco({ elimina: true });
+    expect(await rimuoviMediaPubblici(rimossa.client, "proprietario", "annunci", [PERCORSO])).toBe(true);
+    expect(rimossa.chiamate).toEqual([
+      "media_pubblici_prepara_rimozione", "remove:annunci", "media_pubblici_chiude_rimozione", "media_pubblici_rimozione_pendente",
+    ]);
   });
 });
 

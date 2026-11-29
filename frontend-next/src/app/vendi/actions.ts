@@ -1,9 +1,11 @@
 "use server";
 
+import { after } from "next/server";
 import { eUuidValido } from "@/lib/listing/foto-riusabile";
 import { codiceErrore } from "@/lib/errore-per-log";
 import { MAX_BYTE_FOTO_VINO } from "@/lib/images/prepara-upload-server";
-import { clientMediaPubblici, prenotaMediaPubblico, pubblicaMedia } from "@/lib/images/media-pubblici-server";
+import { MAX_FOTO } from "@/lib/annunci/foto-modifica";
+import { clientMediaPubblici, prenotaMediaPubblico, pubblicaMedia, rimuoviMediaPubblici } from "@/lib/images/media-pubblici-server";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { BUCKET_CANTINA } from "@/services/cellar-service";
 import { BUCKET_ANNUNCI } from "@/services/listing-service";
@@ -74,6 +76,7 @@ export type FotoRiusata = { percorso: string; anteprima: string };
 
 export type RiusoDaCantina = {
   foto: FotoRiusata[];
+  fotoDisponibili: number;
   /**
    * Il prezzo dell'ultimo annuncio di questa bottiglia, se ce n'è stato uno.
    * Serve a proporlo invece di chiederlo a vuoto — chi rimette in vendita una
@@ -86,13 +89,17 @@ export type RiusoDaCantina = {
 
 /**
  * Legge solo foto della bottiglia visibile al proprietario tramite le sue RLS.
- * La copia pubblica è prenotata e ricodificata, come un nuovo caricamento;
- * l'originale rimane nella Cantina privata.
+ * La lettura iniziale restituisce soltanto disponibilità e prezzo.
+ * La copia pubblica richiede che il titolare scelga di riusare le foto.
  */
 export async function riusaFotoDellaBottiglia(
   bottleUnitId: string,
+  numeroDaPubblicare = 0,
 ): Promise<Result<RiusoDaCantina>> {
-  if (!eUuidValido(bottleUnitId)) return { ok: true, data: { foto: [], prezzoCentsPrecedente: null } };
+  if (!eUuidValido(bottleUnitId) || !Number.isInteger(numeroDaPubblicare) ||
+      numeroDaPubblicare < 0 || numeroDaPubblicare > MAX_FOTO) {
+    return { ok: true, data: { foto: [], fotoDisponibili: 0, prezzoCentsPrecedente: null } };
+  }
 
   const client = await getSupabaseServerClient();
   if (!client) {
@@ -117,20 +124,27 @@ export async function riusaFotoDellaBottiglia(
   }
   // Nessuna riga significa che non è sua: la RLS l'ha filtrata. Non è un
   // errore da mostrare, è semplicemente niente da riusare.
-  if (!bottiglia) return { ok: true, data: { foto: [], prezzoCentsPrecedente: null } };
+  if (!bottiglia) return { ok: true, data: { foto: [], fotoDisponibili: 0, prezzoCentsPrecedente: null } };
 
-  const percorsiCantina = (bottiglia.immagini as string[] | null) ?? [];
+  const percorsiCantina = ((bottiglia.immagini as string[] | null) ?? []).filter((origine) => origine.startsWith(`${uid}/`));
 
   const foto: FotoRiusata[] = [];
-  const media = clientMediaPubblici();
-  for (const origine of media ? percorsiCantina.slice(0, 6) : []) {
-    if (!origine.startsWith(`${uid}/`)) continue;
+  const media = numeroDaPubblicare > 0 ? clientMediaPubblici() : null;
+  if (numeroDaPubblicare > 0 && !media) return { ok: false, error: "Il riuso delle fotografie non è disponibile." };
+  if (media && percorsiCantina.length > 0) {
+    after(async () => {
+      if (!await rimuoviMediaPubblici(media, uid, BUCKET_ANNUNCI, null)) {
+        console.warn("[media-pubblici] pulizia a lotti da riconciliare");
+      }
+    });
+  }
+  for (const origine of media ? percorsiCantina.slice(0, numeroDaPubblicare) : []) {
     const estensione = origine.split(".").pop()?.toLowerCase();
     const mime = Object.entries(ESTENSIONI).find(([, valore]) => valore === estensione)?.[0];
     if (!mime || !media) continue;
 
     const prenotazione = await prenotaMediaPubblico(
-      media, uid, BUCKET_ANNUNCI, null, crypto.randomUUID(), mime, false,
+      media, uid, BUCKET_ANNUNCI, null, crypto.randomUUID(), mime,
     );
     if (!prenotazione.ok) continue;
     const { percorso } = prenotazione.data;
@@ -152,7 +166,7 @@ export async function riusaFotoDellaBottiglia(
 
   return {
     ok: true,
-    data: { foto, prezzoCentsPrecedente: ultimo?.prezzo_cents ?? null },
+    data: { foto, fotoDisponibili: percorsiCantina.length, prezzoCentsPrecedente: ultimo?.prezzo_cents ?? null },
   };
 }
 

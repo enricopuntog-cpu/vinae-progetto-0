@@ -1,0 +1,185 @@
+-- Le fixture sono sintetiche e la griglia non persiste oltre il ROLLBACK.
+begin;
+create temp table wi018_esiti (id integer primary key, nome text, passato boolean not null);
+
+\if :{?wi018_fix01}
+do $test$
+declare
+  v_uid uuid := gen_random_uuid();
+  v_riserva jsonb;
+begin
+  insert into auth.users (id, email, email_confirmed_at, raw_user_meta_data)
+  values (v_uid, 'wi018-rosso@grid.test', now(), '{"username":"wi018-rosso","dob":"1980-01-01"}');
+  for i in 1..2 loop
+    v_riserva := public.media_pubblici_prenota(v_uid, 'annunci', null, gen_random_uuid(), 'image/png', true);
+    if v_riserva->>'stato' is distinct from 'riservato' then raise exception 'fixture RED non ammessa'; end if;
+  end loop;
+  update private.media_pubblici_upload set scadenza = clock_timestamp() - interval '1 second' where titolare = v_uid;
+  perform public.media_pubblici_recupera_ingressi(gen_random_uuid(), v_uid, null);
+  insert into wi018_esiti values (1, 'RED: abbandoni prima dei byte bloccano il titolare al ledger FIX-01',
+    public.media_pubblici_prenota(v_uid, 'annunci', null, gen_random_uuid(), 'image/png', true)->>'stato' = 'occupato');
+end;
+$test$;
+\else
+create function pg_temp.prenota(p_uid uuid, p_rich uuid default gen_random_uuid()) returns jsonb
+language sql as $test$
+  select public.media_pubblici_prenota(p_uid, 'annunci', null, p_rich, 'image/png');
+$test$;
+create function pg_temp.inizia(p_uid uuid, p_key text) returns text language sql as $test$
+  select public.media_pubblici_inizia(p_uid, 'annunci', p_key, false)->>'stato';
+$test$;
+
+do $test$
+declare
+  v_utenti uuid[] := array(select gen_random_uuid() from generate_series(1, 40));
+  v_uid uuid := v_utenti[1];
+  v_rich uuid := gen_random_uuid();
+  v_key text;
+  v_altro text;
+  v_incerte text[] := '{}';
+  v_riserva jsonb;
+  v_messaggio text;
+  v_attesa timestamptz;
+  v_stato text;
+  v_valida boolean;
+  v_esito boolean;
+begin
+  insert into auth.users (id, email, email_confirmed_at, raw_user_meta_data)
+  select uid, format('wi018-final-%s@grid.test', numero), now(),
+    jsonb_build_object('username', format('wi018-final-%s', numero), 'dob', '1980-01-01')
+  from unnest(v_utenti) with ordinality as fixture(uid, numero);
+  insert into public.profiles (id, username, dob)
+  select uid, format('wi018-final-%s', numero), date '1980-01-01'
+  from unnest(v_utenti) with ordinality as fixture(uid, numero) on conflict (id) do nothing;
+
+  v_attesa := clock_timestamp();
+  v_key := pg_temp.prenota(v_uid, v_rich)->>'percorso';
+  v_altro := pg_temp.prenota(v_uid)->>'percorso';
+  insert into wi018_esiti values
+    (1, 'due riserve effimere saturano solo gli slot attivi', v_key is not null and v_altro is not null
+      and pg_temp.prenota(v_uid)->>'stato' = 'occupato'
+      and not exists (select 1 from private.media_pubblici_upload where ingresso_byte > 0 or uscita_incerta)),
+    (2, 'il lease di prenotazione non supera 25 secondi', exists (
+      select 1 from private.media_pubblici_upload where percorso = v_key
+        and scadenza - v_attesa between interval '25 seconds' and interval '26 seconds'));
+  perform pg_sleep(25.1);
+  v_riserva := pg_temp.prenota(v_uid, v_rich);
+  insert into wi018_esiti values
+    (3, 'scadenza reale: entra una richiesta dopo 25 secondi', v_riserva->>'stato' = 'riservato'
+      and v_riserva->>'percorso' is distinct from v_key),
+    (4, 'i worker vecchi non riaprono le due riserve', pg_temp.inizia(v_uid, v_key) = 'scaduto'
+      and pg_temp.inizia(v_uid, v_altro) = 'scaduto'
+      and not public.media_pubblici_valida('annunci', v_key, 42));
+  perform public.media_pubblici_esito('annunci', v_riserva->>'percorso');
+
+  for i in 1..32 loop
+    for j in 1..2 loop
+      if pg_temp.prenota(v_utenti[i])->>'stato' is distinct from 'riservato' then
+        raise exception 'ammissione globale %/% mancante', i, j;
+      end if;
+    end loop;
+  end loop;
+  insert into wi018_esiti values (5, '64 abbandoni simultanei esauriscono gli slot globali',
+    pg_temp.prenota(v_utenti[33])->>'stato' = 'occupato');
+  update private.media_pubblici_upload set scadenza = clock_timestamp() - interval '1 second'
+    where titolare = any(v_utenti);
+  v_key := pg_temp.prenota(v_utenti[33])->>'percorso';
+  insert into wi018_esiti values (6, 'allo scadere dei 64 lease una nuova richiesta entra e il lotto viene potato',
+    v_key is not null and (select count(*) from private.media_pubblici_upload where titolare = any(v_utenti)) = 1);
+  perform public.media_pubblici_esito('annunci', v_key);
+
+  v_attesa := clock_timestamp();
+  v_key := pg_temp.prenota(v_uid)->>'percorso';
+  v_stato := pg_temp.inizia(v_uid, v_key);
+  insert into wi018_esiti values (7, 'la ricezione prende un lease che non supera 45 secondi',
+    v_stato = 'in_validazione' and exists (
+      select 1 from private.media_pubblici_upload where percorso = v_key
+        and scadenza - v_attesa between interval '45 seconds' and interval '46 seconds'));
+  update private.media_pubblici_upload set scadenza = clock_timestamp() - interval '1 second' where percorso = v_key;
+  v_valida := public.media_pubblici_valida('annunci', v_key, 42);
+  v_esito := public.media_pubblici_esito('annunci', v_key);
+  insert into wi018_esiti values (8, 'decodifica scaduta: la scrittura non parte e la quota si libera',
+    not v_valida and not v_esito
+    and not exists (select 1 from private.media_pubblici_upload where percorso = v_key));
+
+  -- Esito di scrittura ignoto: la mancanza di metadati da sola non libera quota.
+  for i in 1..16 loop
+    v_key := pg_temp.prenota(v_utenti[i])->>'percorso';
+    if pg_temp.inizia(v_utenti[i], v_key) is distinct from 'in_validazione'
+       or not public.media_pubblici_valida('annunci', v_key, 42)
+       or public.media_pubblici_valida('annunci', v_key, 42) then
+      raise exception 'passaggio esclusivo nel budget Storage non riuscito';
+    end if;
+    v_incerte := array_append(v_incerte, v_key);
+    if i < 16 then
+      perform public.media_pubblici_esito('annunci', v_key);
+    end if;
+  end loop;
+  update private.media_pubblici_upload set scadenza = clock_timestamp() - interval '1 second' where percorso = v_key;
+  v_stato := pg_temp.prenota(v_utenti[33])->>'stato';
+  insert into wi018_esiti values (9, 'il breaker si apre a 16 impegni e chiude il worker scaduto',
+    v_stato = 'storage_sospeso'
+    and (select count(*) from private.media_pubblici_upload where uscita_incerta and stato = 'scaduto') = 16);
+  begin
+    insert into storage.objects (bucket_id, name, version, metadata)
+    values ('annunci', v_incerte[1], gen_random_uuid()::text, '{"mimetype":"image/png","size":42}');
+  exception when insufficient_privilege then
+    get stacked diagnostics v_messaggio = message_text;
+  end;
+  insert into wi018_esiti values (10, 'una pubblicazione ritardata è respinta dalla guardia',
+    v_messaggio = 'Pubblicazione senza validazione.');
+  insert into wi018_esiti values (11, 'riapertura controllata con prova esterna, idempotente',
+    private.media_pubblici_attesta_rimozione('annunci', v_incerte[2], false, 'fixture-nessun-byte')
+    and not private.media_pubblici_attesta_rimozione('annunci', v_incerte[2], false, 'fixture-replay')
+    and pg_temp.prenota(v_utenti[33])->>'stato' = 'riservato');
+
+  v_key := pg_temp.prenota(v_uid)->>'percorso';
+  if pg_temp.inizia(v_uid, v_key) is distinct from 'in_validazione'
+     or not public.media_pubblici_valida('annunci', v_key, 42) then
+    raise exception 'secondo impegno del titolare mancante';
+  end if;
+  perform public.media_pubblici_esito('annunci', v_key);
+  insert into wi018_esiti values (12, 'due impegni incerti per titolare aprono il breaker individuale',
+    pg_temp.prenota(v_uid)->>'stato' = 'storage_sospeso');
+  perform private.media_pubblici_attesta_rimozione('annunci', v_incerte[1], false, 'fixture-nessun-byte');
+  insert into wi018_esiti values (13, 'l’impegno restante conserva il budget cumulativo',
+    exists (select 1 from private.media_pubblici_upload where percorso = v_key and stato = 'scaduto'
+      and uscita_incerta and byte = 42));
+
+  update private.media_pubblici_limiti set max_byte = 5242880 where bucket = 'annunci';
+  insert into wi018_esiti values (14, 'nessun aggiramento della quota cumulativa dopo la riapertura',
+    pg_temp.prenota(v_uid)->>'stato' = 'quota');
+  update private.media_pubblici_limiti set max_byte = 314572800 where bucket = 'annunci';
+
+  -- Scrittura confermata dal manifest nonostante risposta Storage non osservata.
+  v_key := pg_temp.prenota(v_utenti[2])->>'percorso';
+  if pg_temp.inizia(v_utenti[2], v_key) is distinct from 'in_validazione'
+     or not public.media_pubblici_valida('annunci', v_key, 42) then
+    raise exception 'lease fixture pubblicazione mancante';
+  end if;
+  insert into storage.objects (bucket_id, name, version, metadata)
+  values ('annunci', v_key, gen_random_uuid()::text, '{"mimetype":"image/png","size":42}');
+  insert into wi018_esiti values (15, 'l’esito pubblico viene riconciliato dal commit e il replay è stabile',
+    public.media_pubblici_esito('annunci', v_key) and public.media_pubblici_esito('annunci', v_key)
+    and exists (select 1 from private.media_pubblici_upload where percorso = v_key
+      and stato = 'pubblicato' and not uscita_incerta));
+  insert into wi018_esiti values (16, 'il claim di rimozione non può essere ripreso durante il backoff',
+    public.media_pubblici_prepara_rimozione(v_utenti[2], 'annunci', array[v_key]) = array[v_key]
+    and public.media_pubblici_prepara_rimozione(v_utenti[2], 'annunci', array[v_key]) = '{}'
+    and public.media_pubblici_rimozione_pendente(v_utenti[2], 'annunci', array[v_key]));
+  update private.media_pubblici_upload set recupero_dal = '-infinity' where percorso = v_key;
+  perform public.media_pubblici_prepara_rimozione(v_utenti[2], 'annunci', array[v_key]);
+  update private.media_pubblici_upload set recupero_dal = '-infinity' where percorso = v_key;
+  perform public.media_pubblici_prepara_rimozione(v_utenti[2], 'annunci', array[v_key]);
+  update private.media_pubblici_upload set recupero_dal = '-infinity' where percorso = v_key;
+  perform public.media_pubblici_chiude_rimozione('annunci', array[v_key]);
+  insert into wi018_esiti values (17, 'dopo tre tentativi e con oggetto presente la rimozione resta addebitata',
+    public.media_pubblici_prepara_rimozione(v_utenti[2], 'annunci', array[v_key]) = '{}'
+    and exists (select 1 from private.media_pubblici_upload where percorso = v_key
+      and stato = 'rimozione' and tentativi_rimozione = 3));
+end;
+$test$;
+\endif
+
+select id, nome, passato from wi018_esiti order by id;
+rollback;

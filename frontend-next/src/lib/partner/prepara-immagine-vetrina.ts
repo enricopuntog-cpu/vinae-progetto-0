@@ -48,7 +48,7 @@ export type DipendenzeImmagineVetrina = {
   ): Promise<Blob>;
 };
 
-const dipendenzeBrowser: DipendenzeImmagineVetrina = {
+export const dipendenzeBrowser: DipendenzeImmagineVetrina = {
   async decodifica(file) {
     return createImageBitmap(file);
   },

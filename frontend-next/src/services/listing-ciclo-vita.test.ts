@@ -148,11 +148,14 @@ describe("editor fotografico del proprietario", () => {
   it("pubblica nel bucket annunci attraverso la validazione server", () => {
     const sorgente = proprietario();
     const ponte = senzaCommenti(leggi("src/lib/images/carica-media-pubblico.ts"));
+    const route = senzaCommenti(leggi("src/app/api/media-pubblici/route.ts"));
 
-    expect(sorgente).toInclude("caricaMediaPubblico(client, BUCKET_ANNUNCI, file)");
+    expect(sorgente).toInclude("caricaMediaPubblico(BUCKET_ANNUNCI, file)");
     expect(sorgente).not.toInclude(".uploadToSignedUrl(");
-    expect(ponte).toInclude(".from(ingresso).uploadToSignedUrl(");
-    expect(ponte).toInclude("confermaIngressoMedia(bucket, firma.data.percorso)");
+    expect(ponte).toInclude("fetch(`/api/media-pubblici?");
+    expect(ponte).not.toMatch(/uploadToSignedUrl|createSignedUploadUrl/);
+    expect(route).toInclude("await pubblicaMedia(client, uid, bucket, percorso, async () =>");
+    expect(route).toInclude("await riceviMediaPubblico(request.body,");
   });
 
   it("fa convergere tutte le chiusure sulla pulizia dei soli upload di sessione", () => {
@@ -359,10 +362,11 @@ describe("riuso delle fotografie fra cantina e annunci", () => {
     const servizio = senzaCommenti(leggi("src/lib/images/media-pubblici-server.ts"));
     expect(sorgente).toInclude(".from(BUCKET_CANTINA).download(origine)");
     expect(sorgente).toInclude("pubblicaMedia(media, uid, BUCKET_ANNUNCI, percorso, async () =>");
-    const validazione = servizio.indexOf("await preparaUploadServer(file, data.mime");
+    const validazione = servizio.indexOf("await ricodificaMedia(file, data.mime");
     const pubblicazione = servizio.indexOf(".from(bucket).upload(percorso, bytes");
     expect(validazione).toBeGreaterThan(-1);
     expect(pubblicazione).toBeGreaterThan(validazione);
+    expect(servizio).toInclude("await preparaUploadServer(file, mime, massimo)");
     expect(servizio).toInclude("upsert: false");
   });
 
@@ -370,14 +374,24 @@ describe("riuso delle fotografie fra cantina e annunci", () => {
     // Un client che proponesse i percorsi chiederebbe di copiare file scelti
     // da lui. La firma prende un id e i percorsi li legge il server.
     const sorgente = azioni();
-    expect(sorgente).toMatch(/riusaFotoDellaBottiglia\(\s*bottleUnitId: string,?\s*\)/);
+    expect(sorgente).toMatch(/riusaFotoDellaBottiglia\(\s*bottleUnitId: string,\s*numeroDaPubblicare = 0,\s*\)/);
     expect(sorgente).toInclude('.from("bottle_units")');
+  });
+
+  it("crea una copia pubblica soltanto dopo la scelta esplicita del titolare", () => {
+    const sorgente = azioni();
+    const wizard = senzaCommenti(leggi("src/hooks/useSellWizard.ts"));
+    const pagina = senzaCommenti(leggi("src/app/vendi/page-client.tsx"));
+    expect(sorgente).toInclude("numeroDaPubblicare > 0 ? clientMediaPubblici() : null");
+    expect(wizard).toInclude("void riusaFotoDellaBottiglia(bottleUnitId)");
+    expect(wizard).toInclude("await riusaFotoDellaBottiglia(bottleUnitId, libere)");
+    expect(pagina).toInclude("onClick={() => void usaFotoCantina()}");
   });
 
   it("costruisce il percorso di destinazione dall'utente della sessione", () => {
     const sorgente = azioni();
     expect(sorgente).toInclude("const uid = utente.user.id;");
-    expect(sorgente).toInclude("media, uid, BUCKET_ANNUNCI, null, crypto.randomUUID(), mime, false");
+    expect(sorgente).toInclude("media, uid, BUCKET_ANNUNCI, null, crypto.randomUUID(), mime,");
   });
 
   it("chiede conferma del prezzo ereditato invece di applicarlo in silenzio", () => {

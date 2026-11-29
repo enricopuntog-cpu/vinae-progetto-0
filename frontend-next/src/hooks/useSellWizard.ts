@@ -238,6 +238,7 @@ export function useSellWizard({
   // `rigaAVino()` ripiega sulle foto di cantina quando l'annuncio non ne ha,
   // la vista pubblica no.
   const [riusoInCorso, setRiusoInCorso] = useState(daCantina);
+  const [fotoCantinaDisponibili, setFotoCantinaDisponibili] = useState(0);
   const [prezzoPrecedente, setPrezzoPrecedente] = useState<number | null>(null);
   const [prezzoConfermato, setPrezzoConfermato] = useState(false);
   // «L'utente ha scelto un prezzo», che non è «nel campo c'è un prezzo».
@@ -265,11 +266,7 @@ export function useSellWizard({
           toast.error(esito.error);
           return;
         }
-        // Si aggiunge in testa senza sostituire: se nel frattempo il venditore
-        // ha già caricato qualcosa, quello che ha fatto lui non si perde.
-        if (esito.data.foto.length > 0) {
-          setFoto((attuali) => [...esito.data.foto, ...attuali]);
-        }
+        setFotoCantinaDisponibili(esito.data.fotoDisponibili);
         if (esito.data.prezzoCentsPrecedente !== null) {
           setPrezzoPrecedente(esito.data.prezzoCentsPrecedente);
           setD((s) => (s.prezzo ? s : { ...s, prezzo: String(esito.data.prezzoCentsPrecedente! / 100) }));
@@ -283,6 +280,25 @@ export function useSellWizard({
       attivo = false;
     };
   }, [bottleUnitId]);
+
+  const usaFotoCantina = useCallback(async () => {
+    const libere = MAX_FOTO - foto.length;
+    if (!bottleUnitId || riusoInCorso || fotoInCorso || libere < 1) return;
+    setRiusoInCorso(true);
+    try {
+      const esito = await riusaFotoDellaBottiglia(bottleUnitId, libere);
+      if (!esito.ok || esito.data.foto.length === 0) {
+        toast.error(esito.ok ? "Non è stato possibile riusare le fotografie." : esito.error);
+        return;
+      }
+      setFoto((attuali) => [...esito.data.foto, ...attuali]);
+      setFotoCantinaDisponibili(0);
+    } catch {
+      toast.error("Non è stato possibile riusare le fotografie. Riprova.");
+    } finally {
+      setRiusoInCorso(false);
+    }
+  }, [bottleUnitId, foto.length, fotoInCorso, riusoInCorso]);
 
   const supabase = useMemo(() => getSupabaseClient(), []);
   const listingService = useMemo(() => createListingService(supabase), [supabase]);
@@ -585,6 +601,7 @@ export function useSellWizard({
   // e React lo riesegue in sviluppo — un `toast` al suo interno comparirebbe
   // due volte.
   const next = useCallback(() => {
+    if (riusoInCorso) return;
     if (suIdentificazione && !regioneValida) {
       toast.error("Scegli una Regione dall'elenco prima di continuare.");
       return;
@@ -628,6 +645,7 @@ export function useSellWizard({
     d.quantita,
     d.disponibili,
     maxInVendita,
+    riusoInCorso,
   ]);
   const prev = useCallback(() => setStep((s) => Math.max(primoPasso, s - 1)), [primoPasso]);
 
@@ -649,7 +667,7 @@ export function useSellWizard({
     try {
       let percorso: string;
       if (daCantina) {
-        const caricata = await caricaMediaPubblico(client, "annunci", file);
+        const caricata = await caricaMediaPubblico("annunci", file);
         if (!caricata.ok) {
           toast.error(caricata.error);
           return false;
@@ -733,7 +751,7 @@ export function useSellWizard({
 
     setFotoConfezioneInCorso(true);
     try {
-      const caricata = await caricaMediaPubblico(client, "annunci", file);
+      const caricata = await caricaMediaPubblico("annunci", file);
       if (!caricata.ok) {
         toast.error(caricata.error);
         return;
@@ -855,6 +873,7 @@ export function useSellWizard({
   }, [cellarService, datiBottiglia, modalita, onCantinaCambiata, onNavigate, d.quantita, d.formato, proposteAttive, consensoCatalogo]);
 
   const pubblica = useCallback(async () => {
+    if (riusoInCorso) return;
     if (!isVendita) {
       setInviando(true);
       try {
@@ -931,9 +950,11 @@ export function useSellWizard({
     onCantinaCambiata,
     confermaPrezzoRichiesta,
     statoLogistica,
+    riusoInCorso,
   ]);
 
   const salvaBozza = useCallback(async () => {
+    if (riusoInCorso) return;
     if (!isVendita) {
       setInviando(true);
       try {
@@ -974,7 +995,7 @@ export function useSellWizard({
     } finally {
       setInviando(false);
     }
-  }, [aggiungiInCantina, assicuraBozza, isVendita, listingService, onNavigate, statoLogistica]);
+  }, [aggiungiInCantina, assicuraBozza, isVendita, listingService, onNavigate, statoLogistica, riusoInCorso]);
 
   return {
     modalita,
@@ -1013,6 +1034,8 @@ export function useSellWizard({
     impostaHandoffVenditore: setHandoffVenditore,
     logisticaDichiarata,
     riusoInCorso,
+    fotoCantinaDisponibili,
+    usaFotoCantina,
     prezzoPrecedente,
     prezzoPrecedenteDaConfermare,
     prezzoConfermato,

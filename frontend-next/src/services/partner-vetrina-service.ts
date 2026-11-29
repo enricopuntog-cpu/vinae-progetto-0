@@ -78,7 +78,7 @@ export function creaVetrinaPartnerService(
       if (parti.length !== 2 || !UUID.test(parti[0]) || !UUID.test(parti[1])) {
         return { ok: false, error: RICADUTA };
       }
-      return media.caricaMediaPubblico(client, BUCKET_PARTNER_VETRINE, file, parti[1]);
+      return media.caricaMediaPubblico(BUCKET_PARTNER_VETRINE, file, parti[1]);
     },
 
     async cancellaMedia(percorsi) {

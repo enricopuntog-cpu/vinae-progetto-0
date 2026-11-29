@@ -208,7 +208,7 @@ export function ListingOwnerActions({ annuncio }: { annuncio: AnnuncioProprietar
         return;
       }
 
-      const caricata = await caricaMediaPubblico(client, BUCKET_ANNUNCI, file);
+      const caricata = await caricaMediaPubblico(BUCKET_ANNUNCI, file);
       if (!caricata.ok) {
         setErroreUpload(caricata.error);
         toast.error(caricata.error);

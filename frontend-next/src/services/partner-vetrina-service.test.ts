@@ -104,7 +104,7 @@ describe("VetrinaPartnerService (titolare)", () => {
     };
     expect(await creaVetrinaPartnerService(c, media).caricaMedia(`${T}/${P}`, blob))
       .toEqual({ ok: true, data: percorso });
-    expect(chiamate).toEqual([{ tipo: "carica", args: [c, BUCKET_PARTNER_VETRINE, blob, P] }]);
+    expect(chiamate).toEqual([{ tipo: "carica", args: [BUCKET_PARTNER_VETRINE, blob, P] }]);
   });
 
   it("non carica fuori da una cartella valida", async () => {

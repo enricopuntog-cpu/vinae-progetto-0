@@ -24,6 +24,7 @@ roots="'$root_a','$root_b','$root_c','$root_d'"
 pass=0
 fail=0
 media_fixture=false
+media_key=
 media_attore=18000000-0000-4000-8000-000000000010
 media_titolare=18000000-0000-4000-8000-000000000011
 
@@ -43,6 +44,11 @@ drop role if exists wi018_a, wi018_b, wi018_c;
 commit;
 SQL
   if [ "$media_fixture" = true ]; then
+    if [ -n "$media_key" ]; then
+      sql "select public.media_pubblici_esito('annunci', '$media_key');
+        select private.media_pubblici_attesta_rimozione('annunci', '$media_key', false, 'fixture-solo-transazione');" \
+        >/dev/null || status=1
+    fi
     sql "delete from auth.users where id in ('$media_attore', '$media_titolare')
       and email like 'wi018-lock-%@grid.test'" >/dev/null || status=1
   fi
@@ -210,5 +216,34 @@ wait "$seconda"
 verifica "una pubblicazione autorizzata mantiene il lock fino alla fine della transazione" \
   "$(head -n 1 "$out/seconda")" "sospeso"
 
-echo "wi018 concorrenza ricerca, Brain e autorizzazione media: $pass/$((pass + fail))"
+media_key="$(sql "select public.media_pubblici_prenota('$media_titolare','annunci',null,gen_random_uuid(),'image/png')->>'percorso'")"
+[ -n "$media_key" ]
+sql "select public.media_pubblici_inizia('$media_titolare','annunci','$media_key',false);
+     select public.media_pubblici_valida('annunci','$media_key',42);" >/dev/null
+scrivi="insert into storage.objects (bucket_id, name, version, metadata)
+  values ('annunci', '$media_key', gen_random_uuid()::text, '{\"mimetype\":\"image/png\",\"size\":42}')"
+recupera="select public.media_pubblici_esito('annunci','$media_key')"
+
+# Nessun byte è inviato a Storage. La scrittura di metadati è la stessa
+# transazione della guardia, tenuta aperta e poi annullata nel banco.
+PGAPPNAME=wi018_commit_conteso sql "begin; set local statement_timeout='25s';
+  $scrivi; select pg_sleep(20); rollback;" >"$out/prima" 2>&1 &
+prima=$!
+attendi_sessione wi018_commit_conteso
+PGAPPNAME=wi018_recupero_conteso sql "$recupera" >"$out/seconda" 2>&1 &
+seconda=$!
+attendi_sessione wi018_recupero_conteso transactionid
+ferma_media wi018_commit_conteso "$prima"
+wait "$seconda"
+verifica "il recupero attende il commit concorrente e conserva l'impegno dopo rollback" \
+  "$(head -n 1 "$out/seconda")/$(sql "select stato || '/' || uscita_incerta from private.media_pubblici_upload where percorso='$media_key'")" \
+  "f/scaduto/true"
+
+# L'esito chiuso non può essere riaperto da una scrittura ritardata.
+esito_seconda=ammessa
+"${PSQL[@]}" -v VERBOSITY=verbose -c "$scrivi" >"$out/seconda" 2>&1 || esito_seconda=rifiutata
+verifica "il commit ritardato dopo il recovery è respinto dalla guardia Storage" \
+  "$esito_seconda/$(grep -c '42501.*Pubblicazione senza validazione' "$out/seconda" || true)" "rifiutata/1"
+
+echo "wi018 concorrenza ricerca, Brain, autorizzazione e recovery media: $pass/$((pass + fail))"
 [ "$fail" = 0 ]
