@@ -10,7 +10,8 @@ const codice = (errore) => {
 
 const RIFIUTI_DERIVAZIONE = new Set(["42501", "53400", "22023"]);
 
-export async function eseguiUnGiro(db, { leaseSecondi = 300, analisi = ANALISI } = {}) {
+export async function eseguiUnGiro(db, opzioni = {}) {
+  const { leaseSecondi = 300, analisi = ANALISI } = opzioni;
   const presa = await db.claim(leaseSecondi);
   if (!presa) return { esito: "niente_da_fare" };
   const { task_id: task, lease_token: lease, task_type: tipo } = presa;
@@ -41,19 +42,32 @@ export async function eseguiUnGiro(db, { leaseSecondi = 300, analisi = ANALISI }
     } catch {
       // lease gia scaduto o agente disabilitato: il database rimettera il task in coda
     }
-    return { esito: "errore", task, tipo, codice: codice(errore) };
+    // WI-019: un abbandono voluto (arresto o scadenza) si distingue da un guasto del task.
+    return { esito: opzioni.segnale?.aborted ? "interrotto" : "errore", task, tipo, codice: codice(errore) };
   }
 }
 
-/** Al massimo `massimo` task; si ferma alla coda vuota o al primo errore (nessun ciclo di ritentativi). */
+/**
+ * Al massimo `massimo` task; si ferma alla coda vuota o al primo errore (nessun ciclo di ritentativi). WI-019: non
+ * prende altro se l'ospite ha chiesto l'arresto (`continua`) o se il lavoro è stato abbandonato (`segnale`).
+ */
 export async function eseguiLotto(db, massimo = 1, opzioni = {}) {
   const limite = Math.min(Math.max(Math.trunc(massimo) || 1, 1), 20);
+  const { segnale, continua = () => true } = opzioni;
   const giri = [];
   for (let i = 0; i < limite; i++) {
-    const giro = await eseguiUnGiro(db, opzioni);
+    if (segnale?.aborted || !continua()) break;
+    let giro;
+    try {
+      giro = await eseguiUnGiro(db, opzioni);
+    } catch (errore) {
+      // un abbandono durante la presa non lascia un lease: non è un guasto
+      if (segnale?.aborted) break;
+      throw errore;
+    }
     if (giro.esito === "niente_da_fare") break;
     giri.push(giro);
-    if (giro.esito === "errore") break;
+    if (giro.esito === "errore" || giro.esito === "interrotto") break;
   }
   return giri;
 }
