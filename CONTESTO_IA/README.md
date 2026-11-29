@@ -77,11 +77,12 @@ Aprire soltanto ciò che serve al task:
   Dall'[audit WI-016](../docs/audits/WI-016-CONSOLIDATED-REVIEW.md) restano questi blocchi.
   Il [report WI-018](../docs/audits/WI-018-SECURITY-ABUSE.md)
   contiene le correzioni di concorrenza, il percorso Storage validato e la matrice dei gate
-  ancora aperti. FIX-01 circoscrive la correzione a contabilizzazione e
-  recovery Storage, autorizzazione atomica e gate firme pre-cutover.
-  Il recovery Storage in assenza di traffico e la pulizia schedulata a
-  lotti dei temporanei AI restano in WI-019
-  e l'efficienza della prenotazione economica resta in WI-020.
+  ancora aperti. FINAL riceve i byte in memoria nel backend Next e ottiene
+  un impegno Storage solo alla pubblicazione, con autorizzazione atomica e
+  gate firme causale. Il recupero delle prenotazioni effimere è in WI-018.
+  Il recovery degli orfani già pubblicati in assenza di traffico e la
+  pulizia schedulata a lotti dei temporanei AI restano in WI-019.
+  L'efficienza della prenotazione economica resta in WI-020.
 
   1. Per il rilascio WI-018, verificare la transizione dei client cached, concordare le soglie Storage e stimare il rischio residuo delle proiezioni pubbliche origine. Configurazione Turnstile e attivazione restano gate distinti.
   2. Rivedere il delta delle prove concorrenti di ricerca e Brain. Misurare l'efficienza economica della prenotazione AI conservativa. Verificare la pulizia dei temporanei AI a lotti e con lo scheduler. Attestare la disattivazione effettiva del legacy AI e l'assenza di credenziali operative prima di aprire il gateway.

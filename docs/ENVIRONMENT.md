@@ -47,7 +47,7 @@ configurazione Stripe di test non sono stati verificati nell'ambiente scelto.
 | `NEXT_PUBLIC_SUPABASE_URL` | client/server | URL progetto Supabase. |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | client/server | Chiave publishable/anon soggetta a RLS. |
 | `NEXT_PUBLIC_AUTH_TURNSTILE_SITE_KEY` | client/server | Chiave pubblica del widget Auth. Vuota per default. Configurarla sul frontend prima di autorizzare la verifica nativa in Supabase Auth. Il segreto Turnstile risiede soltanto in Supabase Auth. |
-| `SUPABASE_SERVICE_ROLE_KEY` | solo server | Bypassa RLS. WI-018 la usa per firmare upload privati, confermare la validazione e pubblicare. La sua assenza ferma i nuovi upload pubblici e conserva letture e Cantina privata. Mai nel browser o nei log. |
+| `SUPABASE_SERVICE_ROLE_KEY` | solo server | Bypassa RLS. WI-018 la usa dal backend Next per prenotare, pubblicare e riconciliare i media ricodificati. La sua assenza ferma i nuovi upload pubblici. Mai nel browser o nei log. Sul collaudo hosted deve appartenere al solo ramo Supabase isolato ed essere coerente con URL e chiave pubblica della Preview. |
 | `PAYMENTS_ENABLED` | solo server | Kill switch del checkout e del webhook. |
 | `NEXT_PUBLIC_PHASE_7_PAYMENTS_ENABLED` | client | Visibilità UI soltanto; non autorizza operazioni. |
 | `NEXT_PUBLIC_PAYMENT_ACTIONS_ENABLED` | client | Permette alla UI di tentare il comando finale; soltanto `true` esatto. Non sostituisce `PAYMENTS_ENABLED`. |

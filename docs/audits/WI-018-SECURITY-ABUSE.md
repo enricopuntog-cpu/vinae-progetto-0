@@ -1,5 +1,117 @@
 # WI-018 — Sicurezza e protezione dagli abusi
 
+## FINAL del 29 novembre 2026
+
+Il candidato riceve una foto per POST nello stesso sito, sulla route Node
+`/api/media-pubblici`. Il corpo è binario e viene letto in memoria con conteggio
+dei byte effettivi, cancellazione e scadenza di 15 secondi. Next autentica
+la sessione con il client SSR esistente. Il database ammette il titolare attivo
+e, per la vetrina, il Partner di cui è titolare. La ricodifica Sharp conserva
+il formato accettato sul server, applica l'orientamento e rimuove i metadati.
+La pubblicazione usa la service role sul server e la guardia definitiva
+`private.media_pubblici_autorizza_commit()` di FIX-01 mantiene i lock fino al
+commit della versione. I controlli di associazione e immutabilità continuano
+a usare il manifest della stessa transazione Storage.
+
+Annunci riceve fino a 4 MiB. Le foto fra 4 e 5 MiB possono essere convertite
+in WebP nel browser riusando l'encoder della vetrina, senza ritaglio o
+ridimensionamento. Una foto che resta oltre soglia richiede un file più
+leggero. Il tetto Storage e la ricodifica Annunci restano a 5 MiB. Partner
+riceve WebP fino a 2 MiB come prima. Il limite documentato della funzione
+Netlify è 6 MB per il payload bufferizzato, circa 4,5 MB binari dopo la
+codifica Base64. Il buffering della piattaforma precede i controlli della
+route. La misura dei limiti e dei tempi sull'adattatore hosted è un gate
+separato. Riferimenti [Next.js su Netlify](https://docs.netlify.com/build/frameworks/framework-setup-guides/nextjs/overview/)
+e [limiti delle funzioni](https://docs.netlify.com/build/functions/configuration/).
+
+Il wizard Vendi, la modifica di Annunci, le foto della confezione e la
+vetrina Partner chiamano lo stesso client di upload. Nel riuso da Cantina,
+aprire il wizard legge disponibilità e prezzo. Il comando esplicito per
+il riuso crea le copie pubbliche e il wizard attende l'esito prima di
+salvare o proseguire. La copia usa la lettura della bottiglia e delle foto
+private con la sessione del titolare. Gli originali seguono il percorso
+privato esistente. Le action FIX-01 che emettevano firme restituiscono
+un messaggio di aggiornamento. Una nuova migration additiva
+`20261202140000_wi_018_ricezione_server.sql` chiude le scritture sul vecchio
+bucket e conserva l'inventario per eventuale riconciliazione. Le quattro
+migration pubblicate sono conservate.
+
+### Quote, recupero e intervento operativo
+
+| Stato | Limite e transizione |
+| --- | --- |
+| Prenotazione effimera | 2 per titolare, 64 globali, 25 secondi per prendere il lease. Al massimo 1 lease di ricezione e validazione per titolare, 4 globali, 45 secondi. Sharp elabora una foto per istanza. Il limite superiore dalla prenotazione è 70 secondi se il lease parte al limite dei primi 25. La prima nuova ammissione dopo la scadenza riusa la capacità e pota a lotti. |
+| Media pubblicato | Quote cumulative preesistenti di 120 oggetti e 300 MiB per Annunci e 24 oggetti e 24 MiB per Partner, per titolare. Le copie pubblicate prive di associazione diventano eleggibili alla rimozione dopo 24 ore, con un lotto opportunistico sul traffico di quel titolare e bucket. |
+| Scrittura verso Storage | Transizione atomica unica prima dell'invio. Un commit accertato registra la versione e chiude l'impegno. Una risposta persa si riconcilia col manifest. Scritture incerte o precedenti ingressi ancora aperti fermano le nuove scritture a 2 per titolare o 16 globali. |
+| Rimozione pubblica | 12 impegni per titolare, 64 globali. Fino a tre tentativi distanziati di un minuto, con controllo delle associazioni al claim. Solo un DELETE singolo confermato seguito dall'assenza dell'oggetto consente la chiusura automatica. I percorsi immutabili evitano che un retry cancelli una nuova versione. |
+
+L'ammissione riusa il rate limiter del progetto con 40 richieste al minuto
+per titolare e 320 globali, soggette anche ai limiti PostgREST preesistenti.
+
+Un timeout, un 404 e l'assenza di metadati conservano l'addebito incerto.
+La vista riservata `private.media_pubblici_impegni` espone conteggi e byte
+per bucket al solo operatore DB e l'applicazione registra codici senza
+contenuti, token o percorsi. In caso di blocco, l'operatore individua
+le righe pendenti nel manifest e verifica la chiusura delle operazioni in
+volo e la rimozione fisica con il provider. Usa poi
+`private.media_pubblici_attesta_rimozione` con un riferimento operativo,
+solo dopo un riscontro positivo indipendente. Per un worker terminato
+durante la chiamata Storage, la prima ammissione successiva alla scadenza
+chiude il percorso e conserva il relativo impegno. Il breaker si riapre
+sotto soglia a commit confermato o ad attestazione accettata.
+
+La pulizia dei file parziali interni è del provider. Il piano dati verifica
+oggetti, manifest e versione. Il limite applicativo degli impegni non stima
+i byte temporanei interni o un tempo di bonifica del provider.
+[Accesso Storage](https://supabase.com/docs/guides/storage/security/access-control),
+[DELETE di oggetti](https://supabase.com/docs/guides/storage/management/delete-objects)
+e [file parziali](https://supabase.com/kb/troubleshooting/storage-clean-up-partial-files-from-failed-or-aborted-uploads).
+
+### Evidenze e gate di rilascio
+
+- Il commit applicativo `07745ea` è sul ramo locale `codex/wi-018-security-abuse`. La baseline GitHub era `29ecc6c5dfc0600ac6c86357d753b3afa6b67e6a`. Nessuna PR o run CI WI-018 è stata aperta in questa sessione. Il ruleset richiede sei controlli sulla testa della PR. Per la precedente PR #331 è visibile il check Supabase Preview su un progetto separato.
+- Il caso RED sul ledger FIX-01 riproduce il blocco dopo due ingressi abbandonati prima dei byte. La griglia FIX-01 resta obbligatoria alla sua tappa del ledger. La griglia finale misura il recupero reale dopo 25 secondi, verifica la scadenza di 64 riserve sintetiche, il fencing, il breaker e le rimozioni a esito incerto.
+- Il gate firme emette due capacità equivalenti per ciascun bucket con titolare e Partner reali di prova. Carica la prima, verifica hash e versione, conserva la seconda ancora valida e la presenta dopo le migration. Il rifiuto richiede il messaggio della guardia WI-018 e l'assenza dell'oggetto. Il test tenta anche una sostituzione con bytes diversi, confronta hash e versione storici e pubblica dal nuovo percorso autorizzato. Lo stesso harness verifica la route Next con Auth, ricodifica e commit reali.
+- La review indipendente ha rilevato e fatto correggere la pulizia opportunistica, l'origine delle Deploy Preview, gli esiti differiti, l'idempotenza dopo una risposta interrotta e la concorrenza Sharp. Ha preservato l'autorizzazione definitiva al commit. La griglia concorrente prova entrambi gli ordini di moderazione e il fencing fra recovery e pubblicazione.
+- Nel banco locale, PostgreSQL 17 e Storage 1.72.1, ledger finale 157. FIX-01 14/14, caso RED 1/1, griglia FINAL 17/17, firme 2/2, Storage HTTP 7/7, route Next 3/3 e concorrenza 10/10. Le griglie Cantina 21/21, logistica Annunci 49/49, Partner 33/33, privilegi SECURITY DEFINER 34/34 e ciclo vita catalogo 57/57 sono verdi. La scadenza per ammettere un nuovo upload è stata osservata dopo 25,1 secondi per le prenotazioni. Per i lease di ricezione la prova ha verificato la durata impostata e il fencing dopo scadenza. I 70 secondi totali sono il limite derivato dai due lease.
+- Next 16.4.5 ha accettato un PNG binario da 4 MiB e un WebP da 2 MiB alle soglie esatte. Il POST autenticato è riuscito da Chrome desktop e da Chrome con profilo Pixel 5 emulato. La prova copre il trasporto della route e i cookie. Il collaudo hosted e il percorso completo dell'interfaccia in WebKit sono ancora da eseguire. Bun 1.3.14 ha eseguito 4.225 unit test verdi. Lint mirato, typecheck e build sono verdi.
+- Il ramo Production era al ledger 152, ultima `20261201151000`. Erano presenti solo `main` e il deploy Netlify READY WI-017 `6b0ac0a2b233b94bb8a98f29`. Le letture hanno restituito zero agenti e job attivi, zero righe di consuntivo AI, promozione e proiezione spente, Sentinel schedulato spento e zero bucket di ingresso WI-018.
+- Il banco di questa sessione è stato rimosso. Verificati zero container, volumi, reti e porte WI-018 e assenza dei file temporanei. Il banco VPM-018 risultava ancora disponibile. Le prove hanno usato risorse locali e fixture sintetiche, con sole letture dei servizi remoti.
+- Il merge richiede CI verde sulla testa effettiva e la matrice hosted Storage. Serve una Supabase Preview Micro con dati sintetici se manca un ambiente equivalente. L'integrazione automatica Supabase può consumare risorse già al push del ramo o all'apertura della PR. Il budget proposto è una Preview fino a 60 minuti e 0,10 USD complessivi, con cancellazione e verifica del residuo. [Integrazione GitHub](https://supabase.com/docs/guides/deployment/branching/github-integration) e [costo Branching](https://supabase.com/docs/guides/platform/manage-your-usage/branching).
+
+Il checkpoint `f99047a` fornisce la baseline hosted precedente alle guardie
+Storage. Organizzare il collaudo sullo stesso ramo da questa baseline al
+commit finale, con la configurazione Netlify legata esclusivamente alla
+Preview. Verificare le chiavi per nome e ambito. Usare la stessa coppia di
+canarini per bucket e confrontare versioni e hash a ogni passaggio. Provare
+payload al limite, richieste interrotte, Revoca/Storage, perdita della
+risposta di pubblicazione e DELETE, bundle cached, desktop e mobile.
+Il gate richiede conferma sul runtime Storage effettivo e coordinamento
+del cutover fra schema e bundle prima del merge.
+
+Sessione Codex su GPT-6 con variante e livello di reasoning non attestabili
+nel runtime disponibile. Applicate le skill locali Supabase, Supabase
+Postgres Best Practices, Netlify Functions e Deploy e le procedure di
+progetto `vinea-task`, `vinea-security`, `vinea-review`, `vinea-test` e
+`vinea-browser-qa`. La mappatura è stata eseguita sui consumer e sulle
+migration effettive. Per le skill esterne non invocabili nella sessione si
+sono usati il caso RED nello schema precedente, la diagnosi mirata e la
+verifica del candidato prima della consegna.
+
+### Handoff Claude Code e OmniRoute
+
+Profilo `vinea-coding`. Per WI-019 Autonomous Operations, conservare worker
+cloud indipendente dal PC, scheduler, lease e retry, cancellazione reale,
+idempotenza, heartbeat indipendente, Sentinel, anomalie, recovery degli
+orfani Storage in assenza di traffico, pulizia a lotti dei temporanei AI,
+retention, limiti e kill switch. Il rilascio automatico degli slot effimeri
+appartiene a WI-018. Per WI-020 Intelligence Completion restano fonti
+autorizzate Wine Research, provenienza, autenticità fotografica, valutazione
+e comparabili, gateway AI, efficienza economica delle prenotazioni e
+integrazione con catalogo, marketplace, Cantina e Sommelier. I gate Legacy AI,
+F-06, F-08, Turnstile e promozione si attestano prima delle relative
+attivazioni. Il nuovo mandato decide l'avvio di WI-019.
+
 ## FIX-01 del 29 novembre 2026
 
 **Pronto per re-review del delta. RELEASE e attivazioni restano sospese.** Perimetro della
