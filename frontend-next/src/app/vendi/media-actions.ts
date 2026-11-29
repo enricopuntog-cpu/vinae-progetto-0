@@ -24,4 +24,3 @@ export async function eliminaMediaPubblici(
   return await rimuoviMediaPubblici(contesto.client, contesto.uid, bucket, percorsi)
     ? { ok: true, data: null } : mediaFallita(null);
 }
-

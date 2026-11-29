@@ -116,4 +116,3 @@ describe("pubblicazione media da ricezione effimera", () => {
     ]);
   });
 });
-

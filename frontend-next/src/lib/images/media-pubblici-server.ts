@@ -177,4 +177,3 @@ export async function pubblicaMedia(
   if (pubblicato) return { ok: true, data: percorso };
   return valido ? mediaFallita(null) : { ok: false, error: "La fotografia non è leggibile nel formato indicato." };
 }
-

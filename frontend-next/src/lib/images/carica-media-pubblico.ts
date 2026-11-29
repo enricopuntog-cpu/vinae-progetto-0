@@ -54,4 +54,3 @@ export async function caricaMediaPubblico(
     return { ok: false, error: ERRORE_MEDIA };
   }
 }
-

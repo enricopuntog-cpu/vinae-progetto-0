@@ -452,4 +452,3 @@ if (["--prepara-cutover", "--verifica-cutover", "--verifica-route"].includes(fas
   assert.equal(fase, undefined, "Fase Storage non riconosciuta");
   await verificaCorrente();
 }
-
