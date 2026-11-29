@@ -427,3 +427,17 @@ Prima valgono §8.0–8.1. In più: login dell'osservatore (`grant brain_monitor
 brain_ingest` e righe in `monitor_sender_sources`) e, solo con un canale approvato, di `brain_notify`; token di
 manutenzione nel server e nell'ospite; `VINEA_WORKER_ENABLED=true` per ultimo. Revoca: §8.6, più
 `MEDIA_MAINTENANCE_ENABLED` diverso da `true` e `alter role <login> nologin` del notificatore.
+
+### 10.8 Integrazione dopo il collaudo ospitato di WI-018 (29 novembre 2026)
+
+Ramo riallineato alla testa corretta di PR #333, senza duplicare commit o migration. **Non mergiabile prima di
+WI-018:** una PR su `main` oggi porterebbe anche WI-018, ferma sulla chiave mancante in Netlify.
+
+- Route `/api/manutenzione/media` sulla build di produzione locale: 404 con interruttore assente, con valore diverso
+  da `true` esatto e con token configurato corto; 401 con token mancante, errato o parziale; GET 405 (la rotta è
+  riconoscibile, non accessibile). Non provata nel runtime Netlify.
+- `brain_notify` sul catalogo del banco: nessun login né attributo elevato, membro di nessun ruolo (lo amministra il
+  solo `postgres` che l'ha creato), esegue soltanto le due porte delle notifiche (`SECURITY DEFINER`, `search_path`
+  vuoto), nessun privilegio su tabelle o viste; le porte non sono eseguibili da `anon`, `authenticated`,
+  `service_role` o `brain_worker`.
+- Resta voluto che un arresto che interrompe un task consumi un tentativo.

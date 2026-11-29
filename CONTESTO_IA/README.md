@@ -88,6 +88,19 @@ Aprire soltanto ciò che serve al task:
   stato, fonti collegate e non collegate, limiti e accensione in
   [`COMPANY_BRAIN.md`](../docs/COMPANY_BRAIN.md) §10.
 
+  **Rischi residui da conservare (29 novembre 2026).** Nessuno blocca lo sviluppo; ognuno precede la propria
+  attivazione o va chiuso in un blocco dedicato.
+  - Pagamenti: verificare il limite PostgREST sulle RPC chiamate con la chiave di servizio (l'esenzione WI-018
+    copre solo i media). Non misurato sulle RPC di pagamento.
+  - Legacy AI: attestazione del runtime effettivo. Turnstile: configurazione e attivazione. Protezioni di rete.
+  - F-06 e F-08; gate di promozione, popolamento e proiezione.
+  - Autonomia: host, osservatore indipendente (issue #322 aperta), credenziali e canali Sentinel, scheduler e
+    cadenza della manutenzione.
+  - Media: da Safari l'editor vetrina Partner non carica immagini (preesistente, richiede WebP); upload
+    autenticato nel runtime Netlify da controllare dopo il rilascio; byte parziali del fornitore non verificabili;
+    impegni incerti chiusi solo con attestazione dell'operatore; non dimostrati il lock di un profilo oltre 2 s e
+    la saturazione dei posti di decodifica con più account.
+
   **Ingresso per WI-020 Intelligence Completion (da non avviare senza mandato).** Restano: fonti autorizzate per
   Wine Research con provenienza; autenticità fotografica (nessuna immagine reale oggi); valutazione e comparabili
   (spenta, finalità da approvare); gateway AI ed efficienza economica delle prenotazioni conservative; integrazione
