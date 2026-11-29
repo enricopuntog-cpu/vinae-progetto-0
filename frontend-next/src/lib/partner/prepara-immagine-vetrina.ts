@@ -44,7 +44,14 @@ export type DipendenzeImmagineVetrina = {
   decodifica(file: File): Promise<ImmagineDecodificata>;
   codifica(
     immagine: ImmagineDecodificata,
-    opzioni: { sorgente: Riquadro; larghezza: number; altezza: number; qualita: number },
+    opzioni: {
+      sorgente: Riquadro;
+      larghezza: number;
+      altezza: number;
+      qualita: number;
+      /** Predefinito WebP. Un browser che non lo codifica restituisce PNG. */
+      tipo?: "image/webp" | "image/jpeg";
+    },
   ): Promise<Blob>;
 };
 
@@ -52,12 +59,17 @@ export const dipendenzeBrowser: DipendenzeImmagineVetrina = {
   async decodifica(file) {
     return createImageBitmap(file);
   },
-  async codifica(immagine, { sorgente, larghezza, altezza, qualita }) {
+  async codifica(immagine, { sorgente, larghezza, altezza, qualita, tipo = MIME_IMMAGINE_VETRINA }) {
     const canvas = document.createElement("canvas");
     canvas.width = larghezza;
     canvas.height = altezza;
     const contesto = canvas.getContext("2d");
     if (!contesto) throw new Error("Canvas non disponibile.");
+    if (tipo === "image/jpeg") {
+      // JPEG non ha trasparenza: senza fondo i pixel trasparenti diventano neri.
+      contesto.fillStyle = "#fff";
+      contesto.fillRect(0, 0, larghezza, altezza);
+    }
     contesto.drawImage(
       immagine as CanvasImageSource,
       sorgente.x,
@@ -72,7 +84,7 @@ export const dipendenzeBrowser: DipendenzeImmagineVetrina = {
     return new Promise<Blob>((resolve, reject) => {
       canvas.toBlob(
         (blob) => (blob ? resolve(blob) : reject(new Error("Codifica non riuscita."))),
-        MIME_IMMAGINE_VETRINA,
+        tipo,
         qualita,
       );
     });
