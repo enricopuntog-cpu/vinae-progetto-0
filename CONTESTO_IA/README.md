@@ -75,7 +75,7 @@ Aprire soltanto ciò che serve al task:
   verification-before-completion, systematic-debugging per il runner e Computer Use per la dashboard in sola lettura.
 
   Dall'[audit WI-016](../docs/audits/WI-016-CONSOLIDATED-REVIEW.md) restano questi blocchi.
-  Il [report WI-018](../docs/audits/WI-018-SECURITY-ABUSE.md)
+  Il [report WI-018](../docs/audits/WI-018-SECURITY-ABUSE.md) (chiusura tecnica del 29 novembre 2026 in testa)
   contiene le correzioni di concorrenza, il percorso Storage validato e la matrice dei gate
   ancora aperti. FINAL riceve i byte in memoria nel backend Next e ottiene
   un impegno Storage solo alla pubblicazione, con autorizzazione atomica e

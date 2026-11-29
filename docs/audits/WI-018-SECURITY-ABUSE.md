@@ -1,5 +1,85 @@
 # WI-018 — Sicurezza e protezione dagli abusi
 
+## Chiusura tecnica del 29 novembre 2026 (Claude Code)
+
+**NON rilasciata. Merge fermo su decisioni del founder (spesa Preview, soglie, finestra di cutover).** Nessuna PR,
+nessun merge, nessuna Preview, nessuna scrittura in Production, attivazioni OFF. Ramo `claude/wi-018-closeout`,
+testa tecnica `71bbae9`. Il candidato Codex `ca25dffe` è conservato anche nel tag `wi-018-final-20261129`; il
+worktree `.wi-018` non è stato modificato.
+
+### Difetti del candidato FINAL, riprodotti prima della correzione
+
+Migration additiva `20261202150000_wi_018_recupero_e_autorizzazione.sql` (le cinque precedenti invariate).
+
+| Difetto | Prova RED | Correzione |
+| --- | --- | --- |
+| L'hook PostgREST contava le RPC dei media chiamate con la chiave di servizio per indirizzo del server: 60 al minuto per porta **per tutti gli utenti**, quindi due account fermavano gli upload | PostgREST locale: 65 chiamate, 60 con 200 e 5 con 429, titolari diversi | Esenzione per le sole `media_pubblici_*` con `role = service_role` del JWT verificato. Restano i limiti per titolare e globali; nuovo tetto di 60 rimozioni esplicite al minuto per titolare |
+| Il lotto di 12 del recupero si applicava prima di scartare i media associati: dodici associati in testa affamavano per sempre le copie abbandonate | griglia, caso 18 | filtro nel `WHERE`; il ricontrollo dopo il lock resta |
+| `FOR SHARE NOWAIT`: il salvataggio del proprio profilo durante il commit respingeva la pubblicazione e lasciava un impegno incerto permanente (2 fermano il titolare, 16 tutti) | concorrenza, due casi | `FOR SHARE` con `lock_timeout` 2 s: dopo l'attesa si rilegge la riga confermata, una sospensione continua a vincere |
+| (introdotto dalla correzione precedente, trovato dalla review) un lease scaduto durante l'attesa poteva completare | concorrenza, un caso | scadenza ricontrollata dopo l'autorizzazione |
+| Una vetrina Partner con media storici non si poteva più salvare (il `BEFORE INSERT` dell'upsert non vedeva i percorsi precedenti) | griglia, caso 22; torna rosso con il trigger di `20261202110000` | in `INSERT` i precedenti si leggono dalla riga esistente |
+| Prenotazione lasciata in vita con decoder occupato; chiusura persa dopo un DELETE confermato senza ritentativo | due test Bun | rilascio immediato; un solo nuovo tentativo della sola chiusura |
+| La suite browser non avrebbe potuto passare: il server di prova non aveva la chiave di servizio, e nessun caso attraversava `/api/media-pubblici` | assente dal `webServer`; ricerca nei casi | chiave locale con le guardie anti-progetto ospitato; nuovo `e2e/media-pubblici.e2e.ts`; pulizia estesa agli oggetti senza proprietario (la guardia residui li aveva rilevati) |
+
+### Evidenze
+
+Sul banco locale ricostruito dalle migration (ledger 158): ricezione 22/22, concorrenza 13/13, HTTP Storage 8/8,
+Partner 33/33, logistica 49/49, Cantina 21/21, SECURITY DEFINER 34/34, superfici anonime 34/34. Impronta della
+promozione invariata `64e038526a78f44070a54498fd0ff607`. Il caso 12 di `12zu` fallisce se la tabella dei contatori
+contiene residui degli harness: in CI la griglia li precede.
+
+In CI, avviata a mano sul ramo **senza PR** (il check Supabase Preview risulta `skipped`; solo il ramo `main`):
+
+- gate database completo su `5f50be5` (run 46283106188): firme pre-cutover 2/2, FIX-01 e RED allo schema
+  intermedio, route Next 3/3, HTTP 8/8, 177/177 controlli E2E finali;
+- Security scan su `5f50be5` (run 46283111774): verde;
+- suite browser completa su `71bbae9` (run 46286310827): **332 passati, 0 instabili, 4 saltati**, pulizia a zero
+  residui. Il wizard carica una foto piccola e una fra 4 e 5 MiB su Chromium desktop, Chromium 375 px e **WebKit**,
+  con manifest confermato e oggetto pubblico leggibile.
+
+Da `5f50be5` a `71bbae9` cambiano solo file della suite browser. Sulla testa `71bbae9`, in locale: `frontend-next`
+lint (0 errori), typecheck, 4.228 test e build; `backend` compileall, Ruff e 37/37. `frontend/` invariato.
+
+### Review indipendente
+
+Una sola, in sola lettura, sul delta ad alto rischio (agente `vinea-security-auditor`, Sonnet, effort alto).
+Confermate: nessuna nuova capacità client, nessuna foto non validata, incertezze addebitate, revoca vincente nei
+due ordini, URL storici conservati; nessun deadlock né cancellazione di media in associazione. Findings F1, F3, F4 e
+il difetto sul decoder corretti qui. **F2 aperto:** una copia pubblicata e abbandonata si recupera solo con nuovo
+traffico dello stesso titolare; il recupero senza traffico è in WI-019. Restano come rischi non dimostrati un
+`bio` enorme che tenga il lock oltre 2 s e la saturazione dei 4 posti di decodifica con più account.
+
+### Non verificato: serve l'ambiente ospitato
+
+- payload nel runtime Netlify effettivo (misurati solo Next locale e CI);
+- scheda con bundle precedente in cache contro il deploy reale (verificate solo le risposte delle vecchie porte);
+- Storage ospitato: pubblicazione, revoca concorrente, riconciliazione degli esiti incerti, DELETE fisico,
+  immagini storiche. Le prove usano Storage 1.72.1 su backend file;
+- interfaccia WebKit dell'editor vetrina Partner (coperti il wizard Annunci in tutti i browser e la route Partner
+  via HTTP);
+- i 70 secondi restano il limite derivato dai due lease; osservata la sola riammissione dopo 25,1 s;
+- operabilità dell'attestazione manuale quando il circuit breaker si apre nel servizio ospitato;
+- i sei check obbligatori sulla testa di una PR (aprire la PR crea la Preview).
+
+### Decisioni del founder per il rilascio
+
+1. **Preview Supabase.** Una sola Micro, dati sintetici, al massimo 60 minuti e 0,10 USD complessivi. La crea
+   l'apertura della PR, quindi serve anche per i sei check. Include il collaudo Netlify legato **solo** a quella
+   Preview. Nessun budget precedente è stato riusato.
+2. **Soglie nuove.** Annunci 120 oggetti e 300 MiB per titolare; vetrina 24 oggetti e 24 MiB; ricezione 4 MiB
+   (5 MiB dopo conversione nel browser); 40 ammissioni al minuto per titolare e 320 globali; 60 rimozioni
+   esplicite al minuto; 16 impegni incerti globali.
+3. **Cutover.** Il merge applica sei migration tramite l'integrazione Supabase e avvia il deploy Netlify: i due non
+   sono atomici e nell'intervallo i nuovi upload pubblici possono essere rifiutati (le letture restano). Prima va
+   confermata **per nome** la presenza di `SUPABASE_SERVICE_ROLE_KEY` nel contesto Production di Netlify: senza,
+   ogni nuovo upload pubblico si ferma. I valori non sono stati letti.
+
+Skill e modello: sessione `claude-sonnet-5-5`; il profilo OmniRoute `vinea-coding` e l'effort effettivo non sono
+attestabili dal runtime. Le skill di progetto risultavano disponibili ma non sono state caricate con lo strumento
+Skill: seguite le procedure di `CLAUDE.md`, metodo RED/GREEN, tre subagenti in sola lettura (due review e un
+controllo del changelog Supabase, senza voci pertinenti dal 1° settembre 2026). Spesa: nessuna risorsa a
+pagamento creata. Banco locale `wi018close` rimosso a fine sessione; il banco `vpm018_audit` non è stato toccato.
+
 ## FINAL del 29 novembre 2026
 
 Il candidato riceve una foto per POST nello stesso sito, sulla route Node
