@@ -11,9 +11,16 @@ async function adattaFotoAnnuncio(file: Blob): Promise<Blob | null> {
     const { width, height } = immagine;
     if (width < 1 || height < 1 || Math.max(width, height) > 12_000 || width * height > 40_000_000) return null;
     const sorgente = { x: 0, y: 0, larghezza: width, altezza: height };
-    for (const qualita of [0.92, 0.82, 0.72]) {
-      const foto = await dipendenzeBrowser.codifica(immagine, { sorgente, larghezza: width, altezza: height, qualita });
-      if (foto.type === "image/webp" && foto.size > 0 && foto.size <= MAX_RICEZIONE_ANNUNCI) return foto;
+    // Safari non codifica WebP da canvas e restituisce PNG: per gli Annunci, che
+    // accettano anche JPEG, si ripiega su quel formato.
+    for (const tipo of ["image/webp", "image/jpeg"] as const) {
+      for (const qualita of [0.92, 0.82, 0.72]) {
+        const foto = await dipendenzeBrowser.codifica(immagine, {
+          sorgente, larghezza: width, altezza: height, qualita, tipo,
+        });
+        if (foto.type !== tipo) break;
+        if (foto.size > 0 && foto.size <= MAX_RICEZIONE_ANNUNCI) return foto;
+      }
     }
     return null;
   } finally {
