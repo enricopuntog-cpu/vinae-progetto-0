@@ -67,6 +67,18 @@ export const payloadJwt = (token: string): Record<string, unknown> | null => {
   }
 };
 
+/** Rifiuta una chiave Supabase vuota o che appartenga a un progetto ospitato. */
+export const garantisciChiaveLocale = (chiave: string, nome: "anonima" | "di servizio"): void => {
+  if (!chiave) throw new IsolamentoNonProvato(`chiave ${nome} mancante`);
+  if (chiave.includes(PRODUCTION_REF)) {
+    throw new IsolamentoNonProvato(`la chiave ${nome} nomina il progetto di produzione`);
+  }
+  const claims = payloadJwt(chiave);
+  if (claims && ("ref" in claims || String(claims.iss ?? "").includes(PRODUCTION_REF))) {
+    throw new IsolamentoNonProvato(`la chiave ${nome} appartiene a un progetto ospitato`);
+  }
+};
+
 /**
  * Lancia `IsolamentoNonProvato` se anche una sola condizione non è dimostrata.
  * Non ha un percorso "forza": un caso che non si può isolare resta NON VERIFICATO.
@@ -91,13 +103,7 @@ export const garantisciBersaglioIsolato = (bersaglio: BersaglioE2E): void => {
     }
   }
 
-  if (anonKey.includes(PRODUCTION_REF)) {
-    throw new IsolamentoNonProvato("la chiave anonima nomina il progetto di produzione");
-  }
-  const claims = payloadJwt(anonKey);
-  if (claims && ("ref" in claims || String(claims.iss ?? "").includes(PRODUCTION_REF))) {
-    throw new IsolamentoNonProvato("la chiave anonima appartiene a un progetto ospitato");
-  }
+  garantisciChiaveLocale(anonKey, "anonima");
 
   if (!/^supabase_db_[A-Za-z0-9_.-]+$/.test(dbContainer)) {
     throw new IsolamentoNonProvato("il database non è il container locale `supabase_db_*`");

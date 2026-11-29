@@ -112,6 +112,11 @@ delete from public.audit_log where attore_id in (select id from e2e_utenti);
 delete from private.rate_limit_buckets where subject in (select 'user:' || id::text from e2e_utenti);
 -- Oggetti di Storage caricati dagli utenti della fixture (foto di annunci e Cantina).
 delete from storage.objects where owner in (select id from e2e_utenti) or owner_id in (select id::text from e2e_utenti);
+-- WI-018: le foto pubbliche le scrive il server con la chiave di servizio, quindi non hanno un proprietario Storage.
+-- Si riconoscono dal percorso `<utente>/…`; con loro va via il manifest. Solo sullo stack effimero dedicato.
+delete from storage.objects
+ where bucket_id in ('annunci', 'partner-vetrine') and split_part(name, '/', 1) in (select id::text from e2e_utenti);
+delete from private.media_pubblici_upload where titolare in (select id from e2e_utenti);
 
 -- Utenti registrati dal browser: id casuale, quindi fuori dal prefisso che la pulizia 12zk conosce.
 delete from public.user_roles

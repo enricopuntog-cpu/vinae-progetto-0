@@ -16,6 +16,7 @@ import {
   decidiUp,
   garantisciDockerLocale,
   garantisciBersaglioIsolato,
+  garantisciChiaveLocale,
   leggiIdentitaStack,
   payloadJwt,
   projectIdDaConfig,
@@ -187,6 +188,18 @@ describe("stack E2E dedicato (VPM-018-FIX-E2E-01)", () => {
     // Senza file il motivo deve indicare come creare lo stack dedicato, non un generico errore di formato.
     expect(() => leggiIdentitaStack(null)).toThrow("bun run e2e:stack up");
     expect(leggiIdentitaStack(JSON.stringify({ projectId: PROJECT_ID_E2E, nonce: NONCE, creatoIl: "x" }))).toEqual(identita);
+  });
+
+  test("la chiave di servizio passa le stesse guardie: mai vuota, mai di un progetto ospitato", () => {
+    for (const chiave of [
+      "",
+      `x-${PRODUCTION_REF}`,
+      jwt({ ref: "abcd", role: "service_role" }),
+      jwt({ iss: `https://${PRODUCTION_REF}.supabase.co/auth/v1`, role: "service_role" }),
+    ]) {
+      expect(() => garantisciChiaveLocale(chiave, "di servizio")).toThrow(IsolamentoNonProvato);
+    }
+    expect(() => garantisciChiaveLocale(jwt({ iss: "supabase-demo", role: "service_role" }), "di servizio")).not.toThrow();
   });
 
   test("risolviBersaglio rifiuta lo stack di sviluppo senza eseguire nulla e senza toccare l'ambiente", () => {

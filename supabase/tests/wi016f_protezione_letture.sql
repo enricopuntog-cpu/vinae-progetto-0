@@ -246,5 +246,17 @@ select pg_temp.rec(23, 'ricerca canonica a proiezione accesa: la chiamata dirett
   (select string_agg(scope || '=' || request_count, ', ' order by scope) from private.rate_limit_buckets));
 update catalog.public_projection_settings set enabled = false;
 
+-- WI-018: il tetto globale deve valere anche quando non è un multiplo dei posti.
+select pg_temp.fai(pg_temp.azzera());
+update private.protezione_letture set anonimi_globale_minuto = 5, concorrenza_anonimi = 3
+ where superficie = 'ricerca_vini';
+select pg_temp.rec(24, 'cinque richieste su tre posti: tutta la capacità è utilizzabile',
+  pg_temp.rotazione(6, '198.51.100.#', null) = '5/1');
+select pg_temp.fai(pg_temp.azzera());
+update private.protezione_letture set anonimi_globale_minuto = 2, concorrenza_anonimi = 6
+ where superficie = 'ricerca_vini';
+select pg_temp.rec(25, 'tetto inferiore al numero di posti: ammesse esattamente due richieste',
+  pg_temp.rotazione(6, '198.51.100.#', null) = '2/4');
+
 select id::text, descrizione, passed, detail from esiti order by esiti.id;
 rollback;

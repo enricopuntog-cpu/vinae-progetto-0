@@ -6,7 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from ai_provider import AIProviderError
 from config import Settings
+from server import build_default_services
 from stripe_service import validate_redirect_origin
 
 
@@ -34,6 +36,21 @@ def test_health_is_public(make_harness):
     response = harness.client.get("/api/health")
     assert response.status_code == 200
     assert response.json()["ok"] is True
+
+
+@pytest.mark.asyncio
+async def test_legacy_ai_cannot_be_enabled_with_obsolete_environment(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "test")
+    monkeypatch.setenv("AI_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-unused")
+    services = build_default_services(Settings.from_env())
+    try:
+        with pytest.raises(AIProviderError):
+            await services.ai.complete_text(system="fixture", prompt="fixture", request_id="fixture")
+        with pytest.raises(AIProviderError):
+            await anext(services.ai.stream_text(system="fixture", prompt="fixture", request_id="fixture"))
+    finally:
+        services.close()
 
 
 def test_cors_allows_only_configured_origin(make_harness):

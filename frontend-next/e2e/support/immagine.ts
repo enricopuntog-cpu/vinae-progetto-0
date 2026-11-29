@@ -37,7 +37,17 @@ export const pngSintetico = (larghezza = 640, altezza = 480): Buffer => {
     riga[2 + x * 3] = 0x2e;
     riga[3 + x * 3] = 0x3c;
   }
-  const grezzo = Buffer.concat(Array.from({ length: altezza }, () => riga));
+  const pixel = Buffer.concat(Array.from({ length: altezza }, () => riga.subarray(1)));
+  return pngDaPixel(larghezza, altezza, pixel);
+};
+
+/** PNG RGB a 8 bit dai pixel dati, senza filtri di riga. */
+export const pngDaPixel = (larghezza: number, altezza: number, rgb: Buffer): Buffer => {
+  if (rgb.length !== larghezza * altezza * 3) throw new Error("Pixel non coerenti con le dimensioni.");
+  const passo = larghezza * 3;
+  // Ogni riga è preceduta dal byte di filtro 0.
+  const grezzo = Buffer.alloc((passo + 1) * altezza);
+  for (let y = 0; y < altezza; y++) rgb.copy(grezzo, y * (passo + 1) + 1, y * passo, (y + 1) * passo);
   const intestazione = Buffer.alloc(13);
   intestazione.writeUInt32BE(larghezza, 0);
   intestazione.writeUInt32BE(altezza, 4);

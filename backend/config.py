@@ -36,11 +36,6 @@ class Settings:
     auth_issuer: str | None
     auth_audience: str | None
     auth_roles_claim: str
-    ai_provider: str
-    openai_api_key: str
-    openai_model: str
-    ai_timeout_seconds: int
-    ai_max_output_tokens: int
     sommelier_history_ttl_days: int
     sommelier_max_messages: int
     sommelier_context_messages: int
@@ -71,11 +66,6 @@ class Settings:
             auth_issuer=os.getenv("AUTH_JWT_ISSUER") or None,
             auth_audience=os.getenv("AUTH_JWT_AUDIENCE") or None,
             auth_roles_claim=os.getenv("AUTH_ROLES_CLAIM", "roles"),
-            ai_provider=os.getenv("AI_PROVIDER", "disabled").lower(),
-            openai_api_key=os.getenv("OPENAI_API_KEY", ""),
-            openai_model=os.getenv("OPENAI_MODEL", "gpt-4.1-mini"),
-            ai_timeout_seconds=_int("AI_TIMEOUT_SECONDS", 30),
-            ai_max_output_tokens=_int("AI_MAX_OUTPUT_TOKENS", 800),
             sommelier_history_ttl_days=_int("SOMMELIER_HISTORY_TTL_DAYS", 30),
             sommelier_max_messages=_int("SOMMELIER_MAX_MESSAGES", 100),
             sommelier_context_messages=_int("SOMMELIER_CONTEXT_MESSAGES", 12),
@@ -142,8 +132,6 @@ class Settings:
             self.sommelier_max_messages,
             self.sommelier_context_messages,
             self.sommelier_max_response_chars,
-            self.ai_timeout_seconds,
-            self.ai_max_output_tokens,
             self.payments_rate_limit,
             self.payments_rate_window_seconds,
             self.webhook_rate_limit,

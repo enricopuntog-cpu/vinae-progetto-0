@@ -16,7 +16,7 @@ import { cookies } from "next/headers";
  * sono configurate, invece di lanciare: la build e le pagine senza
  * autenticazione non devono rompersi.
  */
-export async function getSupabaseServerClient(): Promise<SupabaseClient | null> {
+export async function getSupabaseServerClient(signal?: AbortSignal): Promise<SupabaseClient | null> {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (!url || !anonKey) return null;
@@ -24,6 +24,14 @@ export async function getSupabaseServerClient(): Promise<SupabaseClient | null> 
   const cookieStore = await cookies();
 
   return createServerClient(url, anonKey, {
+    ...(signal && {
+      global: {
+        fetch: ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, {
+          ...init,
+          signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal,
+        })) as typeof fetch,
+      },
+    }),
     cookies: {
       getAll() {
         return cookieStore.getAll();
