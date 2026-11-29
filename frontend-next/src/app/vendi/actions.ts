@@ -130,7 +130,7 @@ export async function riusaFotoDellaBottiglia(
     if (!mime || !media) continue;
 
     const prenotazione = await prenotaMediaPubblico(
-      media, uid, BUCKET_ANNUNCI, null, crypto.randomUUID(), mime,
+      media, uid, BUCKET_ANNUNCI, null, crypto.randomUUID(), mime, false,
     );
     if (!prenotazione.ok) continue;
     const { percorso } = prenotazione.data;

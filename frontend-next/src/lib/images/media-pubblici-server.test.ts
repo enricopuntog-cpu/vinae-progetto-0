@@ -1,24 +1,38 @@
 import { describe, expect, it } from "bun:test";
-import type { SupabaseClient } from "@supabase/supabase-js";
 import sharp from "sharp";
 
-import { BUCKET_INGRESSO, pubblicaMedia, supportaMedia } from "@/lib/images/media-pubblici-server";
+import {
+  BUCKET_INGRESSO, pubblicaMedia, supportaMedia, type ClientMediaPubblici,
+} from "@/lib/images/media-pubblici-server";
 
 const MIME = "image/jpeg";
 const PERCORSO = "proprietario/immagine.jpg";
 
-function banco(file: Blob, pubblicato = false) {
+function banco(file: Blob, pubblicato = false, rimozioneConfermata = true) {
   const chiamate: string[] = [];
   let bytes: Buffer | undefined;
   const client = {
-    rpc: async (name: string) => {
+    rpc: async (name: string, args: Record<string, unknown>) => {
       chiamate.push(name);
       if (name === "media_pubblici_inizia") {
         return { data: pubblicato ? { stato: "pubblicato" } : { stato: "in_validazione", mime: MIME } };
       }
       if (name === "media_pubblici_valida") return { data: true };
       if (name === "media_pubblici_esito") return { data: bytes !== undefined };
+      if (name === "media_pubblici_recupera_ingressi") {
+        expect(args.p_ingresso).toBe(`annunci/${PERCORSO}`);
+        return { data: [args.p_ingresso] };
+      }
+      if (name === "media_pubblici_chiude_ingresso") {
+        expect(args.p_rimossi).toEqual([`annunci/${PERCORSO}`]);
+        expect(typeof args.p_recupero).toBe("string");
+      }
       return { data: null };
+    },
+    eliminaOggetto: async (bucket: string, percorso: string) => {
+      expect(percorso).toBe(`annunci/${PERCORSO}`);
+      chiamate.push(`remove:${bucket}`);
+      return rimozioneConfermata;
     },
     storage: {
       from: (bucket: string) => ({
@@ -33,13 +47,9 @@ function banco(file: Blob, pubblicato = false) {
           // I byte possono essere stati accettati mentre si perde la risposta.
           return { error: { statusCode: "503" } };
         },
-        remove: async () => {
-          chiamate.push(`remove:${bucket}`);
-          return { error: null };
-        },
       }),
     },
-  } as unknown as SupabaseClient;
+  } as unknown as ClientMediaPubblici;
   return { client, chiamate, risultato: () => bytes };
 }
 
@@ -54,7 +64,7 @@ describe("pubblicazione media con ingresso privato", () => {
     expect(chiamate).toEqual([
       "media_pubblici_inizia", `download:${BUCKET_INGRESSO}/annunci/${PERCORSO}`,
       "media_pubblici_valida", `upload:annunci/${PERCORSO}`, "media_pubblici_esito",
-      `remove:${BUCKET_INGRESSO}`, "media_pubblici_chiude_ingresso",
+      "media_pubblici_recupera_ingressi", `remove:${BUCKET_INGRESSO}`, "media_pubblici_chiude_ingresso",
     ]);
     expect((await sharp(risultato()!).metadata()).exif).toBeUndefined();
   });
@@ -65,8 +75,16 @@ describe("pubblicazione media con ingresso privato", () => {
     expect(risultato()).toBeUndefined();
     expect(chiamate).toEqual([
       "media_pubblici_inizia", `download:${BUCKET_INGRESSO}/annunci/${PERCORSO}`,
-      "media_pubblici_esito", `remove:${BUCKET_INGRESSO}`, "media_pubblici_chiude_ingresso",
+      "media_pubblici_esito", "media_pubblici_recupera_ingressi",
+      `remove:${BUCKET_INGRESSO}`, "media_pubblici_chiude_ingresso",
     ]);
+  });
+
+  it("trattiene l'ingresso se la rimozione non è confermata da Storage", async () => {
+    const { client, chiamate } = banco(new Blob(["testo sintetico"], { type: MIME }), false, false);
+    expect((await pubblicaMedia(client, "proprietario", "annunci", PERCORSO)).ok).toBe(false);
+    expect(chiamate).toContain(`remove:${BUCKET_INGRESSO}`);
+    expect(chiamate).not.toContain("media_pubblici_chiude_ingresso");
   });
 
   it("un replay già pubblicato non scarica, decodifica o sovrascrive il file", async () => {

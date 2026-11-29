@@ -377,7 +377,7 @@ describe("riuso delle fotografie fra cantina e annunci", () => {
   it("costruisce il percorso di destinazione dall'utente della sessione", () => {
     const sorgente = azioni();
     expect(sorgente).toInclude("const uid = utente.user.id;");
-    expect(sorgente).toInclude("media, uid, BUCKET_ANNUNCI, null, crypto.randomUUID(), mime");
+    expect(sorgente).toInclude("media, uid, BUCKET_ANNUNCI, null, crypto.randomUUID(), mime, false");
   });
 
   it("chiede conferma del prezzo ereditato invece di applicarlo in silenzio", () => {

@@ -415,6 +415,7 @@ summary "- $(printf '%s\n' "$wi016_conc" | grep 'wi016 concorrenza e processi ve
 # WI-016 F/G: protezione delle letture (identita attestata, isolamento, tetti) e completamento (porte admin, kill
 # switch, prezzi utente spenti, conservazione su sole fixture, superficie dell'acquisizione). ROLLBACK.
 run_grid "wi016f protezione delle letture" wi016f_protezione_letture.sql 3
+run_grid "wi018 fix-01 quota e autorizzazione" wi018_fix_01_storage.sql 3
 media_wi018="$(E2E_SUPABASE_URL="$E2E_SUPABASE_URL" E2E_ANON_KEY="$E2E_ANON_KEY" \
   E2E_SERVICE_KEY="$E2E_SERVICE_KEY" node "$TESTS/wi018_media_pubblici_e2e.mjs")" \
   || { printf '%s\n' "$media_wi018"; die "WI-018 HTTP Storage: fallita."; }

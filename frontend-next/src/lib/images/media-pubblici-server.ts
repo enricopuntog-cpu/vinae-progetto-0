@@ -8,6 +8,10 @@ export type BucketMediaPubblici = "annunci" | "partner-vetrine";
 export const BUCKET_INGRESSO = "media-pubblici-ingresso";
 export const ERRORE_MEDIA = "Il caricamento non è disponibile. Riprova o aggiorna la pagina.";
 
+export type ClientMediaPubblici = SupabaseClient & {
+  eliminaOggetto: (bucket: BucketMediaPubblici | typeof BUCKET_INGRESSO, percorso: string) => Promise<boolean>;
+};
+
 const MAX_BYTE_PARTNER = 2 * 1024 * 1024;
 const FORMATI_ANNUNCI = new Set(["image/jpeg", "image/png", "image/webp", "image/avif"]);
 
@@ -18,17 +22,35 @@ export function supportaMedia(bucket: BucketMediaPubblici, mime: string, dimensi
   );
 }
 
-export function clientMediaPubblici(): SupabaseClient | null {
+export function clientMediaPubblici(): ClientMediaPubblici | null {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) return null;
-  return createClient(url, key, {
+  const client = createClient(url, key, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     global: {
       fetch: ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, {
         ...init,
         signal: AbortSignal.timeout(12_000),
       })) as typeof fetch,
+    },
+  });
+  return Object.assign(client, {
+    async eliminaOggetto(bucket: BucketMediaPubblici | typeof BUCKET_INGRESSO, percorso: string) {
+      const nome = percorso.split("/").map(encodeURIComponent).join("/");
+      // Il DELETE singolo attende la rimozione della versione individuata
+      // da Storage. Il DELETE batch può mascherare errori parziali del backend.
+      try {
+        const risposta = await fetch(new URL(`/storage/v1/object/${bucket}/${nome}`, url), {
+          method: "DELETE",
+          headers: { apikey: key, Authorization: `Bearer ${key}` },
+          redirect: "error",
+          signal: AbortSignal.timeout(12_000),
+        });
+        return risposta.status === 200;
+      } catch {
+        return false;
+      }
     },
   });
 }
@@ -39,41 +61,55 @@ export function mediaFallita<T>(errore: unknown): Result<T> {
 }
 
 export async function rimuoviMediaPubblici(
-  client: SupabaseClient, uid: string, bucket: BucketMediaPubblici, percorsi: string[] | null,
+  client: ClientMediaPubblici, uid: string, bucket: BucketMediaPubblici, percorsi: string[] | null,
 ): Promise<boolean> {
   const { data, error } = await client.rpc("media_pubblici_prepara_rimozione", {
     p_titolare: uid, p_bucket: bucket, p_percorsi: percorsi,
   });
   if (error || !Array.isArray(data)) return false;
   if (data.length === 0) return true;
-  const rimozione = await client.storage.from(bucket).remove(data);
-  if (rimozione.error) return false;
-  const chiusura = await client.rpc("media_pubblici_chiude_rimozione", { p_bucket: bucket, p_percorsi: data });
-  return !chiusura.error;
+  const rimossi = await rimuoviSingolarmente(client, bucket, data);
+  if (rimossi.length === 0) return false;
+  const chiusura = await client.rpc("media_pubblici_chiude_rimozione", { p_bucket: bucket, p_percorsi: rimossi });
+  return !chiusura.error && rimossi.length === data.length;
 }
 
-async function rimuoviIngressi(client: SupabaseClient, percorsi: string[]): Promise<void> {
-  if (percorsi.length === 0) return;
-  const rimozione = await client.storage.from(BUCKET_INGRESSO).remove(percorsi);
-  if (rimozione.error) throw rimozione.error;
-  const chiusura = await client.rpc("media_pubblici_chiude_ingresso", { p_percorsi: percorsi });
+async function rimuoviSingolarmente(
+  client: ClientMediaPubblici, bucket: BucketMediaPubblici | typeof BUCKET_INGRESSO, percorsi: string[],
+): Promise<string[]> {
+  const esiti = await Promise.all(percorsi.map((percorso) => client.eliminaOggetto(bucket, percorso)));
+  return percorsi.filter((_, indice) => esiti[indice]);
+}
+
+async function recuperaIngressi(client: ClientMediaPubblici, ingresso: string | null): Promise<void> {
+  const recupero = crypto.randomUUID();
+  const { data, error } = await client.rpc("media_pubblici_recupera_ingressi", {
+    p_recupero: recupero, p_titolare: null, p_ingresso: ingresso,
+  });
+  if (error) throw error;
+  if (!Array.isArray(data) || data.length === 0) return;
+  const rimossi = await rimuoviSingolarmente(client, BUCKET_INGRESSO, data);
+  if (rimossi.length < data.length) console.warn("[media-pubblici] rimozione ingresso da riconciliare");
+  if (rimossi.length === 0) return;
+  const chiusura = await client.rpc("media_pubblici_chiude_ingresso", {
+    p_recupero: recupero, p_rimossi: rimossi,
+  });
   if (chiusura.error) throw chiusura.error;
 }
 
 export async function prenotaMediaPubblico(
-  client: SupabaseClient,
+  client: ClientMediaPubblici,
   uid: string,
   bucket: BucketMediaPubblici,
   partner: string | null,
   richiesta: string,
   mime: string,
+  ricezione: boolean,
 ): Promise<Result<{ percorso: string; pubblicato: boolean }>> {
   // Per richiesta si recupera al massimo un lotto. Le rimozioni fallite
   // ricompaiono alla richiesta successiva e continuano a contare nella quota.
   try {
-    const { data, error } = await client.rpc("media_pubblici_ingresso_scaduto", { p_titolare: null });
-    if (error) throw error;
-    if (Array.isArray(data)) await rimuoviIngressi(client, data);
+    await recuperaIngressi(client, null);
     if (!await rimuoviMediaPubblici(client, uid, bucket, null)) {
       console.warn("[media-pubblici] recupero media da ripetere");
     }
@@ -83,6 +119,7 @@ export async function prenotaMediaPubblico(
 
   const { data, error } = await client.rpc("media_pubblici_prenota", {
     p_titolare: uid, p_bucket: bucket, p_partner: partner, p_richiesta: richiesta, p_mime: mime,
+    p_ricezione: ricezione,
   });
   if (error) return mediaFallita(error);
   if (data?.stato === "quota") {
@@ -100,7 +137,7 @@ export async function prenotaMediaPubblico(
 let decodificaAttiva = false;
 
 export async function pubblicaMedia(
-  client: SupabaseClient,
+  client: ClientMediaPubblici,
   uid: string,
   bucket: BucketMediaPubblici,
   percorso: string,
@@ -116,7 +153,7 @@ export async function pubblicaMedia(
 }
 
 async function validaEPubblica(
-  client: SupabaseClient,
+  client: ClientMediaPubblici,
   uid: string,
   bucket: BucketMediaPubblici,
   percorso: string,
@@ -164,7 +201,7 @@ async function validaEPubblica(
       const esito = await client.rpc("media_pubblici_esito", { p_bucket: bucket, p_percorso: percorso });
       if (esito.error) throw esito.error;
       pubblicato = esito.data === true;
-      if (!sorgenteCantina) await rimuoviIngressi(client, [ingresso]);
+      if (!sorgenteCantina) await recuperaIngressi(client, ingresso);
     } catch (err) {
       console.warn("[media-pubblici] riconciliazione da ripetere", codiceErrore(err));
     }

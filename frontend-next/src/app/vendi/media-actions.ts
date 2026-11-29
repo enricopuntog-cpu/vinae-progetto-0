@@ -34,7 +34,7 @@ export async function firmaIngressoMedia(
   const contesto = await utenteMedia();
   if (!contesto?.client) return mediaFallita(null);
   const { client, uid } = contesto;
-  const prenotazione = await prenotaMediaPubblico(client, uid, bucket, partner, richiesta, mime);
+  const prenotazione = await prenotaMediaPubblico(client, uid, bucket, partner, richiesta, mime, true);
   if (!prenotazione.ok) return prenotazione;
   const { percorso, pubblicato } = prenotazione.data;
   if (pubblicato) return { ok: true, data: { percorso, origine: null } };

@@ -654,6 +654,37 @@ begin
   perform pg_temp.registra(31, 'WebP esistente senza validazione non associabile alla vetrina',
     v_c.esito = '42501' and v_c.hint = 'immagini_non_validate', v_c.esito || ':' || v_c.hint);
 
+  -- FIX-01: lo stesso Partner aveva un'autorizzazione valida al momento del lease.
+  v_f5 := public.media_pubblici_prenota(c_u1, 'partner-vetrine', v_p1, gen_random_uuid(), 'image/webp')->>'percorso';
+  if public.media_pubblici_inizia(c_u1, 'partner-vetrine', v_f5, false)->>'stato' is distinct from 'in_validazione'
+     or not public.media_pubblici_valida('partner-vetrine', v_f5, 42) then
+    raise exception 'Fixture FIX-01 Partner non validata.';
+  end if;
+  perform private.media_pubblici_autorizza_commit(c_u1, v_p1);
+  v_s := 'ammesso';
+  begin
+    perform private.media_pubblici_autorizza_commit(c_u2, v_p1);
+  exception when insufficient_privilege then
+    v_s := sqlstate;
+  end;
+  perform pg_temp.registra(33, 'la pubblicazione verifica la titolarità corrente del Partner',
+    v_s = '42501', v_s);
+
+  select * into v_c from pg_temp.chiama(
+    format('select to_jsonb(public.partner_admin_decidi(%L, ''revoca'', ''fixture FIX-01''))', v_p1), c_a1);
+  v_ok := v_c.dati #>> '{}' = 'revocato';
+  v_s := 'ammesso';
+  begin
+    insert into storage.objects (bucket_id, name, version, metadata)
+    values ('partner-vetrine', v_f5, gen_random_uuid()::text, '{"mimetype":"image/webp","size":42}');
+  exception when insufficient_privilege then
+    v_s := sqlstate;
+  end;
+  perform pg_temp.registra(32, 'la revoca dopo il lease chiude l’autorizzazione alla pubblicazione',
+    v_ok and v_s = '42501' and not exists (
+      select 1 from storage.objects where bucket_id = 'partner-vetrine' and name = v_f5
+    ), v_c.esito || ':' || v_s);
+
 end $$;
 
 select id, descrizione, passed, detail

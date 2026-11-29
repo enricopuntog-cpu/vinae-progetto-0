@@ -23,6 +23,9 @@ lease=18000000-0000-4000-8000-000000000005
 roots="'$root_a','$root_b','$root_c','$root_d'"
 pass=0
 fail=0
+media_fixture=false
+media_attore=18000000-0000-4000-8000-000000000010
+media_titolare=18000000-0000-4000-8000-000000000011
 
 pulizia() {
   local status=$?
@@ -39,6 +42,10 @@ update brain.orchestration_settings set max_pending_per_type = $limite;
 drop role if exists wi018_a, wi018_b, wi018_c;
 commit;
 SQL
+  if [ "$media_fixture" = true ]; then
+    sql "delete from auth.users where id in ('$media_attore', '$media_titolare')
+      and email like 'wi018-lock-%@grid.test'" >/dev/null || status=1
+  fi
   rm -f -- "$out"/prima "$out"/seconda "$out"/barriera
   rmdir -- "$out"
   exit "$status"
@@ -165,5 +172,43 @@ ricerca 203.0.113.181 >/dev/null
 verifica "ai default la stessa origine viene rifiutata durante la contesa e riparte dopo il rilascio" \
   "$esito_seconda" "rifiutata"
 
-echo "wi018 concorrenza ricerca e Brain: $pass/$((pass + fail))"
+sql "insert into auth.users (id, email, email_confirmed_at, raw_user_meta_data)
+  values ('$media_attore', 'wi018-lock-attore@grid.test', now(), '{\"username\":\"wi018-lock-attore\",\"dob\":\"1980-01-01\"}'),
+         ('$media_titolare', 'wi018-lock-titolare@grid.test', now(), '{\"username\":\"wi018-lock-titolare\",\"dob\":\"1980-01-01\"}');" >/dev/null
+media_fixture=true
+sql "insert into public.profiles (id, username, dob)
+  values ('$media_attore', 'wi018-lock-attore', '1980-01-01'),
+         ('$media_titolare', 'wi018-lock-titolare', '1980-01-01')
+  on conflict (id) do nothing;" >/dev/null
+
+autorizza="select private.media_pubblici_autorizza_commit('$media_titolare', null)"
+revoca="select private.moderazione_utente_provvedimento('$media_attore', '$media_titolare', 'fixture WI-018')"
+ferma_media() {
+  sql "select pg_cancel_backend(pid) from pg_stat_activity where application_name='$1'" >/dev/null
+  wait "$2" || grep -q 'canceling statement due to user request' "$out/prima"
+}
+
+PGAPPNAME=wi018_revoca_prima sql "begin; set local statement_timeout='25s';
+  $revoca; select pg_sleep(20); rollback;" >"$out/prima" 2>&1 &
+prima=$!
+attendi_sessione wi018_revoca_prima
+esito_seconda=ammessa
+"${PSQL[@]}" -v VERBOSITY=verbose -c "$autorizza" >"$out/seconda" 2>&1 || esito_seconda=rifiutata
+verifica "una decisione di moderazione in corso chiude il commit senza attendere" \
+  "$esito_seconda/$(grep -c '55P03' "$out/seconda" || true)" "rifiutata/1"
+ferma_media wi018_revoca_prima "$prima"
+
+PGAPPNAME=wi018_pubblica_prima sql "begin; set local statement_timeout='25s';
+  $autorizza; select pg_sleep(20); rollback;" >"$out/prima" 2>&1 &
+prima=$!
+attendi_sessione wi018_pubblica_prima
+PGAPPNAME=wi018_revoca_dopo sql "begin; $revoca; rollback;" >"$out/seconda" 2>&1 &
+seconda=$!
+attendi_sessione wi018_revoca_dopo transactionid
+ferma_media wi018_pubblica_prima "$prima"
+wait "$seconda"
+verifica "una pubblicazione autorizzata mantiene il lock fino alla fine della transazione" \
+  "$(head -n 1 "$out/seconda")" "sospeso"
+
+echo "wi018 concorrenza ricerca, Brain e autorizzazione media: $pass/$((pass + fail))"
 [ "$fail" = 0 ]
