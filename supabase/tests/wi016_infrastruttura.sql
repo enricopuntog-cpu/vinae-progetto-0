@@ -696,7 +696,7 @@ update brain.tasks set created_at = now() - interval '7 hours' where dedup_key =
 update brain.agents set last_poll_at = null where db_role = 'wi016_agente_catalogo';
 select pg_temp.salva('sn', brain.sentinel_run('wi016')::text);
 select pg_temp.rec(57, 'Sentinel esegue tutti i 28 controlli e segnala il mancato funzionamento del controllo stesso',
-  pg_temp.j('sn') ->> 'controlli' = '28' and pg_temp.j('sn') ->> 'non_eseguiti' = '0'
+  pg_temp.j('sn') ->> 'controlli' = '33' and pg_temp.j('sn') ->> 'non_eseguiti' = '0'
   and (select count(*) from brain.anomalies where code in ('scheduler_fermo', 'lavori_mancati', 'esecutore_assente',
          'controlli_esterni_non_collegati', 'proposte_in_quarantena') and status = 'aperta') = 5
   and exists (select 1 from brain.tasks t where t.task_type = 'anomalia.verifica' and t.payload ->> 'code' = 'scheduler_fermo'),

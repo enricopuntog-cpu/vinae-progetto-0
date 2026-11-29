@@ -48,6 +48,11 @@ configurazione Stripe di test non sono stati verificati nell'ambiente scelto.
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | client/server | Chiave publishable/anon soggetta a RLS. |
 | `NEXT_PUBLIC_AUTH_TURNSTILE_SITE_KEY` | client/server | Chiave pubblica del widget Auth. Vuota per default. Configurarla sul frontend prima di autorizzare la verifica nativa in Supabase Auth. Il segreto Turnstile risiede soltanto in Supabase Auth. |
 | `SUPABASE_SERVICE_ROLE_KEY` | solo server | Bypassa RLS. WI-018 la usa dal backend Next per prenotare, pubblicare e riconciliare i media ricodificati. La sua assenza ferma i nuovi upload pubblici. Mai nel browser o nei log. Sul collaudo hosted deve appartenere al solo ramo Supabase isolato ed essere coerente con URL e chiave pubblica della Preview. |
+| `MEDIA_MAINTENANCE_ENABLED` | solo server | WI-019. Solo il valore esatto `true` apre `POST /api/manutenzione/media`; altrimenti la route risponde 404. Spenta. |
+| `MEDIA_MAINTENANCE_TOKEN` | solo server e ospite della manutenzione | WI-019. Token casuale di almeno 32 caratteri, confrontato a tempo costante. Permette soltanto di chiedere il recupero di un lotto di foto non associate: non è la chiave di servizio. |
+| `VINEA_MAINTENANCE_URL`, `VINEA_MAINTENANCE_TOKEN` | `tools/company-brain/manutenzione-media.mjs` (WI-019) | Indirizzo HTTPS della route (HTTP solo su loopback) e lo stesso token. Senza entrambi il processo esce con «non_configurato». |
+| `VINEA_NOTIFY_DATABASE_URL` | `tools/company-brain/notifiche.mjs` (WI-019) | Login membro **solo** di `brain_notify`. Nessun canale è scelto: esiste la sola stampa di prova (`--prova`), che non registra recapiti. |
+| `VINEA_WORKER_GRACE_SECONDS` | `worker.mjs`, `esecutore.mjs` (WI-019) | Secondi concessi al task in corso dopo SIGTERM prima di annullarne la query, da 0 a 300; 6 per difetto. Il tempo di arresto dell'ospite deve superare questo valore di almeno 3 secondi. |
 | `PAYMENTS_ENABLED` | solo server | Kill switch del checkout e del webhook. |
 | `NEXT_PUBLIC_PHASE_7_PAYMENTS_ENABLED` | client | Visibilità UI soltanto; non autorizza operazioni. |
 | `NEXT_PUBLIC_PAYMENT_ACTIONS_ENABLED` | client | Permette alla UI di tentare il comando finale; soltanto `true` esatto. Non sostituisce `PAYMENTS_ENABLED`. |

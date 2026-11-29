@@ -3,6 +3,10 @@
 begin read only;
 set local statement_timeout = '30s';
 select brain.scheduler_status() as scheduler, brain.sentinel_status() as sentinel;
+-- WI-019: heartbeat per l'osservatore, ledger da confrontare con i file di origin/main e impegni Storage irrisolti.
+select brain.heartbeat_minimo() as heartbeat;
+select count(*) as migration_applicate, max(version) as ultima_migration from supabase_migrations.schema_migrations;
+select * from private.media_pubblici_impegni order by bucket;
 select to_regclass('cron.job') is not null as pg_cron_presente \gset
 \if :pg_cron_presente
 select jobname, schedule, active, database from cron.job order by jobname;
