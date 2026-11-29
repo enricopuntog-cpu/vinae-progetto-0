@@ -25,6 +25,7 @@ pass=0
 fail=0
 media_fixture=false
 media_key=
+media_scadenza=
 media_attore=18000000-0000-4000-8000-000000000010
 media_titolare=18000000-0000-4000-8000-000000000011
 
@@ -44,11 +45,12 @@ drop role if exists wi018_a, wi018_b, wi018_c;
 commit;
 SQL
   if [ "$media_fixture" = true ]; then
-    if [ -n "$media_key" ]; then
-      sql "select public.media_pubblici_esito('annunci', '$media_key');
-        select private.media_pubblici_attesta_rimozione('annunci', '$media_key', false, 'fixture-solo-transazione');" \
+    for chiave in "$media_key" "$media_scadenza"; do
+      [ -n "$chiave" ] || continue
+      sql "select public.media_pubblici_esito('annunci', '$chiave');
+        select private.media_pubblici_attesta_rimozione('annunci', '$chiave', false, 'fixture-solo-transazione');" \
         >/dev/null || status=1
-    fi
+    done
     sql "delete from auth.users where id in ('$media_attore', '$media_titolare')
       and email like 'wi018-lock-%@grid.test'" >/dev/null || status=1
   fi
@@ -271,6 +273,28 @@ verifica "il recupero attende il commit concorrente e conserva l'impegno dopo ro
 esito_seconda=ammessa
 "${PSQL[@]}" -v VERBOSITY=verbose -c "$scrivi" >"$out/seconda" 2>&1 || esito_seconda=rifiutata
 verifica "il commit ritardato dopo il recovery è respinto dalla guardia Storage" \
+  "$esito_seconda/$(grep -c '42501.*Pubblicazione senza validazione' "$out/seconda" || true)" "rifiutata/1"
+
+# L'attesa sull'autorizzazione non prolunga il lease: se scade mentre il commit
+# attende un salvataggio del profilo, la pubblicazione non si completa.
+media_scadenza="$(sql "select public.media_pubblici_prenota('$media_titolare','annunci',null,gen_random_uuid(),'image/png')->>'percorso'")"
+[ -n "$media_scadenza" ]
+sql "select public.media_pubblici_inizia('$media_titolare','annunci','$media_scadenza',false);
+     select public.media_pubblici_valida('annunci','$media_scadenza',42);" >/dev/null
+PGAPPNAME=wi018_profilo_durante_commit sql "begin;
+  update public.profiles set bio='fixture WI-018 scadenza' where id='$media_titolare';
+  select pg_sleep(1.5); commit;" >"$out/prima" 2>&1 &
+prima=$!
+attendi_sessione wi018_profilo_durante_commit
+esito_seconda=ammessa
+"${PSQL[@]}" -v VERBOSITY=verbose -c "begin;
+  update private.media_pubblici_upload set scadenza = clock_timestamp() + interval '400 milliseconds'
+    where percorso='$media_scadenza';
+  insert into storage.objects (bucket_id, name, version, metadata)
+    values ('annunci', '$media_scadenza', gen_random_uuid()::text, '{\"mimetype\":\"image/png\",\"size\":42}');
+  rollback;" >"$out/seconda" 2>&1 || esito_seconda=rifiutata
+wait "$prima"
+verifica "un lease scaduto durante l'attesa non completa la pubblicazione" \
   "$esito_seconda/$(grep -c '42501.*Pubblicazione senza validazione' "$out/seconda" || true)" "rifiutata/1"
 
 echo "wi018 concorrenza ricerca, Brain, autorizzazione e recovery media: $pass/$((pass + fail))"

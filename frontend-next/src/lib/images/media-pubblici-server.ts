@@ -67,7 +67,11 @@ export async function rimuoviMediaPubblici(
     const rimossi = data.filter((_, indice) => esiti[indice]);
     if (rimossi.length < data.length) console.warn("[media-pubblici] rimozione da riconciliare");
     if (rimossi.length === 0) return false;
-    const chiusura = await client.rpc("media_pubblici_chiude_rimozione", { p_bucket: bucket, p_percorsi: rimossi });
+    const chiudi = () => client.rpc("media_pubblici_chiude_rimozione", { p_bucket: bucket, p_percorsi: rimossi });
+    let chiusura = await chiudi();
+    // La conferma del DELETE vive solo qui: persa la chiusura, un nuovo DELETE
+    // risponderebbe 404 e l'impegno resterebbe all'operatore. La RPC è idempotente.
+    if (chiusura.error) chiusura = await chiudi();
     if (chiusura.error || rimossi.length < data.length) return false;
   }
   if (percorsi === null) return true;
@@ -134,6 +138,9 @@ export async function pubblicaMedia(
   if (error) return mediaFallita(error);
   if (data?.stato === "pubblicato") return { ok: true, data: percorso };
   if (data?.stato === "occupato") {
+    // La prenotazione di questa richiesta non servirà: lasciarla scadere
+    // occuperebbe per 25 secondi uno dei due posti del titolare.
+    await client.rpc("media_pubblici_esito", { p_bucket: bucket, p_percorso: percorso });
     return { ok: false, error: "La verifica delle foto è occupata. Riprova fra poco." };
   }
   if (data?.stato !== "in_validazione" || typeof data.mime !== "string") {

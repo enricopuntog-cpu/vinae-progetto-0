@@ -105,6 +105,41 @@ describe("pubblicazione media da ricezione effimera", () => {
     expect(chiamate).toEqual(["media_pubblici_prepara_rimozione", "remove:annunci"]);
   });
 
+  it("libera subito la prenotazione quando la verifica è occupata", async () => {
+    const chiamate: string[] = [];
+    const client = {
+      rpc: async (name: string) => {
+        chiamate.push(name);
+        return { data: name === "media_pubblici_inizia" ? { stato: "occupato" } : false };
+      },
+    } as unknown as ClientMediaPubblici;
+    expect((await pubblicaMedia(client, "proprietario", "annunci", PERCORSO, async () => {
+      throw new Error("La sorgente non deve essere letta");
+    })).ok).toBe(false);
+    expect(chiamate).toEqual(["media_pubblici_inizia", "media_pubblici_esito"]);
+  });
+
+  it("ripete una sola volta la chiusura di un DELETE già confermato", async () => {
+    for (const { guasti, atteso, chiusure } of [
+      { guasti: 1, atteso: true, chiusure: 2 },
+      { guasti: 2, atteso: false, chiusure: 2 },
+    ]) {
+      const { client, chiamate } = banco({ elimina: true });
+      const originale = client.rpc.bind(client) as (n: string, a: Record<string, unknown>) => unknown;
+      let falliti = 0;
+      client.rpc = (async (name: string, args: Record<string, unknown>) => {
+        const esito = await originale(name, args);
+        return name === "media_pubblici_chiude_rimozione" && falliti++ < guasti
+          ? { data: null, error: { code: "57014" } }
+          : esito;
+      }) as unknown as ClientMediaPubblici["rpc"];
+      expect(await rimuoviMediaPubblici(client, "proprietario", "annunci", [PERCORSO])).toBe(atteso);
+      expect(chiamate.filter((n) => n === "media_pubblici_chiude_rimozione")).toHaveLength(chiusure);
+      // Il DELETE non si ripete: un 404 successivo non proverebbe l'assenza dei byte.
+      expect(chiamate.filter((n) => n === "remove:annunci")).toHaveLength(1);
+    }
+  });
+
   it("segnala una rimozione differita e chiude soltanto quelle confermate", async () => {
     const differita = banco({ differita: true });
     expect(await rimuoviMediaPubblici(differita.client, "proprietario", "annunci", [PERCORSO])).toBe(false);

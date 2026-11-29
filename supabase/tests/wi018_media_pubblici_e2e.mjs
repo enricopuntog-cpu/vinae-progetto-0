@@ -416,6 +416,15 @@ async function verificaCorrente() {
     for (const x of ultimi) if (x.percorso) proprietario.percorsi.push(x.percorso);
     assert.deepEqual(ultimi.map((x) => x.stato).sort(), ["occupato", "riservato"]);
     pass("due richieste competono per l'ultima prenotazione disponibile");
+
+    // Il server dell'app chiama le porte dei media da un solo indirizzo: oltre
+    // le 60 richieste al minuto dell'hook PostgREST devono continuare a passare.
+    // Le griglie SQL non attraversano PostgREST, quindi la prova sta qui.
+    for (let i = 0; i < 61; i += 1) {
+      await ok(await rpc("esito", { p_bucket: nomeBucket, p_percorso: `${randomUUID()}/assente.png` }),
+        `porta media del server, chiamata ${i + 1}`);
+    }
+    pass("le porte media del server non condividono il limite per indirizzo");
   } finally {
     for (const { id, percorsi } of fixture) {
       for (const percorso of percorsi) {
@@ -438,8 +447,8 @@ async function verificaCorrente() {
     }
   }
 
-  assert.equal(prove, 7);
-  console.log("WI-018 HTTP Storage corrente: 7/7");
+  assert.equal(prove, 8);
+  console.log("WI-018 HTTP Storage corrente: 8/8");
 }
 
 const fase = process.argv[2];

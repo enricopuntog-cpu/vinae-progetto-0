@@ -210,6 +210,94 @@ begin
          where titolare = v_uid and stato = 'pubblicato' and percorso = any(v_incerte[1:12])) = 12);
 end;
 $test$;
+
+-- Quante richieste scriventi passa l'hook PostgREST prima di rifiutare, per
+-- percorso e ruolo verificato. Il server Next chiama le porte dei media con la
+-- chiave di servizio da un solo indirizzo, comune a tutti gli utenti.
+create function pg_temp.ammesse(p_percorso text, p_ruolo text, p_tentativi integer) returns integer
+language plpgsql as $test$
+declare v_passate integer := 0;
+begin
+  perform set_config('request.method', 'POST', true);
+  perform set_config('request.path', p_percorso, true);
+  perform set_config('request.jwt.claims', jsonb_build_object('role', p_ruolo)::text, true);
+  perform set_config('request.headers', '{"cf-connecting-ip":"203.0.113.18"}', true);
+  for i in 1..p_tentativi loop
+    begin
+      perform private.vinea_check_request();
+      v_passate := v_passate + 1;
+    exception when others then
+      if position('rate_limit_exceeded' in sqlstate || sqlerrm) = 0 then raise; end if;
+    end;
+  end loop;
+  return v_passate;
+end;
+$test$;
+insert into wi018_esiti values (19, 'le porte media del server non condividono il limite per indirizzo',
+  pg_temp.ammesse('/rpc/media_pubblici_prenota', 'service_role', 61) = 61
+  and pg_temp.ammesse('/rpc/media_pubblici_chiude_rimozione', 'service_role', 61) = 61);
+insert into wi018_esiti values (20, 'il limite resta per le altre porte del servizio e per ogni ruolo client',
+  pg_temp.ammesse('/rpc/wi018_altra_porta', 'service_role', 61) = 60
+  and pg_temp.ammesse('/rpc/media_pubblici_valida', 'authenticated', 61) = 60
+  and pg_temp.ammesse('/rpc/media_pubblici_esito', 'anon', 61) = 60);
+select set_config('request.method', '', true), set_config('request.path', '', true),
+  set_config('request.jwt.claims', '', true), set_config('request.headers', '', true) \gset wi018_pulizia_
+
+do $test$
+declare
+  v_uid uuid := gen_random_uuid();
+  v_altro uuid := gen_random_uuid();
+  v_partner uuid := gen_random_uuid();
+  v_vecchio text;
+  v_ammesse integer := 0;
+  v_rifiuto text;
+  v_conservata boolean := false;
+  v_nuova_respinta boolean := false;
+  v_suggerimento text;
+begin
+  -- La rimozione esplicita non passa dalla prenotazione: ha il proprio tetto.
+  for i in 1..61 loop
+    begin
+      perform public.media_pubblici_prepara_rimozione(v_uid, 'annunci', array['wi018-inesistente']);
+      v_ammesse := v_ammesse + 1;
+    exception when others then
+      v_rifiuto := sqlstate || ' ' || sqlerrm;
+    end;
+  end loop;
+  insert into wi018_esiti values (21, 'le rimozioni esplicite hanno un tetto per titolare, il recupero no',
+    v_ammesse = 60 and position('rate_limit_exceeded' in coalesce(v_rifiuto, '')) > 0
+    and public.media_pubblici_prepara_rimozione(v_uid, 'annunci', null) = '{}'
+    and public.media_pubblici_prepara_rimozione(v_altro, 'annunci', array['wi018-inesistente']) = '{}');
+
+  -- Una vetrina con media storici, privi di manifest, si salva ancora
+  -- conservandoli. Il percorso del salvataggio reale e un upsert.
+  v_vecchio := v_uid || '/' || v_partner || '/' || gen_random_uuid() || '.webp';
+  set local session_replication_role = replica;
+  insert into private.partners (id, titolare_id, invito_id) values (v_partner, v_uid, gen_random_uuid());
+  insert into private.partner_vetrine (partner_id, logo_path) values (v_partner, v_vecchio);
+  set local session_replication_role = origin;
+  -- La stessa porta aperta da vetrina_partner_salva prima del suo upsert.
+  perform set_config('vinea.partner_porta', 'titolare:vetrina:' || v_partner, true);
+  begin
+    insert into private.partner_vetrine (partner_id, logo_path, descrizione)
+    values (v_partner, v_vecchio, 'aggiornata')
+    on conflict (partner_id) do update set logo_path = excluded.logo_path, descrizione = excluded.descrizione;
+    v_conservata := true;
+  exception when insufficient_privilege then
+    v_conservata := false;
+  end;
+  begin
+    insert into private.partner_vetrine (partner_id, logo_path, copertina_path)
+    values (v_partner, v_vecchio, v_uid || '/' || v_partner || '/' || gen_random_uuid() || '.webp')
+    on conflict (partner_id) do update set copertina_path = excluded.copertina_path;
+  exception when insufficient_privilege then
+    get stacked diagnostics v_suggerimento = pg_exception_hint;
+    v_nuova_respinta := v_suggerimento = 'immagini_non_validate';
+  end;
+  insert into wi018_esiti values (22, 'la vetrina conserva i media storici e respinge quelli nuovi non validati',
+    v_conservata and v_nuova_respinta);
+end;
+$test$;
 \endif
 
 select id, nome, passato from wi018_esiti order by id;
