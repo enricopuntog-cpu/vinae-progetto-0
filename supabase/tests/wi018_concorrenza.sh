@@ -200,7 +200,7 @@ prima=$!
 attendi_sessione wi018_revoca_prima
 esito_seconda=ammessa
 "${PSQL[@]}" -v VERBOSITY=verbose -c "$autorizza" >"$out/seconda" 2>&1 || esito_seconda=rifiutata
-verifica "una decisione di moderazione in corso chiude il commit senza attendere" \
+verifica "una decisione di moderazione ancora aperta chiude il commit dopo un'attesa limitata" \
   "$esito_seconda/$(grep -c '55P03' "$out/seconda" || true)" "rifiutata/1"
 ferma_media wi018_revoca_prima "$prima"
 
@@ -215,6 +215,34 @@ ferma_media wi018_pubblica_prima "$prima"
 wait "$seconda"
 verifica "una pubblicazione autorizzata mantiene il lock fino alla fine della transazione" \
   "$(head -n 1 "$out/seconda")" "sospeso"
+
+# Il titolare può salvare il profilo in qualsiasi momento. Un rifiuto qui
+# lascerebbe un impegno Storage incerto che solo l'operatore può chiudere.
+PGAPPNAME=wi018_profilo_proprio sql "begin; set local role authenticated;
+  set local request.jwt.claims='{\"sub\":\"$media_titolare\",\"role\":\"authenticated\"}';
+  update public.profiles set bio='fixture WI-018' where id='$media_titolare';
+  select pg_sleep(1.5); commit;" >"$out/prima" 2>&1 &
+prima=$!
+attendi_sessione wi018_profilo_proprio
+esito_seconda=ammessa
+"${PSQL[@]}" -v VERBOSITY=verbose -c "$autorizza" >"$out/seconda" 2>&1 || esito_seconda=rifiutata
+wait "$prima"
+verifica "un salvataggio del proprio profilo in corso non perde la pubblicazione" \
+  "$esito_seconda" "ammessa"
+
+# L'attesa rilegge la riga confermata: una sospensione che si conclude nel
+# frattempo vince sempre sulla pubblicazione.
+PGAPPNAME=wi018_sospensione_in_corso sql "begin;
+  update public.profiles set stato_utente='sospeso' where id='$media_titolare';
+  select pg_sleep(1.5); commit;" >"$out/prima" 2>&1 &
+prima=$!
+attendi_sessione wi018_sospensione_in_corso
+esito_seconda=ammessa
+"${PSQL[@]}" -v VERBOSITY=verbose -c "$autorizza" >"$out/seconda" 2>&1 || esito_seconda=rifiutata
+wait "$prima"
+sql "update public.profiles set stato_utente='attivo' where id='$media_titolare'" >/dev/null
+verifica "una sospensione confermata durante l'attesa respinge il commit" \
+  "$esito_seconda/$(grep -c '42501.*Pubblicazione non autorizzata' "$out/seconda" || true)" "rifiutata/1"
 
 media_key="$(sql "select public.media_pubblici_prenota('$media_titolare','annunci',null,gen_random_uuid(),'image/png')->>'percorso'")"
 [ -n "$media_key" ]

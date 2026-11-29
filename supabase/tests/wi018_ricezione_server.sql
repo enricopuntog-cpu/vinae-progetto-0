@@ -177,6 +177,37 @@ begin
     public.media_pubblici_prepara_rimozione(v_utenti[2], 'annunci', array[v_key]) = '{}'
     and exists (select 1 from private.media_pubblici_upload where percorso = v_key
       and stato = 'rimozione' and tentativi_rimozione = 3));
+
+  -- Una copia abbandonata deve essere recuperata anche quando precedono, in
+  -- ordine di percorso, almeno dodici media ancora associati e scaduti.
+  v_uid := v_utenti[34];
+  v_incerte := '{}';
+  for i in 1..13 loop
+    v_key := pg_temp.prenota(v_uid)->>'percorso';
+    if pg_temp.inizia(v_uid, v_key) is distinct from 'in_validazione'
+       or not public.media_pubblici_valida('annunci', v_key, 42) then
+      raise exception 'fixture media %/13 non ammessa', i;
+    end if;
+    insert into storage.objects (bucket_id, name, version, metadata)
+    values ('annunci', v_key, gen_random_uuid()::text, '{"mimetype":"image/png","size":42}');
+    v_incerte := array_append(v_incerte, v_key);
+  end loop;
+  v_incerte := array(select p from unnest(v_incerte) as righe(p) order by p);
+  insert into public.wines (id, slug, produttore, nome, annata, regione, tipo, formato)
+  values ('18000000-0000-4000-8000-000000000101', 'wi018-grid-recupero',
+    'Fixture WI-018', 'Recupero', 2020, 'Toscana', 'Rosso', '0,75 L');
+  insert into public.bottle_units (id, owner_id, wine_id, acquisition_fonte, acquisition_cost_cents, acquired_at)
+  values ('18000000-0000-4000-8000-000000000102', v_uid,
+    '18000000-0000-4000-8000-000000000101', 'manuale', 5000, '2024-01-01');
+  insert into public.listings (slug, seller_id, bottle_unit_id, stato, prezzo_cents, immagini)
+  values ('wi018-grid-recupero', v_uid, '18000000-0000-4000-8000-000000000102',
+    'bozza', 5000, v_incerte[1:12]);
+  update private.media_pubblici_upload set scadenza = clock_timestamp() - interval '1 second'
+    where titolare = v_uid;
+  insert into wi018_esiti values (18, 'dodici media associati non affamano il recupero della copia abbandonata',
+    public.media_pubblici_prepara_rimozione(v_uid, 'annunci', null) = v_incerte[13:13]
+    and (select count(*) from private.media_pubblici_upload
+         where titolare = v_uid and stato = 'pubblicato' and percorso = any(v_incerte[1:12])) = 12);
 end;
 $test$;
 \endif
