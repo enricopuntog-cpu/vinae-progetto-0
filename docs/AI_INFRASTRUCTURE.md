@@ -120,7 +120,8 @@ classificazione fiscale**. Non esamina contenuti di messaggi o dati di navigazio
 
 ## 7. Sentinel
 
-28 controlli (15 nuovi): dati accettati da fonti revocate, quarantena, intenzioni esaurite o ferme, scheduler fermo,
+28 controlli con WI-016, 33 con WI-019 ([`COMPANY_BRAIN.md`](COMPANY_BRAIN.md) §10, non ancora rilasciata). I 15
+nuovi di WI-016: dati accettati da fonti revocate, quarantena, intenzioni esaurite o ferme, scheduler fermo,
 lavori mancati, esecutore assente (task da 6 ore senza un agente che chieda lavoro), task falliti, errori AI in
 maggioranza, abusi AI, revisioni di mercato vecchie, connessioni, transazioni ferme, dimensione database, **fonti
 esterne non collegate** (finché backup, CI, applicazione ed errori non arrivano, Sentinel lo dichiara). In più:

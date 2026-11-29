@@ -1,4 +1,5 @@
 ## CURRENT STATE
+- WI-019 COSTRUITA, NON RILASCIATA E SPENTA (29 novembre 2026, `claude/wi-019-autonomous-ops`, impilata su WI-018, senza PR). Cancellazione effettiva dei worker e SIGTERM, recupero dei media senza traffico, Sentinel a 33 controlli, battito dei worker, casi di notifica P0-P3, adattatore dei log. Migration `20261203100000`. Nessun host, fonte o canale configurato. Dettagli in `docs/COMPANY_BRAIN.md` §10.
 - WI-018 CHIUSURA TECNICA, NON RILASCIATA (29 novembre 2026, `claude/wi-018-closeout`, testa tecnica `71bbae9`, senza PR). Corretti prima del rilascio sei difetti del candidato `ca25dffe` (tag `wi-018-final-20261129`), fra cui il limite PostgREST condiviso di 60 richieste al minuto per tutti gli utenti. Migration additiva `20261202150000`. CI manuale verde: gate database e Security su `5f50be5`, suite browser completa 332/332 con WebKit su `71bbae9`. Production riletta: ledger 152, solo ramo `main`, tutto spento. Evidenze, limiti e decisioni in `docs/audits/WI-018-SECURITY-ABUSE.md`.
 - WI-018 FINAL su `codex/wi-018-security-abuse`, commit applicativo `07745ea`. Ricezione Next bounded per Annunci e Partner, lease effimeri e impegni Storage distinti, riuso Cantina su scelta esplicita e gate firme causale. RED verificato su FIX-01. Locale 4.225 unit, 17/17 recovery, 10/10 concorrenza, firme 2/2, route Next ai limiti nei due bucket e Chrome desktop/mobile emulato. Collaudo hosted, PR, CI e merge pendenti. Evidenze e handoff in `docs/audits/WI-018-SECURITY-ABUSE.md`.
 - WI-018 FIX-01 pronto per re-review circoscritta, RELEASE sospesa. Migration additiva `20261202130000`, impegni Storage fino alla riconciliazione, revoca verificata al commit e gate obbligatorio per le firme pre-cutover. Prove locali 2/2 pre-cutover, 7/7 HTTP Storage, 14/14 quota e revoca, 8/8 concorrenza. Evidenze in `docs/audits/WI-018-SECURITY-ABUSE.md`.
@@ -163,10 +164,11 @@
 
 ## NEXT STEPS
 1. FOUNDER decide in un'unica risposta le tre voci di `docs/audits/WI-018-SECURITY-ABUSE.md` (Preview e tetto, soglie Storage, finestra di cutover con la chiave di servizio confermata per nome su Netlify).
-2. Con l'autorizzazione, aprire la PR di `claude/wi-018-closeout` ed eseguire in una sola sessione la matrice ospitata Storage e Netlify con dati sintetici, poi rimuovere la Preview e verificarne l'assenza.
-3. Con sei check verdi sulla testa, merge squash e verifica di ledger, ACL, deploy Netlify, compatibilità e attivazioni spente.
+2. Con l'autorizzazione, PR di `claude/wi-018-closeout`: matrice ospitata Storage e Netlify in una sola sessione con dati sintetici, sei check verdi, merge squash, verifica di ledger, ACL, deploy e attivazioni spente, rimozione della Preview.
+3. A WI-018 rilasciata, portare `claude/wi-019-autonomous-ops` su `main` con una sola PR (stessa verifica di budget Preview), senza accendere nulla.
 
 ## BLOCKERS / NOTES
+- WI-019 dipende da WI-018. Predisposta e non operativa: mancano host dei worker e dell'osservatore, canale delle notifiche, environment `company-brain-ingest` e login ristretti, cadenza e token della manutenzione. La issue #322 resta aperta: nessun osservatore indipendente è attivo.
 - WI-018 non è rilasciabile senza la matrice ospitata: payload nel runtime Netlify, client in cache, Storage ospitato (revoca concorrente, esiti incerti, DELETE fisico, immagini storiche) e i sei check di PR. Aprire la PR crea una Preview a pagamento non autorizzata. Una copia pubblicata e abbandonata si recupera senza traffico solo con WI-019.
 - WI-018 FINAL richiede verifica hosted del payload, del cutover cached e della riconciliazione, con autorizzazione economica per una Preview quando necessaria. Il ledger Production rilevato è 152. Legacy AI, protezioni di rete e Turnstile hanno gate operativi distinti. Il report raccoglie il passaggio a WI-019 e WI-020 e i gate WI-015 F-06 e F-08.
 - WI-017: blocchi di Programmazione AI 4.0 in CONTESTO_IA/README.md. Nessuna attivazione compresa in #331.

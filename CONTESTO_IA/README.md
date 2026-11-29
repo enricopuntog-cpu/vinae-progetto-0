@@ -84,6 +84,16 @@ Aprire soltanto ciò che serve al task:
   pulizia schedulata a lotti dei temporanei AI restano in WI-019.
   L'efficienza della prenotazione economica resta in WI-020.
 
+  **WI-019** è costruita sul ramo `claude/wi-019-autonomous-ops`, impilata su WI-018, non mergiata e spenta:
+  stato, fonti collegate e non collegate, limiti e accensione in
+  [`COMPANY_BRAIN.md`](../docs/COMPANY_BRAIN.md) §10.
+
+  **Ingresso per WI-020 Intelligence Completion (da non avviare senza mandato).** Restano: fonti autorizzate per
+  Wine Research con provenienza; autenticità fotografica (nessuna immagine reale oggi); valutazione e comparabili
+  (spenta, finalità da approvare); gateway AI ed efficienza economica delle prenotazioni conservative; integrazione
+  con catalogo, marketplace, Cantina e Sommelier. Restano gate separati F-06, F-08, Legacy AI (attestare il runtime
+  e l'assenza di accesso diretto al fornitore), promozione LWIN, popolamento privato e ogni attivazione.
+
   1. Per il rilascio WI-018, verificare la transizione dei client cached, concordare le soglie Storage e stimare il rischio residuo delle proiezioni pubbliche origine. Configurazione Turnstile e attivazione restano gate distinti.
   2. Rivedere il delta delle prove concorrenti di ricerca e Brain. Misurare l'efficienza economica della prenotazione AI conservativa. Verificare la pulizia dei temporanei AI a lotti e con lo scheduler. Attestare la disattivazione effettiva del legacy AI e l'assenza di credenziali operative prima di aprire il gateway.
   3. Verificare runtime cloud, log, Sentinel e allarme esterno per silenzio simultaneo. Wine Research richiede fonti autorizzate, Authenticity Assistant il flusso immagini/OCR, Price Intelligence un campione reale di vendite idonee. Prima del popolamento restano i prerequisiti F-06 e F-08 del gate WI-015, incluso rischio F-08(c) o prova di restore, insieme alla finestra, al lotto, all'impronta e al digest.
