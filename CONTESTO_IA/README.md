@@ -77,7 +77,10 @@ Aprire soltanto ciò che serve al task:
   Dall'[audit WI-016](../docs/audits/WI-016-CONSOLIDATED-REVIEW.md) restano questi blocchi.
   Il [report WI-018](../docs/audits/WI-018-SECURITY-ABUSE.md)
   contiene le correzioni di concorrenza, il percorso Storage validato e la matrice dei gate
-  ancora aperti. La pulizia schedulata dei temporanei AI resta in WI-019
+  ancora aperti. FIX-01 circoscrive la correzione a contabilizzazione e
+  recovery Storage, autorizzazione atomica e gate firme pre-cutover.
+  Il recovery Storage in assenza di traffico e la pulizia schedulata a
+  lotti dei temporanei AI restano in WI-019
   e l'efficienza della prenotazione economica resta in WI-020.
 
   1. Per il rilascio WI-018, verificare la transizione dei client cached, concordare le soglie Storage e stimare il rischio residuo delle proiezioni pubbliche origine. Configurazione Turnstile e attivazione restano gate distinti.

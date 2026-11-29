@@ -1,5 +1,142 @@
 # WI-018 — Sicurezza e protezione dagli abusi
 
+## FIX-01 del 29 novembre 2026
+
+**Pronto per re-review del delta. RELEASE e attivazioni restano sospese.** Perimetro della
+re-review: P1-01, P1-02, firme pre-cutover e regressioni direttamente introdotte.
+Base `ea0509042e62d7c5442811d01ce2f18b94d8c5a6`. Le tre migration pubblicate
+sono congelate. La correzione è nella migration additiva
+`20261202130000_wi_018_fix_01_storage.sql`.
+Commit funzionale e test `d3e7ab13def3ba86c00069c8e0c922de3f6fddfe`.
+Il checkpoint è destinato al solo tag `wi-018-fix-01-20261129`.
+
+### Quota e recovery
+
+La prenotazione conserva lo stato logico che autorizza ricezione e validazione.
+Registra separatamente l'impegno per la copia privata e l'esito incerto della
+pubblicazione. Gli impegni irrisolti concorrono al limite di ammissione
+per titolare e al limite globale anche dopo la scadenza. Nel budget
+utente/bucket contano oggetti e byte delle due copie finché coesistono.
+La riserva privata impegna 5 MiB anche per Partner, perché il bucket privato
+può ricevere fino a 5 MiB prima che il trigger applichi il limite Partner
+di 2 MiB. Il riuso da Cantina impegna la sola destinazione.
+
+La guardia collega la ricezione alla versione effettiva e impedisce nuove
+scritture quando la riserva è scaduta, chiusa o ha già una versione. Il
+recupero prende al massimo 12 righe con un identificativo e un minuto
+fra tentativi. Può operare mentre il servizio riceve traffico. Prima del
+DELETE chiude la riserva scaduta con lock sulla stessa riga usata da
+Storage. Un upload in corso che arriva alla transazione dei metadati dopo
+la chiusura non può committare. Per ogni oggetto noto usa il DELETE
+singolo che attende il backend fisico. Solo una risposta positiva
+per quell'oggetto, un claim corrispondente e l'assenza dei metadati
+sbloccano l'ingresso automaticamente.
+
+Un timeout, un 404, un upload mai registrato e una pubblicazione ad esito
+incerto mantengono l'addebito. Il responsabile DB può riconciliare una
+copia singola con evidenza del provider che il trasferimento è terminato
+e i byte fisici sono assenti. La porta privata
+`media_pubblici_attesta_rimozione` verifica stato e assenza dal catalogo
+e registra il riferimento alla verifica. Un secondo tentativo non libera
+nuovamente la quota. La service role applicativa non ha questo privilegio.
+La soluzione favorisce il limite di risorse in caso di incertezza.
+Due ingressi abbandonati o con esito incerto possono sospendere le nuove
+ammissioni del titolare finché il provider non fornisce un esito verificabile.
+Prima del rilascio serve verificare che quel percorso di recupero sia
+operabile nel servizio hosted e con una latenza accettabile.
+
+Il piano dati di Supabase non inventaria i file parziali del backend. La
+garanzia sulle versioni provvisorie in volo rimane una proprietà del
+provider. Il limite applicativo riguarda gli oggetti e le capacità
+registrate, non il numero di trasferimenti che il provider può ricevere
+per una capacità prima della prima finalizzazione. La prova hosted deve
+attestare il drenaggio e la pulizia delle versioni rifiutate e confermare
+il DELETE fisico singolo su bucket senza versioning. Nessun SQL cancella
+righe di metadati Storage per simulare la pulizia.
+[Cancellazione oggetti](https://supabase.com/docs/guides/storage/management/delete-objects)
+· [File parziali Supabase](https://supabase.com/kb/troubleshooting/storage-clean-up-partial-files-from-failed-or-aborted-uploads)
+· [Storage 1.72.1, delete singolo](https://github.com/supabase/storage/blob/v1.72.1/src/storage/object.ts#L135)
+
+### Pubblicazione e revoca
+
+La guardia finale rilegge `private.partners` per le vetrine e
+`public.profiles` per la moderazione. Usa `FOR SHARE NOWAIT` sulle righe
+che autorizzano la pubblicazione. Un cambio in corso chiude il commit
+Storage senza un'attesa inversa. Se il commit precede il provvedimento,
+il provvedimento può proseguire alla fine della transazione. Valgono le
+regole esistenti sui contenuti già pubblicati e sull'associazione. Restano
+in uso il manifesto, le ACL di servizio, la ricodifica Sharp, il controllo
+del MIME, la firma privata e le versioni immutabili.
+
+### Gate firme, hosted e decisioni
+
+Il check DB obbligatorio emette le firme nel banco CI prima delle
+protezioni Storage WI-018, applica le migration mancanti e verifica
+rifiuto, assenza di lettura pubblica, GET storico e immutabilità.
+Una fixture mancante fa fallire il passo pre-cutover. Il canarino Annunci
+usa la sessione del titolare. La prova Partner usa una firma Storage
+autentica di servizio e un percorso di vetrina valido. Il test Storage
+corrente di 12g resta distinto e non può sostituire questo passo.
+
+### Evidenze FIX-01
+
+| Controllo | Esito locale |
+| --- | --- |
+| Firme pre-cutover | 2/2. Emissione con Storage 1.72.1 al ledger 153. Dopo le tre migration rimanenti, ledger 156, entrambe le firme respinte, nessun nuovo oggetto nei metadati e GET storico preservati. |
+| HTTP Storage corrente | 7/7. Include upload privato firmato, versione immutabile, DELETE singolo confermato, replay della chiusura e impossibilità di riaprire l'ingresso con una firma ancora nominalmente valida. Il primo giro ha rilevato un 400 dovuto all'header JSON sul DELETE senza corpo nell'harness. Corretto l'header delle fixture e rieseguito il giro. |
+| Quota, recupero e revoca | 14/14. Include ingressi scaduti, utilizzo di entrambe le copie, limite globale con obblighi scaduti, claim esclusivo, conto mantenuto quando manca una conferma, sospensione dopo riserva e rifiuto sul trigger definitivo. |
+| Logistica e Partner | 49/49 logistica e 33/33 Partner. La griglia Partner include revoca dopo validazione, assenza di pubblicazione e titolarità verificata. |
+| Concorrenza PostgreSQL | 8/8, di cui 2 nuovi. Con la moderazione in corso l'autorizzazione respinge immediatamente con `55P03`. Con il lock di pubblicazione acquisito, la moderazione attende la fine della transazione e poi procede. Le sessioni concorrenti verificano i lock dell'autorizzazione. Il rifiuto del trigger finale è verificato nelle griglie. |
+| Next.js | 110/110 su sette file mirati, typecheck e build Bun 1.3.14 riusciti. Il test di rimozione incerta verifica che l'applicazione non invochi la chiusura della quota. Soglia CI 4.197 → 4.198. Controlli sintattici Node, Bash, YAML e diff passati. |
+
+Il banco era locale e isolato, con PostgreSQL 17.6, Auth 2.196.0,
+PostgREST 16.2 e Storage 1.72.1 su backend file. La matrice applicativa
+partiva dallo schema del banco VPM-018 al ledger 108, senza dati Auth o Vault,
+e ha riapplicato le migration rimanenti. Una differenza di proprietà del
+trigger DDL `ensure_rls` è stata risolta nel solo ripristino effimero. Le
+prove distinguono il comportamento applicativo dall'equivalenza hosted.
+Il RED eseguibile sullo SHA originario non è stato acquisito. Le cause
+sono documentate dalla review indipendente e confrontate nel delta.
+La CI remota completa sullo SHA candidato rimane obbligatoria prima del merge.
+
+Supabase Production riconfermato in sola lettura al ledger 152, ultima
+`20261201151000`, nessun bucket WI-018 e solo ramo `main`. Promozione e
+proiezione OFF, zero agenti o job attivi e cron assente. Netlify pubblica
+ancora WI-017, deploy READY `6b0ac0a2b233b94bb8a98f29`. Nessuna
+Preview, spesa, scrittura Production o attivazione effettuata. Rimossi
+i quattro container effimeri con i loro volumi e fixture. Il banco
+VPM-018 preesistente è rimasto disponibile. L'inventario di deploy
+frontend e il codice FastAPI confermano livelli distinti. L'attestazione
+del runtime Legacy AI effettivo e delle credenziali operative è tuttora aperta.
+
+Usate le checklist `vinea-task`, `vinea-security`, `vinea-review`,
+`vinea-test` e le skill Supabase e Supabase Postgres Best Practices.
+`test-driven-development` e `verification-before-completion` non
+risultavano disponibili. Sessione Codex basata su GPT-6. Variante esatta ed
+effort effettivo non esposti. Nessun subagente o cambio modello.
+
+Per il rilascio serve una prova hosted o un banco di equivalenza attestata.
+Riutilizzare la stessa fixture sintetica e verificare su Annunci e Partner
+guardie, transazioni, identità delle versioni, rifiuto dopo la chiusura,
+revoca in volo e DELETE singolo. Per gli esiti incerti serve riscontro
+del provider sulla rimozione fisica e sull'assenza di upload ancora in
+corso. Verificare i due ordini di commit, il rilascio effettivo delle quote
+e i client cached. Se l'equivalenza non è attestabile, chiedere una sola
+Preview Micro di massimo un'ora. Riferimento compute 0,01344 USD più
+disco, egress e Storage applicabili. Concordare un tetto unico prima di
+creare il ramo, usare utenti e foto sintetici, rimuovere le fixture via
+API e il ramo a fine prova, e verificare l'inventario finale. Nessuna
+Preview o spesa autorizzata da FIX-01.
+[Supabase Branching e costi](https://supabase.com/docs/guides/platform/manage-your-usage/branching)
+
+Restano distinti l'approvazione delle soglie, il cutover cached, il
+collaudo hosted e le protezioni di rete. Il gate Turnstile richiede
+configurazione e attivazione separate. Legacy AI rimane OFF fino a
+evidenza del runtime effettivo e dell'assenza di accesso diretto al
+provider. WI-019 conserva il recovery Storage in assenza di traffico e
+la pulizia schedulata a lotti dei temporanei AI. WI-020 conserva la misura
+dell'efficienza della prenotazione economica AI.
+
 ## Continuazione BUILD del 28 novembre 2026
 
 **BUILD verificato in locale. Candidato per review indipendente. Attivazioni OFF.**
