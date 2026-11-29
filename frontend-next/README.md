@@ -33,3 +33,5 @@ logistiche restano bloccati prima di qualunque provider. Le variabili
 
 Nessun deploy, modifica Supabase, configurazione Netlify o pubblicazione viene
 eseguito dai comandi locali sopra.
+
+<!-- WI-018: apertura del rilascio dalla base di Production. -->
