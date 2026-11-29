@@ -6,7 +6,8 @@ const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 export async function chiamaManutenzione(env, richiedi = fetch) {
   const indirizzo = env.VINEA_MAINTENANCE_URL ?? "";
   const token = env.VINEA_MAINTENANCE_TOKEN ?? "";
-  if (!indirizzo || !token) return { codice: 0, corpo: { esito: "non_configurato" } };
+  // come l'osservatore: un ospite che perde la configurazione non deve sembrare in salute
+  if (!indirizzo || !token) return { codice: 2, corpo: { esito: "non_configurato" } };
   let url;
   try {
     url = new URL(indirizzo);

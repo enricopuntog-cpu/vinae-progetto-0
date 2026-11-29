@@ -44,7 +44,7 @@ export function pianificaNotifiche(casi, ora, politica = POLITICA) {
  * registra, quindi torna al giro successivo. `registra` scrive un recapito per ogni caso del messaggio.
  */
 export async function consegna(piano, canale, registra) {
-  const esito = { consegnate: 0, non_consegnate: 0, casi_registrati: 0 };
+  const esito = { consegnate: 0, non_consegnate: 0, casi_registrati: 0, non_registrati: 0 };
   for (const messaggio of piano) {
     let risposta;
     try {
@@ -58,9 +58,15 @@ export async function consegna(piano, canale, registra) {
     }
     esito.consegnate++;
     for (const caso of messaggio.casi) {
-      await registra({ incidente: caso.incidente, severita: messaggio.severita, tipo: messaggio.tipo,
-        canale: canale.nome, riferimento: risposta.riferimento });
-      esito.casi_registrati++;
+      let registrato;
+      try {
+        registrato = await registra({ incidente: caso.incidente, severita: messaggio.severita, tipo: messaggio.tipo,
+          canale: canale.nome, riferimento: risposta.riferimento });
+      } catch {
+        registrato = false;
+      }
+      if (registrato === false) esito.non_registrati++;
+      else esito.casi_registrati++;
     }
   }
   return esito;

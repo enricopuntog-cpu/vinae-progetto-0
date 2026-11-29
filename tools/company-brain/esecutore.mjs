@@ -22,7 +22,11 @@ const esci = (codice, corpo) => {
 
 if (process.env.VINEA_WORKER_ENABLED !== "true") esci(2, { esito: "disattivato" });
 const intervallo = intervalloMs(process.env.VINEA_WORKER_INTERVAL_MINUTES);
-if (intervallo === null) esci(2, { esito: "rifiutato", motivo: "VINEA_WORKER_INTERVAL_MINUTES da 5 a 1440" });
+// WI-019: l'osservatore considera muto un agente dopo 30 minuti e Sentinel dopo 60: oltre 25 l'esecutore sano
+// risulterebbe fermo. Chi ha bisogno di cadenze più lunghe usa worker.mjs dal proprio schedulatore.
+if (intervallo === null || intervallo > 25 * 60_000) {
+  esci(2, { esito: "rifiutato", motivo: "VINEA_WORKER_INTERVAL_MINUTES da 5 a 25" });
+}
 const connessione = opzioniConnessione(process.env.VINEA_AGENT_DATABASE_URL ?? "");
 if (!connessione.ok) esci(2, { esito: "rifiutato", motivo: connessione.motivo });
 

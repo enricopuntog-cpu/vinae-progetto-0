@@ -75,6 +75,38 @@ test("un annullamento arrivato troppo presto si ripete; la restituzione del task
   assert.equal(chiamate.at(-1), "finish:false");
 });
 
+test("un annullamento ancora in viaggio non colpisce la restituzione del task", async () => {
+  // Il «server» finto annulla con ritardo qualunque chiamata sia in corso in quel momento, come pg_cancel_backend.
+  let inCorso = null;
+  const colpite = [];
+  const chiamata = (nome, ms) => new Promise((risolvi, rifiuta) => {
+    const timer = setTimeout(() => { inCorso = null; risolvi(nome === "claim" ? { task_id: "t", lease_token: "l", task_type: "prova" } : {}); }, ms);
+    inCorso = { nome, rifiuta: () => { clearTimeout(timer); inCorso = null; rifiuta(Object.assign(new Error(nome), { errno: "57014" })); } };
+  });
+  const db = {
+    claim: () => chiamata("claim", 1),
+    context: () => chiamata("context", 25),
+    evidence: () => chiamata("evidence", 1),
+    spawn: () => chiamata("spawn", 1),
+    closeIfAllowed: () => chiamata("closeIfAllowed", 1),
+    finish: () => chiamata("finish", 120),
+  };
+  const annulla = async () => {
+    await pausa(60);
+    if (inCorso) {
+      colpite.push(inCorso.nome);
+      inCorso.rifiuta();
+    }
+  };
+  const stop = new AbortController();
+  const lotto = eseguiLotto(dbAnnullabile(db, stop.signal, annulla, { ripetiMs: 10 }), 1, { analisi, segnale: stop.signal });
+  await pausa(8);
+  stop.abort();
+  await lotto;
+  await pausa(100);
+  assert.ok(!colpite.includes("finish"), `colpite: ${colpite}`);
+});
+
 test("dopo l'abbandono non si prende altro e non parte nessun passo nuovo", async () => {
   const { db, chiamate, annullaNelServer } = banco({ blocca: null });
   const stop = new AbortController();

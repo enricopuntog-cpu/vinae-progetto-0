@@ -30,16 +30,24 @@ export function dbAnnullabile(db, segnale, annulla, { ripetiMs = 500 } = {}) {
   const protetto = (porta) => async (...argomenti) => {
     segnale.throwIfAborted();
     let timer;
+    let attiva = true;
+    let inViaggio = null;
+    // Un annullamento alla volta, ripetuto solo dopo l'esito del precedente: la seconda connessione è una, e uno
+    // rimasto in viaggio colpirebbe la chiamata successiva, cioè la restituzione del task.
     const insisti = () => {
-      void Promise.resolve().then(annulla).catch(() => {});
-      timer = setTimeout(insisti, ripetiMs);
+      inViaggio = Promise.resolve().then(annulla).catch(() => {}).then(() => {
+        if (attiva) timer = setTimeout(insisti, ripetiMs);
+      });
     };
     segnale.addEventListener("abort", insisti, { once: true });
     try {
       return await porta(...argomenti);
     } finally {
+      attiva = false;
       segnale.removeEventListener("abort", insisti);
       clearTimeout(timer);
+      // il taglio forzato dell'ospite limita anche un annullamento che non risponde
+      await inViaggio;
     }
   };
   const consegna = protetto(db.finish);

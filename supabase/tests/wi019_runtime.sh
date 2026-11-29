@@ -161,6 +161,20 @@ verifica "il recupero non duplica evidenze né proposte" \
   "$(sql "select count(*) from brain.task_evidence where task_id = '$t2'") $(sql "select count(*) from brain.tasks where task_type = 'catalogo.proposta'")" \
   "$evidenze_normali 2"
 
+# Il crash più esigente arriva dopo evidenze già confermate: la ripresa le ripete e il database non le raddoppia.
+t6="$(nuovo_task dopo-evidenze)"
+uscita=0
+VINEA_AGENT_DATABASE_URL="$URL_AGENTE" bun supabase/tests/wi019_scadenza.mjs --muori-prima-della-consegna >/dev/null 2>&1 || uscita=$?
+verifica "crash dopo le evidenze: restano confermate e il lease non è restituito" \
+  "$uscita $(sql "select count(*) from brain.task_evidence where task_id = '$t6'") $(stato_task "$t6")" "137 $evidenze_normali assegnato 1 false"
+sql "update brain.tasks set lease_expires_at = clock_timestamp() - interval '1 second' where id = '$t6'" >/dev/null
+r="$(worker 1)"
+ripresentabile "$t6"
+if [ "$(campo "$r" giri.length)" = "0" ]; then r="$(worker 1)"; fi
+verifica "la ripresa dopo evidenze confermate consegna una volta senza duplicarle" \
+  "$(sql "select status from brain.tasks where id = '$t6'") $(sql "select count(*) from brain.task_evidence where task_id = '$t6'")" \
+  "in_approvazione $evidenze_normali"
+
 # ------------------------------------------------------------------------------------------ SIGTERM
 if [ "$segnali" = 1 ]; then
   t3="$(nuovo_task sigterm)"

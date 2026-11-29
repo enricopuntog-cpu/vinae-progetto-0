@@ -37,17 +37,19 @@ export type EsitoRecupero = { candidati: number; riusciti: number; falliti: numb
 /** `null` se l'elenco non si legge. I titolari non tentati per tempo restano al giro successivo. */
 export async function recuperaMediaSenzaTraffico(
   client: ClientMediaPubblici,
-  { limite = 20, tempoMassimoMs = 25_000, adesso = Date.now }: {
+  { limite = 20, tempoMassimoMs = 12_000, adesso = Date.now }: {
     limite?: number; tempoMassimoMs?: number; adesso?: () => number;
   } = {},
 ): Promise<EsitoRecupero | null> {
+  // Un titolare può impiegare circa 20 s fra claim, DELETE e chiusura, ognuno con scadenza di 5 s: se ne avvia uno
+  // solo entro il limite, così la funzione non viene terminata fra un DELETE confermato e la sua chiusura.
+  const scadenza = adesso() + tempoMassimoMs;
   const { data, error } = await client.rpc("media_pubblici_da_recuperare", { p_limite: limite });
   if (error || !Array.isArray(data)) {
     console.error("[manutenzione-media] elenco non leggibile", codiceErrore(error));
     return null;
   }
   const esito: EsitoRecupero = { candidati: data.length, riusciti: 0, falliti: 0 };
-  const scadenza = adesso() + tempoMassimoMs;
   for (const riga of data as { titolare: string; bucket: string }[]) {
     if (adesso() > scadenza) break;
     const riuscito = eBucketPubblico(riga.bucket)

@@ -49,6 +49,20 @@ describe("manutenzione dei media senza traffico", () => {
     expect(chiamate).toEqual(["media_pubblici_prepara_rimozione:a:null", "media_pubblici_prepara_rimozione:b:null"]);
   });
 
+  it("il tempo speso a leggere l'elenco conta nel limite, così la risposta precede il chiamante", async () => {
+    const { client, chiamate } = banco([{ titolare: "a", bucket: "annunci" }]);
+    let istante = 0;
+    const lento = {
+      rpc: async (nome: string, argomenti: Record<string, unknown>) => {
+        if (nome === "media_pubblici_da_recuperare") istante += 13_000;
+        return (client.rpc as unknown as (n: string, a: Record<string, unknown>) => Promise<unknown>)(nome, argomenti);
+      },
+    } as unknown as ClientMediaPubblici;
+    expect(await recuperaMediaSenzaTraffico(lento, { adesso: () => istante }))
+      .toEqual({ candidati: 1, riusciti: 0, falliti: 0 });
+    expect(chiamate).toEqual([]);
+  });
+
   it("si ferma al limite di tempo senza contare come falliti i titolari non tentati", async () => {
     const { client, chiamate } = banco([{ titolare: "a", bucket: "annunci" }, { titolare: "b", bucket: "annunci" }]);
     let istante = 0;

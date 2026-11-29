@@ -5,7 +5,8 @@
 //
 //   bun tools/company-brain/riduci-log.mjs --fonte app_errors --file esportazione.jsonl \
 //       --evento export:2026-12-10 --osservato 2026-12-10T12:00:00Z [--soglia 20]
-// Senza VINEA_INGEST_DATABASE_URL stampa il solo riepilogo («non_inviato»), con codice 0.
+// Senza VINEA_INGEST_DATABASE_URL stampa il solo riepilogo («non_inviato»), con codice 0. Un'esportazione che non
+// prova nulla («sconosciuto») non si consegna ed esce con 1: la fonte invecchia e Sentinel lo segnala.
 import { createReadStream } from "node:fs";
 import { leggiFileLimitato, percorsoAmmesso } from "./lib/acquisizione.mjs";
 import { opzioniConnessione } from "./lib/connessione.mjs";
@@ -36,6 +37,7 @@ try {
   // un file che non si legge è un'assenza di prove, e come tale si dichiara
   ridotto = { stato: "sconosciuto", conteggi: {} };
 }
+if (ridotto.stato === "sconosciuto") esci(1, { esito: "non_leggibile", fonte, ...ridotto });
 const url = process.env.VINEA_INGEST_DATABASE_URL ?? "";
 if (!url) esci(0, { esito: "non_inviato", fonte, ...ridotto });
 const connessione = opzioniConnessione(url);

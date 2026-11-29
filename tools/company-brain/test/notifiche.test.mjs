@@ -53,7 +53,7 @@ test("recapito: si registra solo ciò che il canale conferma; il resto si ritent
       return m.tipo === "immediata" ? { consegnata: false } : { consegnata: true, riferimento: "rif-7" };
     },
   }, registra);
-  assert.deepEqual(esiti, { consegnate: 1, non_consegnate: 2, casi_registrati: 2 });
+  assert.deepEqual(esiti, { consegnate: 1, non_consegnate: 2, casi_registrati: 2, non_registrati: 0 });
   assert.deepEqual(registrati, ["c:riepilogo:P2:prova:rif-7", "d:riepilogo:P2:prova:rif-7"]);
 });
 
@@ -72,13 +72,38 @@ test("log: restano soli conteggi; il contenuto non esce mai", () => {
   assert.equal(riduciLog(JSON.stringify({ level: "info" }), {}).stato, "ok");
 });
 
+test("log: forme non riconosciute non contano come prove di salute", () => {
+  for (const riga of [
+    JSON.stringify([{ level: "error" }]),
+    JSON.stringify({ event_message: "qualcosa", metadata: { level: "error" } }),
+    JSON.stringify({ level: "boh" }),
+  ]) {
+    assert.deepEqual(riduciLog(riga, {}), { stato: "sconosciuto", conteggi: { righe: 1, errori: 0, errori_server: 0, illeggibili: 1 } }, riga);
+  }
+  // livelli numerici di pino e gravità syslog
+  const righe = [{ level: 50 }, { level: 60 }, { level: 30 }, { severity: "critical" }, { severity: "EMERGENCY" }, { level: "warn" }];
+  assert.deepEqual(riduciLog(righe.map((x) => JSON.stringify(x)).join("\n"), {}).conteggi,
+    { righe: 6, errori: 4, errori_server: 0, illeggibili: 0 });
+});
+
+test("recapito: un rifiuto o un errore di registrazione non si conta e non ferma gli altri casi", async () => {
+  const piano = pianificaNotifiche([caso("a", "P1"), caso("b", "P1"), caso("c", "P1")], ORA);
+  const esiti = await consegna(piano, { nome: "prova", invia: async () => ({ consegnata: true, riferimento: "r" }) },
+    async (r) => {
+      if (r.incidente === "a") throw new Error("database irraggiungibile");
+      return r.incidente !== "b";
+    });
+  assert.deepEqual(esiti, { consegnate: 3, non_consegnate: 0, casi_registrati: 1, non_registrati: 2 });
+});
+
 test("log: un'esportazione vuota o illeggibile non è un verde", () => {
   assert.equal(riduciLog("", {}).stato, "sconosciuto");
   assert.equal(riduciLog("a\nb\n{\"level\":\"info\"}", {}).stato, "sconosciuto");
 });
 
 test("manutenzione media: spenta senza configurazione, solo HTTPS o loopback, soli conteggi", async () => {
-  assert.deepEqual(await chiamaManutenzione({}, () => assert.fail("non deve chiamare")), { codice: 0, corpo: { esito: "non_configurato" } });
+  // come osservatore e notifiche: «non configurato» non è un successo
+  assert.deepEqual(await chiamaManutenzione({}, () => assert.fail("non deve chiamare")), { codice: 2, corpo: { esito: "non_configurato" } });
   const env = { VINEA_MAINTENANCE_URL: "http://sito.example/api/manutenzione/media", VINEA_MAINTENANCE_TOKEN: "t".repeat(40) };
   assert.equal((await chiamaManutenzione(env, () => assert.fail("http remoto"))).codice, 2);
   env.VINEA_MAINTENANCE_URL = "https://sito.example/api/manutenzione/media";
