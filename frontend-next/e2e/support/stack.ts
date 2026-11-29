@@ -8,6 +8,7 @@ import {
   SUPABASE_CLI_VERSION,
   ambienteStackE2E,
   componiBersaglio,
+  garantisciChiaveLocale,
   garantisciDockerLocale,
   leggiIdentitaStack,
   projectIdDaConfig,
@@ -36,6 +37,35 @@ export const leggiIdentita = (): IdentitaStack =>
 export const projectIdSviluppo = (): string =>
   projectIdDaConfig(readFileSync(path.join(RADICE_REPO, "supabase", "config.toml"), "utf8"));
 
+/** `supabase status` del solo progetto riservato. L'uscita contiene chiavi: non si stampa. */
+const statoStack = (): string => {
+  try {
+    return execFileSync("npx", ["--yes", `supabase@${SUPABASE_CLI_VERSION}`, "status", "-o", "env"], {
+      cwd: RADICE_REPO,
+      encoding: "utf8",
+      env: { ...process.env, ...ambienteStackE2E() },
+      shell: process.platform === "win32",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 120_000,
+    });
+  } catch {
+    throw new Error("Stack E2E dedicato non raggiungibile: avviarlo con `bun run e2e:stack up` (richiede Docker).");
+  }
+};
+
+/**
+ * Chiave di servizio dello stack locale. Serve al solo processo server dell'app
+ * sotto prova, che pubblica i media dopo averli ricodificati (WI-018): non entra
+ * in `BersaglioE2E` e non è mai `NEXT_PUBLIC_*`. Va chiamata dopo
+ * `risolviBersaglio()`, che ha già provato l'isolamento dello stack.
+ */
+export const chiaveServizioE2E = (): string => {
+  const chiave = process.env.E2E_SERVICE_KEY || leggiValoreEnv(statoStack(), "SERVICE_ROLE_KEY");
+  garantisciChiaveLocale(chiave, "di servizio");
+  process.env.E2E_SERVICE_KEY = chiave;
+  return chiave;
+};
+
 /**
  * Risolve il bersaglio: SOLO lo stack dedicato creato da `e2e:stack up` in
  * questa copia di lavoro (file di identità), mai lo stack di sviluppo. URL e
@@ -50,21 +80,7 @@ export const risolviBersaglio = (): BersaglioE2E => {
   let anonKey = process.env.E2E_ANON_KEY ?? "";
 
   if (!apiUrl || !anonKey) {
-    let uscita: string;
-    try {
-      uscita = execFileSync("npx", ["--yes", `supabase@${SUPABASE_CLI_VERSION}`, "status", "-o", "env"], {
-        cwd: RADICE_REPO,
-        encoding: "utf8",
-        env: { ...process.env, ...ambienteStackE2E() },
-        shell: process.platform === "win32",
-        stdio: ["ignore", "pipe", "ignore"],
-        timeout: 120_000,
-      });
-    } catch {
-      throw new Error(
-        "Stack E2E dedicato non raggiungibile: avviarlo con `bun run e2e:stack up` (richiede Docker).",
-      );
-    }
+    const uscita = statoStack();
     apiUrl = leggiValoreEnv(uscita, "API_URL");
     anonKey = leggiValoreEnv(uscita, "ANON_KEY");
   }
