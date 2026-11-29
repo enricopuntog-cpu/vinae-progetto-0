@@ -298,6 +298,70 @@ begin
     v_conservata and v_nuova_respinta);
 end;
 $test$;
+-- Lo Storage ospitato, prima di ricevere i byte, inserisce nella forma qui sotto
+-- una riga di sola prova che poi annulla: versione vera, mimetype e
+-- contentLength, senza size. La scrittura definitiva porta anche size.
+do $test$
+declare
+  v_uid uuid := gen_random_uuid();
+  v_key text;
+  v_esito text;
+  v_prova_ammessa boolean := false;
+  v_incoerenti integer := 0;
+  v_confermabile boolean := true;
+  v_forma jsonb;
+begin
+  insert into auth.users (id, email, email_confirmed_at, raw_user_meta_data)
+  values (v_uid, 'wi018-hosted@grid.test', now(), '{"username":"wi018-hosted","dob":"1980-01-01"}');
+  v_key := pg_temp.prenota(v_uid)->>'percorso';
+  perform pg_temp.inizia(v_uid, v_key);
+  perform public.media_pubblici_valida('annunci', v_key, 94);
+
+  begin
+    insert into storage.objects (bucket_id, name, version, metadata)
+    values ('annunci', v_key, gen_random_uuid()::text, '{"mimetype":"image/png","contentLength":94}');
+    raise exception 'wi018_annulla_prova';
+  exception when others then
+    v_prova_ammessa := sqlerrm = 'wi018_annulla_prova';
+  end;
+
+  foreach v_forma in array array[
+    '{"mimetype":"image/png","contentLength":95}', '{"mimetype":"image/webp","contentLength":94}',
+    '{"mimetype":"image/png"}', '{"mimetype":"image/png","contentLength":94,"size":95}']::jsonb[]
+  loop
+    begin
+      insert into storage.objects (bucket_id, name, version, metadata)
+      values ('annunci', v_key, gen_random_uuid()::text, v_forma);
+      raise exception 'wi018_ammessa';
+    exception when others then
+      if sqlerrm = 'Pubblicazione senza validazione.' then v_incoerenti := v_incoerenti + 1; end if;
+    end;
+  end loop;
+
+  begin
+    insert into storage.objects (bucket_id, name, version, metadata)
+    values ('annunci', v_key, gen_random_uuid()::text, '{"mimetype":"image/png","contentLength":94}');
+    set constraints all immediate;
+    raise exception 'wi018_confermabile';
+  exception when others then
+    v_confermabile := sqlerrm is distinct from 'Versione di sola prova.';
+  end;
+
+  begin
+    insert into storage.objects (bucket_id, name, version, metadata)
+    values ('annunci', v_key, gen_random_uuid()::text, '{"mimetype":"image/png","size":94,"contentLength":94}');
+    set constraints all immediate;
+    v_esito := (select stato || '/' || uscita_incerta from private.media_pubblici_upload where percorso = v_key);
+  exception when others then
+    v_esito := sqlerrm;
+  end;
+
+  insert into wi018_esiti values (23, 'la prova di permesso dello Storage ospitato passa, quelle incoerenti no, e la scrittura finale pubblica',
+    v_prova_ammessa and v_incoerenti = 4 and v_esito = 'pubblicato/false');
+  insert into wi018_esiti values (24, 'una riga senza la dimensione definitiva non si puo confermare',
+    not v_confermabile);
+end;
+$test$;
 \endif
 
 select id, nome, passato from wi018_esiti order by id;

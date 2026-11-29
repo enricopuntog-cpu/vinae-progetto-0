@@ -137,7 +137,8 @@ export async function esegui(fase: string, amb: Ambiente) {
   };
   /** Porta il Partner appena invitato ad «attivo» con le porte del programma Partner. */
   const attiva = async (partnerId: string, titolare: Utente, admin: Utente) => {
-    const piva = await uno("select '1234567890' || d from generate_series(0, 9) d where private.partita_iva_valida('1234567890' || d::text) limit 1");
+    const prefisso = String(1_000_000_000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 8_000_000_000));
+    const piva = await uno(`select '${prefisso}' || d from generate_series(0, 9) d where private.partita_iva_valida('${prefisso}' || d::text) limit 1`);
     const porta = async (nome: string, body: unknown, jwt: string) =>
       await (await riuscita(await richiesta(`/rest/v1/rpc/${nome}`, { method: "POST", token: jwt, body }), nome)).body?.cancel();
     await porta("partner_dati_aggiorna", {
