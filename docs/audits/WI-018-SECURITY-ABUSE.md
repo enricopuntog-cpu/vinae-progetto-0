@@ -1,5 +1,72 @@
 # WI-018 — Sicurezza e protezione dagli abusi
 
+## Collaudo ospitato del 29 novembre 2026, PR #333
+
+**Condizione di rilascio aperta al momento di questa scrittura:** al controllo per nome, ambito e contesto
+`SUPABASE_SERVICE_ROLE_KEY` non esiste fra le variabili Netlify del sito né fra quelle condivise del team (nessun
+valore letto o mostrato). Senza, il merge fermerebbe ogni nuovo upload pubblico. La chiave la inserisce il founder,
+nel solo contesto Production. Lo stato effettivo del rilascio si legge dal ledger di Production e dalla PR.
+
+Il founder ha autorizzato una Preview Micro (60 minuti, 0,10 USD), le soglie iniziali Beta (coincidono con quelle
+nel database) e una breve finestra di cutover. PR dal ramo `claude/wi-018-release`: prima testa uguale a `main` più
+due righe di commento (Preview a 152 migration), poi l'albero del candidato, applicato in modo incrementale.
+
+### Difetti trovati in questa fase, corretti con prova rossa
+
+| Difetto | Prova rossa | Correzione |
+| --- | --- | --- |
+| **Bloccante, solo sullo Storage ospitato:** ogni pubblicazione autorizzata era respinta. Prima dei byte Storage inserisce una riga di prova, poi annullata, con versione vera e soli `mimetype` e `contentLength`; la guardia confrontava solo `size`. Il banco locale usa per la prova la versione `1` | Preview: `Pubblicazione senza validazione` sulla pubblicazione del server; forma letta da un trigger; griglia casi 23-24 | Migration additiva `20261202160000`: la prova è confrontata su `contentLength`; un vincolo differito impedisce di confermare qualsiasi riga senza `size` |
+| Safari non codifica WebP da canvas: le foto Annunci fra 4 e 5 MiB, accettate prima, venivano respinte | unit test sul contratto di `toBlob` | Ripiego in JPEG su fondo bianco; caso browser che riproduce il contratto di Safari |
+
+La diagnostica usata sulla Preview (un trigger temporaneo e, per una sola corsa, una variante provvisoria della
+guardia) è stata rimossa prima di applicare la migration, che ridefinisce la funzione.
+
+### Evidenze ospitate: `supabase/tests/wi018_collaudo_ospitato.ts`
+
+Eseguito da una funzione temporanea sulla Preview, con le chiavi rimaste nel suo ambiente, solo dati sintetici.
+Ledger 152, poi 158, poi 159. Storage ospitato a 82 migration interne (banco locale: 68). **33 controlli verdi:**
+
+- prima del cutover 3: firme spendibili, upload diretto del client precedente, vetrina con media storici;
+- cutover 9: firme ancora valide respinte dalla guardia nei due bucket; upload, nuova firma, sostituzione e
+  rimozione del client in cache rifiutati; quattro media storici con stesso URL, byte, identità e versione;
+  pubblicazione dal percorso server; vetrina storica ancora salvabile;
+- comportamento corrente 8, compresa la risposta persa riconciliata dal manifest e 61 chiamate di servizio;
+- revoca concorrente 4: sospensione utente o Partner confermata mentre il commit attende (circa 1,55 s): nessun
+  oggetto; salvataggio del proprio profilo in corso: pubblicazione riuscita;
+- esiti incerti 4: 2 per titolare e 16 globali fermano le scritture; scrittura ritardata respinta; l'attestazione
+  operativa riapre; inventario leggibile dalla vista riservata;
+- rimozione 3: DELETE senza impegno rifiutato anche al server; DELETE fisico confermato (download autenticato
+  fallito, URL pubblico 400); copia abbandonata recuperata dal percorso ordinario;
+- recupero dei lease 1, **misurato**: lease preso a 23,5 s, nuova validazione ammessa a **70,2 s** (tentativi ogni
+  2 s più latenza; in locale 69,3 s); il lease scaduto non valida e non pubblica;
+- fine corsa 1: media storici invariati, zero impegni incerti e zero rimozioni pendenti.
+
+**Indipendenza da WI-019:** riserve e lease scaduti si riusano alla prima ammissione successiva; le copie
+abbandonate si recuperano col traffico dello stesso titolare, anche quando la richiesta è rifiutata per quota. La
+manutenzione WI-019 aggiunge il recupero senza traffico, che non è un requisito di sicurezza o disponibilità. Gli
+impegni incerti richiedono per disegno l'attestazione dell'operatore.
+
+### Runtime Netlify, Deploy Preview della PR, richieste anonime con byte casuali
+
+| Corpo | Risponde | Esito |
+| --- | --- | --- |
+| fino a 4 MiB, con o senza lunghezza dichiarata | rotta | 401 prima della lettura: il corpo ha raggiunto la funzione |
+| da 4 MiB + 1 a 4.509.716 byte | rotta | 413 con il messaggio dell'app |
+| da 4.718.592 byte | piattaforma | 413 senza corpo |
+| origine estranea | rotta | 403 |
+
+Client in cache: una scheda aperta sul bundle precedente, dopo il nuovo deploy, trova 404 su 3 dei suoi 19 file
+statici; navigando ha caricato un documento nuovo, senza errori applicativi.
+
+### Limiti non verificati
+
+- Lettura completa e ricodifica di un corpo autenticato **nel runtime Netlify**: la Deploy Preview punta a
+  Production e non ha, di proposito, una chiave di servizio. Dopo il rilascio va fatto un upload reale di controllo.
+- Safari reale. La WebKit di Playwright codifica WebP, Safari no. **Preesistente (da VP-B):** l'editor vetrina
+  Partner richiede WebP e il bucket accetta solo WebP, quindi da Safari il caricamento della vetrina non può
+  riuscire. Editor verificato su Chromium e WebKit di Playwright.
+- Byte parziali interni del fornitore e tempi della loro bonifica.
+
 ## Chiusura tecnica del 29 novembre 2026 (Claude Code)
 
 **NON rilasciata. Merge fermo su decisioni del founder (spesa Preview, soglie, finestra di cutover).** Nessuna PR,

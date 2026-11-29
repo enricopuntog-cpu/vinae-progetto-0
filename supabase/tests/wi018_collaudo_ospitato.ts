@@ -69,7 +69,8 @@ export async function esegui(fase: string, amb: Ambiente) {
   };
   const rpc = (nome: string, body: unknown, token = amb.service) =>
     richiesta(`/rest/v1/rpc/media_pubblici_${nome}`, { method: "POST", body, token });
-  const rpcJson = async (nome: string, body: unknown) => await (await riuscita(await rpc(nome, body), nome)).json();
+  // Una porta senza valore di ritorno può rispondere con un corpo vuoto.
+  const rpcJson = async (nome: string, body: unknown) => JSON.parse((await (await riuscita(await rpc(nome, body), nome)).text()) || "null");
 
   const hash = async (bytes: ArrayBuffer | Uint8Array) =>
     Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as BufferSource)),
@@ -137,7 +138,8 @@ export async function esegui(fase: string, amb: Ambiente) {
   };
   /** Porta il Partner appena invitato ad «attivo» con le porte del programma Partner. */
   const attiva = async (partnerId: string, titolare: Utente, admin: Utente) => {
-    const prefisso = String(1_000_000_000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 8_000_000_000));
+    // Basta un prefisso diverso a ogni corsa: è un dato fittizio, non un segreto.
+    const prefisso = String(Date.now()).slice(-10);
     const piva = await uno(`select '${prefisso}' || d from generate_series(0, 9) d where private.partita_iva_valida('${prefisso}' || d::text) limit 1`);
     const porta = async (nome: string, body: unknown, jwt: string) =>
       await (await riuscita(await richiesta(`/rest/v1/rpc/${nome}`, { method: "POST", token: jwt, body }), nome)).body?.cancel();
