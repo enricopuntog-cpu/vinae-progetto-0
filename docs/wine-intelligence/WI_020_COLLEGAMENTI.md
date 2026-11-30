@@ -73,7 +73,9 @@ Versioni e licenze verificate: `tesseract.js` 7.0.0 e `tesseract.js-core` 7.0.0 
 `@tesseract.js-data/ita` 1.0.0 (MIT), `sharp` 0.35.5 (Apache-2.0). `scripts/verifica-runtime-ocr.mjs`, eseguito dal job
 `frontend-next` della CI su Linux, copia in una cartella isolata **solo i file tracciati** da Next per quella funzione,
 disabilita la rete, decodifica e legge la fixture, e controlla che nessun modulo venga da fuori, che la dimensione
-scompattata stia sotto 250 MB, la memoria sotto 1 GB e il tempo sotto 60 s. **Non provato:** l'esecuzione su Netlify
+scompattata stia sotto 250 MB, la memoria sotto 1 GB e il tempo sotto 60 s. Misura del 30 novembre in un
+container Linux x64 con Node 22, senza rete e limitato a 1 GB: 390 file, 88,6 MB, lettura in 771 ms (confidenza 92),
+picco di circa 143 MB, nessun modulo da fuori. **Non provato:** l'esecuzione su Netlify
 (nessun deploy con foto accese); il bundling dell'hosting parte dalla stessa traccia ma non è stato osservato.
 
 **Prima di accendere `autenticita_settings.foto_enabled`** (oggi `false`) servono: diritti sulle immagini per questa
