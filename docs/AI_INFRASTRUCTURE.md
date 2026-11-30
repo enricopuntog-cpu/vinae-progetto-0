@@ -74,7 +74,8 @@ Il gateway non sceglie prezzi, modelli o budget: quelli restano quelli di §8.7 
 
 **WI-020:** l'input prenotato è l'intera finestra del modello. Una chiamata mai inoltrata si consuntiva a zero token;
 dopo l'invio un consumo ignoto conta il massimo. Misura e motivo del limite prudente in
-`wine-intelligence/WI_020_COLLEGAMENTI.md` §5.
+`wine-intelligence/WI_020_COLLEGAMENTI.md` §5, con l'impatto su budget minimi, concorrenza, rifiuti, consumi ignoti e
+massimo per operazione (ogni tentativo prenota la propria riserva).
 
 ## 4. Company Brain: orchestrazione
 

@@ -88,9 +88,12 @@ Aprire soltanto ciò che serve al task:
   con tutte le attivazioni spente. WI-019 non è operativa: host, fonti, canale, scheduler e osservatore indipendente
   mancano; stato e accensione in [`COMPANY_BRAIN.md`](../docs/COMPANY_BRAIN.md) §10.
 
-  **WI-020** è costruita sul ramo `claude/wi-020-intelligence`, senza PR (la sua Preview richiede una nuova
-  autorizzazione di spesa): collegamenti, dimostrazione riproducibile, review, limiti, gate e collaudo consolidato in
-  [`WI_020_COLLEGAMENTI.md`](../docs/wine-intelligence/WI_020_COLLEGAMENTI.md).
+  **WI-020** (30 novembre 2026) completa i consumer della Wine Intelligence e li collauda: browser, dimostrazione a
+  65 passi con il Sommelier attraverso la sua Edge Function, review consolidata, runtime OCR verificato; tre
+  migration, tutto spento. Stato del rilascio dalla PR e dal ledger; collegamenti, limiti, gate e collaudo in
+  [`WI_020_COLLEGAMENTI.md`](../docs/wine-intelligence/WI_020_COLLEGAMENTI.md). Due lezioni durevoli: i test con
+  client finto non vedono la RLS (il blocco dati dell'annuncio non compariva a chi compra), e una sostituzione di
+  testo per prima occorrenza ha agganciato la porta sbagliata finché il browser non l'ha mostrata.
 
   **Rischi residui da conservare (29 e 30 novembre 2026).** Nessuno blocca lo sviluppo; ognuno precede la propria
   attivazione o va chiuso in un blocco dedicato.
@@ -106,11 +109,12 @@ Aprire soltanto ciò che serve al task:
     la saturazione dei posti di decodifica con più account.
 
   - WI-020: foto reali spente nel codice (diritti, procedura umana, decisione legale, conservazione, taratura);
-    runtime ospitato dell'OCR non predisposto; nessuna fonte di ricerca reale; limite AI sull'input volutamente
-    prudente; valutazione prezzi spenta e senza condizioni della bottiglia; attribuzione per singolo dato da
-    valutare. La chiave server in Netlify è definita in tutti i contesti: da restringere a Production.
+    esecuzione dell'OCR su Netlify non osservata; nessuna fonte di ricerca reale; licenza solo a livello di fonte;
+    riserva AI sull'intera finestra; valutazione prezzi spenta; Cantina 3D con caratteri da CDN bloccato dalla CSP
+    (preesistente). La chiave server in Netlify va ristretta a Production: il comando `ignore` è solo difesa in
+    profondità.
 
-  **Prossimo passo: collaudo consolidato della Wine Intelligence** (`WI_020_COLLEGAMENTI.md` §10). Restano gate
+  **Prossimo passo: collaudo consolidato della Wine Intelligence** (`WI_020_COLLEGAMENTI.md` §11). Restano gate
   separati F-06, F-08, Legacy AI (attestare il runtime e l'assenza di accesso diretto al fornitore), promozione LWIN,
   popolamento privato e ogni attivazione.
 

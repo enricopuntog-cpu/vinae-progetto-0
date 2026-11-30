@@ -1,28 +1,35 @@
 # WI-020 — Intelligence Completion
 
-30 novembre 2026, ramo `claude/wi-020-intelligence`. WI-020 **non crea sistemi nuovi**: collega catalogo, Company
-Brain, gateway AI, pratiche di autenticità, OCR e comparabili già esistenti. Nessun interruttore viene acceso.
-
-**Stato:** costruito, provato in ambiente isolato, **non mergiato e non distribuito**. Lo stato del rilascio si legge
-dal ledger di Production e dalla PR. Migration additive: `20261204100000` e `20261205100000` (correzioni della
-review).
+30 novembre 2026. WI-020 **non crea sistemi nuovi**: collega catalogo, Company Brain, gateway AI, pratiche di
+autenticità, OCR e comparabili già esistenti. Nessun interruttore viene acceso. Lo stato del rilascio si legge dalla
+PR di WI-020 e dal ledger di Production. Tre migration additive: `20261204100000`, `20261205100000` (prima review) e
+`20261206100000` (completamento).
 
 ## 1. Che cosa è collegato
 
-| Collegamento | Prima | Ora |
-|---|---|---|
-| Dati approvati → scheda vino | solo identità | `vini_canonici_scheda`: identità, annate, claim accettati con la fonte, annunci collegati (**prezzo richiesto**). Un solo consumo del limite di ricerca |
-| Dati approvati → annuncio e Cantina | nessuno | `vino_scheda_collegata`, **solo** tramite un collegamento attivo, cioè rivisto da un curatore. Mai per nome, nessuna copia |
-| Dati approvati → Sommelier | solo ricerca per codice | anche il contesto «vino», tramite lo stesso collegamento; un dato che somiglia a un recapito resta fuori senza bloccare la risposta |
-| Provenienza → curatore | non leggibile dal pannello | `catalogo_admin_provenienza`: riferimento, data, attendibilità, diritti, chi ha inviato |
-| Evidenze degli agenti → chi approva | solo il numero | elenco nel Control Center, con il rimando al pannello del catalogo |
-| Decisione di dominio → coda | si chiudevano solo le proposte | anche `ricerca.verifica` e `autenticita.verifica` (job `lavoro_catalogo`) |
-| Pratica di autenticità → foto | nessuna immagine | una foto **privata già della bottiglia**, consenso separato, legata a oggetto e versione; analisi lato server; evidenze per il revisore |
-| Pratica → proprietario | nessun ritorno | stato, ritiro sempre disponibile (anche a pratica chiusa, funzioni spente o arresto generale) |
-| Sentinel | 33 controlli | 36: evidenze dopo la revoca (P0), foto non più integra, verifiche decise e ancora aperte |
+| Collegamento | Come funziona |
+|---|---|
+| Dati approvati → scheda vino | `vini_canonici_scheda`: identità, annate, claim accettati e annunci collegati (**prezzo richiesto**, al massimo 60, i primi 12 in pagina) |
+| Dati approvati → annuncio e Cantina | `vino_scheda_collegata`, **solo** con un collegamento attivo, cioè rivisto da un curatore. Mai per nome, nessuna copia |
+| Attribuzione per dato | ogni claim porta fonte, licenza, indirizzo della licenza, attribuzione e indirizzo della fonte **come registrati sulla sua fonte**; «Licenza non indicata» quando manca; collegamenti solo `https`. I riferimenti di ricerca restano al curatore |
+| Mercato | filtri annata e formato (quelli della bottiglia offerta) e `/esplora?vino=<codice>`, che mostra i soli annunci collegati letti dalla scheda; scheda non leggibile = nessun filtro «a occhio» |
+| Creazione di bottiglia e annuncio | la scheda scelta nel wizard resta con la bottiglia come **scelta personale** (`cellar_catalogo_scegli`); con il consenso alla proposta il suo **LWIN-7** arriva al curatore come candidata, solo se produttore e nome coincidono (lo ricontrolla il database). Partendo da una bottiglia della Cantina il passo «Identificazione» mostra l'identità verificata che l'annuncio eredita |
+| Cantina e Cantina 3D | dati del catalogo su richiesta; nel pannello della bottiglia scelta in 3D gli stessi dati, distinti da ciò che riguarda la singola bottiglia. «Apri annuncio» compare solo se l'annuncio esiste (prima puntava a una pagina inesistente). La **scena 3D non riceve dati di catalogo** |
+| Chi ha contribuito | in «Le tue proposte» il collegamento alla scheda risultante, solo se visibile a tutti, e lo stato del collegamento del proprio vino (`catalogo_proposte_esiti`). Mai la nota del curatore |
+| Provenienza ed evidenze per chi decide | `catalogo_admin_provenienza`; evidenze degli agenti nel Control Center |
+| Sommelier | contesto «vino» e **intera Cantina** (con consenso per richiesta): i dati documentati dei soli vini inclusi nel riepilogo (al massimo 12, una lettura, `vini_schede_collegate_servizio`), al massimo 3 per gruppo, aggiunti solo se stanno nel tetto di 8000 caratteri: il catalogo non fa mai uscire una bottiglia. Un dato che somiglia a un recapito o a un'istruzione per il modello resta fuori |
+| Price Intelligence | condizione **dichiarata** (§4) |
+| Pratica di autenticità | foto consensata legata ai byte, analisi e **visione** per il revisore (§3), ritiro sempre disponibile |
+| Sentinel | 36 controlli: evidenze dopo la revoca (P0), foto non più integra, verifiche decise e ancora aperte |
 
-La proiezione canonica spenta rende invisibili scheda, vino collegato e dati: in Production oggi **nulla cambia**.
-La Cantina 3D non riceve dati di catalogo: la scena usa solo bottiglie e vini dell'utente.
+**Difetto corretto durante il collaudo browser.** Prima del completamento il blocco dei dati nell'annuncio non
+compariva **mai a chi compra**: il vino si risolveva leggendo `public.wines` con la sua sessione, e la RLS di quella
+tabella mostra solo i vini dello staff e i propri. Ora, quando il vino non è proprio, si risolve dalla vista pubblica
+`public_listings`, senza allargare alcun permesso. Né i test dei componenti (client finto) né la prima dimostrazione
+(sessione del proprietario) potevano vederlo.
+
+La proiezione canonica spenta rende invisibili scheda, vino collegato, filtro per vino e dati: in Production oggi
+cambiano soltanto i filtri annata/formato, il collegamento «Apri annuncio» e l'invito a scegliere la condizione.
 
 ## 2. Wine Research e knowledge base
 
@@ -31,127 +38,185 @@ idempotente) → task `ricerca.verifica` → agente deterministico con evidenze 
 `accepted` di fonti ancora autorizzate raggiungono i consumer. La base si aggiorna così, mai addestrando sui dati
 degli utenti.
 
-**Gate operativo:** non è autorizzata nessuna fonte di ricerca reale nuova e nessun adattatore è seminato. La
-dimostrazione usa una fonte **sintetica dichiarata tale**.
+Una fonte reale futura si integra senza codice nuovo: si registra in `catalog.sources` con licenza, indirizzo della
+licenza, attribuzione, indirizzo, livello di fiducia e autorizzazione; i consumer mostrano quei campi per ogni dato.
+La granularità è quella della **fonte**: lo schema non ha una licenza propria del singolo claim. Una fonte senza
+diritto di pubblicazione non va autorizzata: l'interfaccia non presume nulla e non sostituisce la decisione legale.
 
-## 3. Authenticity
+**Gate operativo:** non è autorizzata nessuna fonte reale nuova e nessun adattatore è seminato. Le prove usano fonti
+**sintetiche dichiarate tali**.
 
-Catena: pratica → foto consensata → verifica di proprietà, oggetto e versione → controllo strutturale
-(`immagini.ts`) → decodifica `sharp` → OCR WI-002 **della stessa foto** → estrazione dei campi → segnali
-deterministici (`analisi.ts`) → evidenze → revisione umana.
+## 3. Autenticità
 
-- Il database ricontrolla consenso, pratica, bottiglia e versione al momento della scrittura. Un file sostituito non
-  eredita il consenso.
-- Le evidenze hanno forma chiusa: misure, motivi, coerenza, annata letta, segnali. **Mai il testo dell'OCR**.
-  L'autenticità è sempre `non_determinabile`, anche per vincolo del database.
-- La route `/api/admin/autenticita/analisi` chiede al database, con la sessione del revisore, che cosa può
-  analizzare. Il percorso del file, che comincia con l'identificativo del proprietario, lo legge solo il server.
-- `ACQUISIZIONE_IMMAGINI_REALI=false` **resta nel codice**: passano solo le due fixture versionate, riconosciute
-  dall'impronta dei byte. Nessuna variabile d'ambiente allarga l'elenco.
+Catena: pratica → foto consensata → verifica di proprietà, oggetto, versione, dimensione e **impronta** → controllo
+strutturale (`immagini.ts`) → decodifica `sharp` → OCR WI-002 **della stessa foto** → segnali deterministici →
+evidenze → revisione umana.
+
+- **Legame con i byte.** Il proprietario calcola lo SHA-256 del file che sta consentendo e lo consegna con il consenso
+  (`cellar_verifica_autenticita_foto_allega` a quattro argomenti; la versione senza impronta non esiste più). Il
+  server ricalcola l'impronta dei byte scaricati: se non coincide non legge, non registra e non mostra nulla. Si
+  aggiunge ai controlli di identità e versione, non li sostituisce. Un'impronta falsa può solo far rifiutare.
+- **Visione del revisore** (`POST /api/admin/autenticita/foto`): stessa catena autorizzata dell'analisi. Al browser
+  arriva solo una **copia ridisegnata dai pixel**, al massimo 1600 px, senza EXIF, posizione o profili, `private,
+  no-store`, con CSP chiusa; mai un URL firmato o il percorso (che contiene l'identificativo del proprietario).
+  L'interfaccia dice se è la stessa versione delle evidenze. La visione si registra (`autenticita.visione`, con il
+  revisore) **dopo** lo scarico e **prima** della consegna, a pratica e bottiglia bloccate: se il ritiro vince,
+  l'immagine non esce.
+- Le evidenze hanno forma chiusa **anche dentro le sezioni**, per vincolo del database: misure, esiti da elenco,
+  numeri. Un testo libero, per esempio quello dell'OCR, è rifiutato. L'autenticità è sempre `non_determinabile`.
+- `ACQUISIZIONE_IMMAGINI_REALI=false` **resta nel codice**: lettura e visione ammettono solo le due fixture versionate,
+  riconosciute dall'impronta. Nessuna variabile d'ambiente allarga l'elenco.
+
+**Runtime OCR ospitato.** La funzione di analisi include per elenco esplicito (`runtime-ocr.ts`,
+`outputFileTracingIncludes`) il worker, le tre varianti LSTM del core (`.js` e `.wasm`), i dati `ita` e le licenze.
+Versioni e licenze verificate: `tesseract.js` 7.0.0 e `tesseract.js-core` 7.0.0 (Apache-2.0),
+`@tesseract.js-data/ita` 1.0.0 (MIT), `sharp` 0.35.5 (Apache-2.0). `scripts/verifica-runtime-ocr.mjs`, eseguito dal job
+`frontend-next` della CI su Linux, copia in una cartella isolata **solo i file tracciati** da Next per quella funzione,
+disabilita la rete, decodifica e legge la fixture, e controlla che nessun modulo venga da fuori, che la dimensione
+scompattata stia sotto 250 MB, la memoria sotto 1 GB e il tempo sotto 60 s. **Non provato:** l'esecuzione su Netlify
+(nessun deploy con foto accese); il bundling dell'hosting parte dalla stessa traccia ma non è stato osservato.
 
 **Prima di accendere `autenticita_settings.foto_enabled`** (oggi `false`) servono: diritti sulle immagini per questa
-finalità, procedura con responsabilità umana, decisione legale sul linguaggio, periodo di conservazione di evidenze e
-consensi, soglie di qualità tarate su un campione autorizzato e poi la modifica del codice. Con l'interruttore acceso e
-la costante spenta gli utenti darebbero un consenso a un'analisi che non avviene: **non accenderlo**.
-
-**Limiti:** il revisore non vede la fotografia dalla pagina (vede le evidenze); nessun invio di documenti; il core
-WASM e i dati di lingua dell'OCR **non entrano nel bundle Netlify** (`serverExternalPackages` soltanto), quindi il
-runtime ospitato dell'analisi non è predisposto né provato; al consenso non si fissa un hash dei byte: il legame si
-fonda su identità, versione e dimensione dello Storage.
+finalità, procedura con responsabilità umana, decisione legale sul linguaggio, **periodo di conservazione di evidenze
+e consensi** (oggi nessuno: un consenso su una pratica chiusa e mai ritirato resta), soglie di qualità tarate su un
+campione autorizzato e poi la modifica del codice. Con l'interruttore acceso e la costante spenta gli utenti
+darebbero un consenso a un'analisi che non avviene: **non accenderlo**.
 
 ## 4. Price Intelligence
 
-Il motore WI-014 non è stato modificato: nessun difetto riscontrato. Minimo 5 vendite concluse, 730 giorni (17.520 ore
-nella porta), stesso vino, annata, formato e valuta; i richiesti non entrano; «dati insufficienti» senza
-estrapolazione. Nella porta utente le vendite precedono i richiesti entro il tetto di 500 righe. La porta assegna
-identificativi sintetici, quindi la deduplica delle vendite è quella del database (una vendita per ordine). Le
-**condizioni della bottiglia non sono nelle osservazioni** e la stima ora lo dichiara. La scheda del catalogo mostra
-i prezzi degli annunci collegati come **richiesti**. Valutazione utenti e admin restano spente: finalità e campione
-reale sono decisioni aperte.
+Il motore WI-014 non è stato modificato: minimo 5 vendite concluse, 730 giorni, stesso vino, annata, formato e
+valuta; i richiesti non entrano; «dati insufficienti» senza estrapolazione.
+
+**Condizioni.** `listings.condizione` ha un valore predefinito e il wizard ne propone uno: da solo non prova una
+scelta. Il completamento aggiunge un contratto senza inventare nulla:
+
+- il venditore la **dichiara** quando la sceglie nel wizard (anche confermando quella proposta) o la cambia in
+  «Modifica annuncio» (`listing_condizione_dichiara`: scrive solo la dichiarazione, solo se coincide con la
+  condizione attuale);
+- l'ordine **fotografa** la dichiarazione quando nasce (trigger, non fornibile dal chiamante); l'osservazione di
+  prezzo la eredita dall'ordine (vendita) o dall'annuncio (richiesta); la tabella resta append-only;
+- nessun valore è ricostruito per il passato: senza dichiarazione resta assente;
+- la stima mostra «quante vendite del periodo avevano quale condizione dichiarata» come **soli conteggi** separati.
+  La porta utente continua a leggere le righe dalla sola vista pubblica, che non cambia. **Nessun peso, nessun
+  coefficiente**: la stima dichiara ancora di non tenere conto delle condizioni.
+
+Accettati e tracciati: con un campione di una sola vendita il conteggio ne rivela la condizione (prezzo e data sono
+già pubblici, e la condizione era sull'annuncio); le RPC che restituiscono `public.orders` includono la nuova colonna,
+visibile alle parti dell'ordine. Valutazione utenti e admin restano spente: finalità, campione reale e calibrazione
+sono gate operativi.
 
 ## 5. Gateway AI ed efficienza economica
 
-Misura con il fornitore finto (modello `gpt-4.1-mini-2025-04-14`):
+Misura con il fornitore finto (`gpt-4.1-mini-2025-04-14`): con 1.311–4.955 byte inviati il gateway prenota **1.047.576
+token** di input, cioè l'intera finestra, più 800 di output.
 
-| Funzione | Input prenotato | Output prenotato | Byte UTF-8 inviati (system + prompt) |
-|---|---|---|---|
-| catalogo | 1.047.576 token (intera finestra) | 800 | 1.311 |
-| abbinamento (60 annunci) | 1.047.576 token | 800 | 4.955 |
+**Perché non si riduce.** Per i modelli ammessi non risulta un limite superiore contrattuale dei token fatturati
+derivabile dai byte: la guida di OpenAI dice che il conteggio del solo testo non copre per forza tutti i token di una
+richiesta (struttura dei messaggi, strumenti, schemi), e le cornici per messaggio note vengono da esempi, non da un
+contratto. Il conteggio esatto gratuito documentato è quello della **Responses API**; il gateway usa Chat Completions,
+per cui non è stato verificato un equivalente. La finestra del modello è invece un limite certo. Una modalità di
+conteggio esplicito richiederebbe di passare a quell'API e di ricontare con la stessa richiesta: lavoro futuro, non
+un'opzione di configurazione.
 
-La riserva è **transitoria** quando il fornitore dichiara il consumo: il consuntivo la sostituisce. Resta contata solo
-a consumo ignoto.
+**Impatto sull'attivazione futura.** Con `R = (finestra × tariffa_input + max_output × tariffa_output) / 1.000.000`:
 
-- **Corretto:** una chiamata annullata fra prenotazione e invio si consuntiva a **zero token** (nessun byte è
-  partito). Dopo l'invio un consumo ignoto resta ignoto e conta il massimo.
-- **Non cambiato:** il limite sull'input resta l'intera finestra. Un limite dai byte sarebbe centinaia di volte più
-  basso, ma richiede la garanzia che i token fatturati (cornice dei messaggi compresa) non lo superino mai; non è
-  dimostrata per i modelli ammessi. Finché non lo è, si resta prudenti. Effetto pratico: ogni esito senza consumo
-  occupa l'intera finestra nei tetti di spesa; i tetti vanno dimensionati su questo.
-- Nel repository il backend legacy ha il fornitore disabilitato e non contiene chiamate a un fornitore. **Il runtime
-  distribuito non è attestato**: il gate Legacy AI resta chiuso.
+| Aspetto | Conseguenza |
+|---|---|
+| Budget minimo | un tetto giornaliero o mensile **inferiore a R rifiuta ogni richiesta**. Per `gpt-4.1-mini` R ≈ 1,048 × tariffa input per milione; per `gpt-5.4-mini` (400.000) ≈ 0,4 × |
+| Concorrenza | richieste in volo ammesse ≤ ⌊(tetto − già impegnato) / R⌋ |
+| Richieste rifiutate | `spesa_giorno_esaurita` / `spesa_mese_esaurita` appena il tetto meno l'impegnato scende sotto R, anche con spesa reale minima |
+| Consumo ignoto | resta impegnato R per intero fino al rinnovo del periodo: in un giorno bastano ⌊tetto / R⌋ esiti ignoti per fermare tutto |
+| Consumo noto | il consuntivo sostituisce la riserva (`costo_stimato`; `costo_effettivo` resta per una fattura) |
+| Massimo per operazione | **ogni tentativo prenota il proprio R**: tentativi autorizzati (1 o 2) più al massimo una riserva, quindi fino a 3 R se tutti falliscono con consumo ignoto |
 
-## 6. Dimostrazione riproducibile
+Esempio **non di listino**, con la tariffa sintetica delle prove (1 USD input, 4 USD output per milione):
+R = 1,050776 USD; la chiamata di prova con 321 token in ingresso e 45 in uscita si consuntiva a 0,000501 USD. I tetti
+si dimensionano su R, non sul costo medio.
 
-`supabase/tests/wi020_dimostrazione.ts` percorre consenso → contributo → task → agente isolato → proposta con
-evidenze → approvazione → azione umana distinta → ricerca, scheda, Cantina e Sommelier → autenticità → Sentinel →
-arresto e revoche. Veri: Auth, PostgREST, Storage e database locali; agenti come processi separati con login proprio
-e il solo ruolo `brain_worker`; route di analisi, `sharp` e OCR. Di prova: utenti, vino, fonte e fotografia
-sintetici; il fornitore AI **non è chiamato** (si mostra il blocco dati che riceverebbe); i job che lo scheduler
-eseguirebbe sono lanciati a mano.
+Corretto in precedenza: una chiamata annullata fra prenotazione e invio si consuntiva a **zero token**. Il backend
+legacy nel repository ha il fornitore disabilitato; il runtime distribuito non è attestato: il gate Legacy AI resta
+chiuso. Nessuna chiamata a pagamento è stata effettuata.
 
-**Per vederla senza installare nulla:** GitHub → Actions → «Supabase DB regression» → *Run workflow* sul ramo →
-a corsa finita scaricare l'artefatto **`wi020-dimostrazione`** (un documento con ogni passo, l'evidenza e l'esito).
-La corsa manuale non crea Preview.
+## 6. Prove
 
-In locale, con uno stack appena azzerato e le dipendenze di `frontend-next`:
+**Dimostrazione riproducibile** (`supabase/tests/wi020_dimostrazione.ts`, 65 passi): consenso → contributo → task →
+agente isolato → proposta con evidenze → approvazione → azione distinta → ricerca, scheda, Cantina → scelta personale,
+annuncio, mercato, dichiarazione, esito per chi ha contribuito, «dati insufficienti» → **Sommelier attraverso la sua
+Edge Function** con il gateway vero (budget assente, vino, intera Cantina, consenso assente, altro utente, ricerca,
+guasto, prenotazione e consuntivo, arresto e AI spenta) → autenticità con consenso sui byte, lettura e visione →
+Sentinel → arresto e revoche fino al Sommelier. I 44 passi precedenti restano; l'ultimo, «nessuna chiamata AI
+prenotata», è diventato «nessuna richiesta è uscita dalla macchina e ogni prenotazione corrisponde a una chiamata al
+fornitore sintetico». Veri: Auth, PostgREST, Storage, database, processi degli agenti, route, `sharp`, OCR, Edge
+Function e gateway. Di prova: utenti, vino, fonte, fotografia, tariffa, tetti e **fornitore AI**.
 
-```bash
-E2E_SUPABASE_URL=… E2E_ANON_KEY=… E2E_SERVICE_KEY=… E2E_DB_URL=… WI020_REPORT=rapporto.md \
-  bun supabase/tests/wi020_dimostrazione.ts
-```
+**Per vederla senza installare nulla:** GitHub → Actions → «Supabase DB regression» → *Run workflow* sul ramo (o la
+corsa della PR) → artefatto **`wi020-dimostrazione`**. Gli screenshot dei percorsi sono nell'artefatto della suite
+browser.
 
-Lo script rifiuta indirizzi non loopback.
+**Browser** (`E2E_BROWSER.md`): `wine-intelligence` 9 casi su desktop e su 375 px, con 13 istantanee per progetto;
+`wine-intelligence.sommelier` 3 casi su desktop e 375 px. In CI gira lo smoke (desktop). WebKit non è stato eseguito
+per queste due suite.
 
-## 7. Review indipendente
+**Griglie:** `wi020_intelligence.sql` 51 casi (due mutazioni di controllo li rendono rossi); WI-006B, 007, 007B, 008A,
+008E, 010, 011, 013, 015a, 015b, 016, 016f, 016g, 019, VP-C, 018 superfici anonime e definer rieseguite sullo schema
+nuovo. `price_intelligence_1a`, fuori dal gate CI, ha 12 casi rossi **anche senza i trigger nuovi** (stessi numeri).
 
-Una review consolidata sul solo delta (`vinea-security-auditor`, sola lettura, analisi statica): **PASS a
-interruttori spenti, nessun P0 o P1**, nessun percorso con byte partiti e spesa registrata a zero.
+## 7. Review indipendenti
 
-| Rilievo | Correzione | Prova |
-|---|---|---|
-| R1 (P2): dall'interfaccia il ritiro non era sempre raggiungibile | `cellar_verifica_autenticita_consensi` ed elenco in Cantina indipendente dagli interruttori; la pratica chiusa con foto mostra il ritiro | griglia 35-36, test dei componenti |
-| R2: il percorso, con l'UUID del proprietario, usciva verso il revisore | porta di solo servizio `autenticita_foto_percorso` | griglia 32, test del gestore |
-| R3: registrazione possibile a bottiglia ceduta | bottiglia e foto ricontrollate e bloccate alla scrittura | griglia 33 |
-| R4: padre decaduto e dipendente bloccati a vicenda | la chiusura per regola torna a soddisfare le dipendenze | griglia 7-8 |
-| R5: scheda «non disponibile» nella finestra di rilascio | porta assente = scheda assente | test |
-| R6: un recapito in un dato del catalogo bloccava il Sommelier | si omette solo il blocco dati | test Edge |
-| R7: corpo letto per intero prima del tetto | lettura a flusso con tetto in byte | test |
-| R8: produttore confluito con il nome vecchio | stessa risoluzione della ricerca | griglia 39 |
-| T1, T2, T5 | il ritiro annulla i derivati; riferimenti malformati tollerati; forma delle evidenze chiusa nel database | griglia 34, 37, 38 |
+1. Prima review (delta iniziale, sola lettura): PASS a interruttori spenti; otto rilievi corretti con
+   `20261205100000`.
+2. Review consolidata sul completamento e sulle correzioni della prima (sola lettura, statica): **PASS CON RILIEVI**,
+   nessun P0 o P1; nessuna regressione trovata nelle correzioni precedenti.
 
-**Non corretti, tracciati:** possibile incrocio di lock fra job e annullamento di un'operazione (schema preesistente);
-nessuna conservazione definita per evidenze e consensi; il gate delle fixture e la forma interna delle evidenze
-vivono nel codice del server; le schede mostrano il nome della fonte ma non licenza o attribuzione per singolo dato
-(da valutare con il legale prima di pubblicare dati di fonti che lo richiedano).
+| Rilievo | Esito |
+|---|---|
+| P2 — il blocco delle anteprime Netlify è aggirabile (ramo senza il comando, chiave limitata alle funzioni) | confermato: resta difesa in profondità, il confine è la configurazione Netlify (§8) |
+| P3 — un LWIN dichiarato e non corrispondente toglieva al curatore le candidate per nome | corretto: il database accetta il codice solo per produttore e nome di quella scheda (griglia 45) |
+| P3 — dati di catalogo verso il modello senza filtro delle istruzioni sospette | corretto in tutti i rami del Sommelier (test Edge) |
+| P3 — colonna nuova esposta dalle RPC che restituiscono `orders`; conteggio con campione 1 | accettati (§4) |
 
-## 8. Prove
+I quattro rilievi teorici residui: (1) incrocio di lock fra job e annullamento — **non confermato** sulle superfici
+WI-020; (2) nessuna conservazione di evidenze e consensi — **confermato** come lacuna di policy, decisione founder e
+legale, nessuna scadenza inventata; (3) forma delle evidenze solo nel server — **confermato** come difesa in
+profondità e **corretto** con il vincolo interno (griglia 51); il gate delle fixture resta nel codice di proposito;
+(4) licenza e attribuzione per dato — **chiuso**.
 
-Griglia `wi020_intelligence.sql` 39 casi; griglie WI-011, 013, 015a, 015b, 016, 016f, 016g, 018, 019 rieseguite sullo
-schema nuovo (le asserzioni sul numero dei controlli Sentinel passano da 33 a 36); dimostrazione 44 passi;
-`frontend-next` 4279 test (soglia CI alzata a 4279). I gate in CI sullo SHA finale si leggono dalle corse.
+## 8. Anteprime Netlify e chiave di servizio
 
-## 9. Rilascio
+Un preview Netlify di una PR che tocca `frontend-next/` **si costruisce davvero** (sulle PR 333 e 334 era annullato
+solo perché il sito non cambiava) e userebbe l'URL Supabase di Production. Il comando `ignore`
+(`scripts/netlify-ignore.sh`) chiude per difetto ogni contesto non Production; Production si costruisce come prima.
+È una difesa in profondità: **restringere `SUPABASE_SERVICE_ROLE_KEY` al solo contesto Production resta un'azione
+del founder** nel pannello Netlify, insieme alla politica delle Deploy Preview. I rami nati prima del comando, comprese
+le PR di Dependabot aperte, non lo contengono finché non si ribasano.
 
-Una PR con file in `supabase/` crea una **Preview Supabase a pagamento**: il budget autorizzato per WI-019 non si
-trasferisce, quindi la PR si apre solo con una nuova autorizzazione. Il merge applica le migration e ridistribuisce
-Edge Function e sito in modo non atomico; le finestre degradano in modo chiuso. Dopo il merge: ledger atteso **162**,
-36 controlli Sentinel, ACL e RLS delle tabelle nuove, interruttori spenti. In caso di difetto si corregge in avanti
-con migration additive.
+Valutazione sulle build precedenti, **senza presumere una divulgazione**: la chiave è letta solo da moduli server, non
+è `NEXT_PUBLIC_*` e non passa da `next.config`; risultando marcata segreta, Netlify controlla di norma che il suo
+valore non finisca nell'output (non verificato su ogni build). Il rischio residuo è l'**esecuzione** di codice di un
+ramo con la chiave disponibile (build o funzioni di un'anteprima, aggiornamenti di dipendenze compresi). La rotazione
+è una scelta del founder, coordinata: nessuna rotazione autonoma è stata fatta.
 
-## 10. Collaudo consolidato della Wine Intelligence (handoff)
+## 9. Rilascio e ripristino
 
-1. Eseguire la dimostrazione sul ramo e leggerne l'artefatto.
-2. Con la PR autorizzata, ripetere sulla Preview i percorsi di ricerca, scheda, Cantina e Sommelier con soli dati
-   sintetici.
-3. Decidere, separatamente e prima di qualsiasi accensione: fonti reali e diritti, promozione e proiezione del
-   catalogo, budget e tariffe AI, finalità della stima prezzi, requisiti di §3 per le foto, host dei worker.
+Il merge applica le tre migration e ridistribuisce Edge Function e sito in modo non atomico. Finestre: il sito nuovo
+con database vecchio degrada chiuso (porte assenti); il sito vecchio con database nuovo può aggiungere bottiglie (il
+parametro nuovo è facoltativo); allegare una foto fallisce finché sito e database coincidono, ed è spento. Dopo il
+merge: ledger atteso **163**, 36 controlli Sentinel, ACL e RLS delle porte nuove, interruttori spenti. In caso di
+difetto si corregge in avanti con migration additive.
+
+## 10. Che cosa resta
+
+**Sviluppo non fatto o fuori perimetro:** la Cantina 3D carica i caratteri del testo 3D da un CDN esterno che la CSP
+blocca (preesistente; nel collaudo headless il canvas risulta nero, causa non dimostrata); conteggio esatto dei token;
+conservazione di evidenze e consensi; invio di documenti nella pratica; WebKit per le suite nuove.
+
+**Configurazioni operative mancanti:** fonti reali e diritti, promozione e proiezione del catalogo, popolamento,
+tariffe e budget AI, finalità e campione della stima, requisiti di §3 per le foto, host dei worker, scheduler,
+osservatore indipendente, canali (issue #322), chiave Netlify (§8).
+
+## 11. Collaudo consolidato (handoff)
+
+1. Eseguire la dimostrazione dalla corsa CI e leggerne l'artefatto; guardare gli screenshot della suite browser.
+2. Collaudare la Production a interruttori spenti: filtri annata e formato, «Apri annuncio» in Cantina 3D,
+   dichiarazione della condizione nel wizard.
+3. Decidere, separatamente e prima di qualsiasi accensione, le voci di «Configurazioni operative mancanti».
