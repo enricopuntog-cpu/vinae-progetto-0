@@ -1,8 +1,49 @@
 # WI-018 — Sicurezza e protezione dagli abusi
 
+## Rilascio del 30 novembre 2026
+
+PR #333 mergiata in squash in `5e4aad5` alle 00:03:36 UTC dalla testa `699acc2` (sei check obbligatori, CodeQL,
+Gitleaks, E2E e anteprima Supabase verdi; thread di review risolto; unico blocco la review Code Owner). L'albero di
+`main` è identico a quello della testa verificata.
+
+**Review mirata e indipendente** dell'ultima migration `20261202160000` (`vinea-security-auditor`, sola lettura,
+analisi statica): **PASS, nessun difetto confermato** sui nove punti (prova di permesso, righe non confermabili,
+vincolo differito, validazione, manifest, autorizzazione, revoca e fencing, media storici, assenza di bypass). Il file
+applicato in Preview ha lo stesso blob di quello rilasciato. Osservazioni teoriche: mancavano in griglia `size` JSON
+null, `size` vuota e `metadata` assente (aggiunte come caso 25); un cambio di forma dello Storage ospitato farebbe
+fallire le pubblicazioni in modo chiuso fino al breaker, quindi il collaudo ospitato va ripetuto quando Storage cambia
+versione; la guardia lega MIME e dimensione, non un hash (chi ha la chiave di servizio resta fidato).
+
+**Verifica di Production dopo il merge** (sola lettura):
+
+- ledger 159, ultima `20261202160000`; deploy Netlify `6b0cbd5a3f536c93f149fb33` `ready` alle 00:04:40 UTC;
+- 28 corpi di funzione su 28 identici ai file di `main`; cinque trigger su `storage.objects` attivi, due differiti;
+  tre policy restrittive nuove (36 → 39); manifest e limiti con RLS e senza privilegi per `anon`, `authenticated`
+  e `service_role`; nessuna funzione dei media eseguibile dai ruoli client; nessun `SECURITY DEFINER` senza
+  `search_path`;
+- soglie nel database: 120 file e 300 MiB (Annunci), 24 e 24 MiB (Partner);
+- media storici: sei oggetti in `annunci` (cinque immagini e un segnaposto) con la stessa impronta di identità,
+  percorso, versione, dimensione ed eTag di prima del merge; le cinque immagini rispondono 200;
+- richieste PostgREST successive al deploy nei registri: tutte 200; l'unico errore Postgres della finestra è una query
+  di verifica sbagliata di questa sessione (`42725`);
+- `/esplora` mostra zero risultati perché gli otto annunci `attivo` sono scaduti il 26 settembre 2026, prima di
+  questo rilascio;
+- Edge Function: stesse versioni e stessi hash di prima del merge;
+- agenti 0, lavori e fonti accesi 0, Sentinel non schedulato, chiamate AI 0, promozione e proiezione OFF, impronta
+  `64e03852…`, nessun `pg_cron`.
+
+**Chiave server in Netlify:** controllata per nome, segretezza, ambiti e contesti, senza leggere il valore. È presente
+nel contesto Production del sito, marcata segreta. È definita anche per `deploy-preview`, `branch-deploy`, `dev`
+e `dev-server`: **più ampia del necessario**, perché le Deploy Preview puntano al database di Production. Il sito ha
+`untrusted_flow=review`, che richiede approvazione per le build di autori non fidati. La restrizione al solo contesto
+Production è una modifica di configurazione che spetta al founder.
+
+**Ancora da provare:** un upload autenticato nel runtime Netlify di Production (prova anche la correttezza del valore
+della chiave, che non è stato letto). Finché non è eseguito non si dichiara superato.
+
 ## Collaudo ospitato del 29 novembre 2026, PR #333
 
-**Condizione di rilascio aperta al momento di questa scrittura:** al controllo per nome, ambito e contesto
+**[SUPERSEDED il 30 novembre 2026: chiave inserita e PR rilasciata]** Condizione di rilascio aperta al momento di quella scrittura: al controllo per nome, ambito e contesto
 `SUPABASE_SERVICE_ROLE_KEY` non esiste fra le variabili Netlify del sito né fra quelle condivise del team (nessun
 valore letto o mostrato). Senza, il merge fermerebbe ogni nuovo upload pubblico. La chiave la inserisce il founder,
 nel solo contesto Production. Lo stato effettivo del rilascio si legge dal ledger di Production e dalla PR.

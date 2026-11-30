@@ -18,5 +18,10 @@ export function valutaHeartbeat(lettura, soglie = SOGLIE) {
     if (!Number.isInteger(nonEseguiti) || nonEseguiti < 0) motivi.push("lettura_non_valida");
     else if (nonEseguiti > 0) motivi.push("sentinel_parziale");
   }
+  // WI-019: un agente acceso che non chiede lavoro non è un verde, anche con la coda vuota. Così l'osservatore vede
+  // insieme un worker fermo e un Sentinel fermo, che da soli si coprirebbero a vicenda.
+  const muti = lettura?.agenti_senza_battito;
+  if (!Number.isInteger(muti) || muti < 0) motivi.push("lettura_non_valida");
+  else if (muti > 0) motivi.push("worker_senza_battito");
   return { verde: motivi.length === 0, motivi: [...new Set(motivi)] };
 }

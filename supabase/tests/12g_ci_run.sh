@@ -404,6 +404,12 @@ wi015_ops="$(E2E_DB_URL="$E2E_DB_URL" bash "$TESTS/wi015_operazioni.sh")" \
   || { printf '%s\n' "$wi015_ops" | tail -n 40; die "wi015 operazioni end-to-end: fallita."; }
 printf '%s\n' "$wi015_ops"
 summary "- $(printf '%s\n' "$wi015_ops" | grep 'wi015 operazioni end-to-end:' | tail -n 1)"
+# WI-019: runtime del worker con processi veri — cancellazione effettiva, SIGTERM durante l'I/O, crash, lease scaduto,
+# recupero idempotente, revoca e, con Docker, la stessa immagine con limiti di risorse. Parte da brain vuoto e pulisce.
+wi019_runtime="$(E2E_DB_URL="$E2E_DB_URL" bash "$TESTS/wi019_runtime.sh")" \
+  || { printf '%s\n' "$wi019_runtime" | tail -n 40; die "wi019 runtime del worker: fallito."; }
+printf '%s\n' "$wi019_runtime"
+summary "- $(printf '%s\n' "$wi019_runtime" | grep 'wi019 runtime del worker:' | tail -n 1)"
 # WI-016 (wi016): infrastruttura AI — consenso persistente, percorso completo fino ai consumer, quarantena, orchestrazione
 # senza cicli, sospensioni, porta AI, ricerca, autenticità, mercato, Sentinel e Control Center. La prova di concorrenza usa
 # sessioni parallele vere, i worker Wine Research e Authenticity con login propri e l'osservatore indipendente.
@@ -427,6 +433,9 @@ wi018_conc="$(E2E_DB_URL="$E2E_DB_URL" bash "$TESTS/wi018_concorrenza.sh")" \
 printf '%s\n' "$wi018_conc"
 summary "- $(printf '%s\n' "$wi018_conc" | tail -n 1)"
 run_grid "wi016g controllo e conservazione" wi016g_controllo_conservazione.sql 3
+# WI-019: recupero media senza traffico, temporanei a lotti, Sentinel su Storage e battito, heartbeat e casi di
+# notifica. ROLLBACK.
+run_grid "wi019 operazioni autonome" wi019_operazioni.sql 3
 # WI-008 (wi008d): ricerca canonica con PostgREST e Auth veri (429 al minuto, raffica parallela, serializzazione per
 # identita, isolamento, porta di sola lettura del Sommelier, fonte revocata, ripristino dopo la finestra: attende il
 # minuto successivo). Fixture committate sul catalogo VUOTO e rimosse in trap, interruttore di nuovo spento.

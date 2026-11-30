@@ -187,7 +187,7 @@ describe("contratto di pre-lancio beta", () => {
   });
 
   it("allinea MIN_TESTS al conteggio della suite estesa", () => {
-    expect(leggi("../.github/workflows/ci.yml")).toInclude('MIN_TESTS: "4226"');
+    expect(leggi("../.github/workflows/ci.yml")).toInclude('MIN_TESTS: "4234"');
   });
 
   // Lo script si prova da solo in `protected-paths-guard.test.sh`; qui si prova

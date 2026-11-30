@@ -17,6 +17,11 @@ export function controllaConnessione(url) {
   // Sul pooler di Supabase l'utente e «ruolo.riferimento-progetto».
   const utente = decodeURIComponent(u.username).split(".")[0];
   if (!utente || VIETATI.test(utente)) return { ok: false, motivo: "serve il login dedicato, non un ruolo amministrativo" };
+  // WI-019: l'annullamento di un lavoro passa da pg_cancel_backend sul processo della stessa sessione, che il
+  // pooler a transazione (porta 6543 di Supabase) non conserva.
+  if (u.port === "6543") {
+    return { ok: false, motivo: "serve la modalità sessione (porta 5432): il pooler a transazione non è ammesso" };
+  }
   const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(u.hostname);
   if (!loopback && u.searchParams.get("sslmode") !== "verify-full") {
     return { ok: false, motivo: "fuori da loopback serve sslmode=verify-full" };

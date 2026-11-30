@@ -17,6 +17,10 @@ la documentazione restano il riferimento per codice e procedure. Il catalogo con
 > `proposte_in_sospeso` e `monitor_mercato` (8 lavori in tutto, tutti spenti), TLS con CA e osservatore indipendente.
 > Dettagli e attivazione: [`AI_INFRASTRUCTURE.md`](AI_INFRASTRUCTURE.md). Lo stato di rilascio è in `CHANGES.log`.
 
+> **WI-019 (29 novembre 2026), su ramo e non rilasciata:** cancellazione effettiva nel runtime, recupero dei media
+> senza traffico, Sentinel a **33** controlli, battito dei worker per l'osservatore, casi di notifica P0–P3.
+> Stato, limiti e attivazione nel §10. Dipende dal rilascio di WI-018.
+
 ## 1. Contratto comune (schema `brain`, non esposto alla Data API)
 
 | Oggetto | Che cosa fa |
@@ -318,3 +322,125 @@ founder, poi `catalog.minimize_decided_submissions` (nessuno scheduler la chiama
 | `supabase/tests/wi015b_operazioni.sql` | acquisizione, worker (nucleo), segnali, scheduler, costi, cruscotto, rapporto |
 | `supabase/tests/wi015_operazioni.sh` | **processi veri** dei tre worker e del mittente, `pg_cron` vero installato, acceso, eseguito e rimosso |
 | `tools/company-brain/test/analisi.test.mjs` | regole dei worker e guardie sulla connessione |
+
+## 10. WI-019 — operazioni autonome
+
+**Stato: costruita e provata sul ramo `claude/wi-019-autonomous-ops`, impilata su WI-018. Non mergiata, non
+distribuita, tutto spento.** Migration additiva `20261203100000_wi_019_operazioni_autonome.sql`. Nessun secondo
+scheduler, coda, monitor o task manager; nessun cron nuovo; `pg_cron` non installato.
+
+### 10.1 Runtime dei worker
+
+Misurato su Bun 1.3.14 e PostgreSQL 17: `Promise.race`, `query.cancel()` e `sql.end({ timeout: 0 })` lasciano la
+query in esecuzione. La ferma solo `pg_cancel_backend` dalla seconda connessione dello stesso login (limite 2).
+`worker.mjs` ed `esecutore.mjs` ora:
+
+- alla scadenza del lotto o del giro annullano la query nel database, un tentativo alla volta, e restituiscono il task;
+- su SIGINT/SIGTERM non prendono altro lavoro, concedono `VINEA_WORKER_GRACE_SECONDS` (6) al task in corso, poi
+  annullano; dopo altri 3 secondi tagliano il processo e il lease scade nel database;
+- rifiutano il pooler a transazione (porta 6543): l'annullamento richiede la modalità sessione;
+- l'esecutore ammette intervalli da 5 a 25 minuti, sotto le soglie del battito (30 e 60 minuti).
+
+Un arresto che interrompe un task **consuma un tentativo** (ritorno in coda con attesa): scelta voluta e limitata,
+tre arresti sullo stesso task lo portano a `fallito`. I comandi del contenitore con limiti di memoria, CPU e
+processi, file system in sola lettura e `--restart on-failure:5` sono nel `Dockerfile`.
+
+**Runtime predisposto, non operativo: manca un host autorizzato.** Il confronto del §3.1 resta valido; il candidato
+è un piccolo host sempre acceso, un contenitore e un login per agente (nuovo costo: decisione del founder).
+Supabase Edge Function e Netlify Scheduled Functions non isolano la credenziale per agente; GitHub pianificato non
+garantisce la frequenza.
+
+### 10.2 Scheduler e manutenzione
+
+- `brain.scheduler_tick()` resta l'unico dispatcher; gli script di installazione, accensione e spegnimento sono
+  invariati. `riconcilia.sql` legge anche heartbeat, ledger delle migration e impegni Storage.
+- Il lavoro `lease_scaduti` pulisce a lotti (2.000 righe, fino a 10 giri) porte e segnalazioni AI oltre 48 ore e
+  prenotazioni media mai arrivate a Storage. **Le scadenze non cambiano** e nessun impegno incerto è toccato. Nessun
+  periodo di conservazione dei dati personali è stato introdotto o modificato.
+- **Media senza traffico:** `public.media_pubblici_da_recuperare` elenca i soli titolari con copie che si possono
+  muovere (ritentativi per primi; ai tetti di 64 e 12 rimozioni aperte nessuna copia nuova). La rimozione resta
+  quella di WI-018. La esegue il server dell'app su `POST /api/manutenzione/media`, spenta per difetto
+  (`MEDIA_MAINTENANCE_ENABLED=true` e token di almeno 32 caratteri); l'ospite usa `manutenzione-media.mjs` con il
+  solo token, senza chiave di servizio. La cadenza è dell'ospite: non scelta.
+- **Impegni irrisolti:** restano dell'operatore. Leggere `private.media_pubblici_impegni`, verificare presso il
+  fornitore che i byte siano assenti e che nessun trasferimento sia in corso, poi
+  `private.media_pubblici_attesta_rimozione(bucket, percorso, false, riferimento)`. Timeout, 404 e metadati assenti
+  non sono prove. La manutenzione non chiude impegni incerti.
+
+### 10.3 Sentinel e fonti
+
+Cinque controlli nuovi, 33 in tutto: `media_caricamenti_sospesi` (P1), `media_scritture_incerte`,
+`media_rimozioni_esaurite`, `media_recupero_arretrato`, `agente_senza_battito` (P2).
+
+| Fonte o segnale | Implementata | Configurata | Operativa |
+|---|---|---|---|
+| `technical_heartbeat`, `app_health`, `ci_main` | sì (`raccogli-segnali.mjs`) | no: mancano environment `company-brain-ingest`, secret e variabile | no |
+| `offsite_backup_freshness` | sì (`segnale.mjs` nel workflow) | no | no |
+| `osservatore_esterno` | sì (`osservatore.mjs`) | no | no |
+| `app_errors`, `supabase_logs` | adattatore su esportazione locale (`riduci-log.mjs`) | no: nessun esportatore autorizzato | no |
+| `ai_budget` | nessun mittente esterno: i tetti li legge il controllo interno `budget_ai_quasi_esaurito` | — | solo quando Sentinel gira |
+| worker e impegni Storage | controlli interni | — | solo quando Sentinel gira |
+
+Ogni mittente resta legato alle sue fonti in `brain.monitor_sender_sources`. `riduci-log.mjs` non legge log dalla
+rete e non usa credenziali dei fornitori; da un'esportazione escono solo lo stato e quattro conteggi, e
+un'esportazione illeggibile non viene consegnata, così la fonte invecchia invece di sembrare verde.
+
+### 10.4 Heartbeat indipendente (issue #322)
+
+`brain.heartbeat_minimo()` aggiunge l'ultima Sentinel **completa**, gli agenti accesi e quelli senza battito da 30
+minuti. L'osservatore è rosso per scheduler fermo, Sentinel ferma o parziale, worker muto, lettura fallita o forma
+inattesa; worker e Sentinel fermi insieme producono entrambi i motivi. Il tick manuale non conta come pianificato.
+
+**Resta scoperto, e per questo #322 non si chiude:** se l'host dell'osservatore non esegue e anche Sentinel è
+ferma, nessuno se ne accorge. Serve un osservatore su un fornitore diverso da quello sorvegliato, con un controllo
+di mancata esecuzione. Host e canale non sono scelti; GitHub pianificato da solo non basta.
+
+### 10.5 Notifiche
+
+Politica: P0 subito con escalation ogni 30 minuti finché non è presa in carico; P1 una notifica con codici e azione;
+P2 un riepilogo al massimo ogni 24 ore; P3 nessuna notifica. Un incidente correlato è un solo caso. Un incidente
+risolto che ritorna è un episodio nuovo. Si registra **solo** un recapito confermato dal canale; deduplica,
+scadenza degli ignore e falsi positivi restano quelli del §4.
+
+`brain.notifiche_incidenti()` e `brain.notifica_recapitata()` sono eseguibili dal solo ruolo `brain_notify`
+(NOLOGIN, nessun altro privilegio). Chi avesse quella credenziale potrebbe registrare recapiti falsi e zittire
+avvisi: va trattata come credenziale di sicurezza. La porta restituisce al massimo 500 casi. **Nessun canale è
+scelto e nessuna notifica è mai stata recapitata:** `notifiche.mjs --prova` stampa il piano. Nessun componente di
+WI-019 sospende account, elimina annunci, muove denaro o decide: la sola cancellazione è il recupero di WI-018 di
+foto non associate. Un token di manutenzione trapelato non legge dati e non sceglie bersagli, ma può consumare i
+tre tentativi di rimozione durante un guasto di Storage.
+
+### 10.6 Prove
+
+| Prova | Che cosa dimostra |
+|---|---|
+| `supabase/tests/wi019_runtime.sh` | processi veri: privilegi minimi, task non concesso, controllo causale del vecchio abbandono, annullamento effettivo, SIGTERM durante l'I/O e nella grazia, crash prima e dopo le evidenze, lease scaduto, ripresa senza duplicati, revoca, immagine con limiti e `docker stop` |
+| `supabase/tests/wi019_operazioni.sql` | superficie, nascita spenta, recupero ai tetti, lotti, 33 controlli, heartbeat, episodi, presa in carico, recapiti |
+| `tools/company-brain/test/*` | annullamento (inclusa la corsa dell'annullamento tardivo), politica di notifica, riduzione dei log, manutenzione, osservatore, TLS |
+
+Non provato: TLS e login veri sul database ospitato (anche attraverso il pooler in modalità sessione e il suo
+effetto sul limite di 2 connessioni), un host reale, la route di manutenzione nel runtime Netlify, qualunque canale.
+
+### 10.7 Accensione (founder, un passo alla volta, dopo il rilascio)
+
+Prima valgono §8.0–8.1. In più: login dell'osservatore (`grant brain_monitor_read`), del mittente (`grant
+brain_ingest` e righe in `monitor_sender_sources`) e, solo con un canale approvato, di `brain_notify`; token di
+manutenzione nel server e nell'ospite; `VINEA_WORKER_ENABLED=true` per ultimo. Revoca: §8.6, più
+`MEDIA_MAINTENANCE_ENABLED` diverso da `true` e `alter role <login> nologin` del notificatore.
+
+### 10.8 Integrazione dopo il collaudo ospitato di WI-018 (29 novembre 2026)
+
+Ramo riallineato alla testa corretta di PR #333, senza duplicare commit o migration. **Non mergiabile prima di
+WI-018:** una PR su `main` oggi porterebbe anche WI-018, ferma sulla chiave mancante in Netlify.
+
+**Superato il 30 novembre 2026:** WI-018 è rilasciata (`5e4aad5`, ledger 159). Il ramo include `main` e il suo
+delta rispetto a `main` è la sola WI-019.
+
+- Route `/api/manutenzione/media` sulla build di produzione locale: 404 con interruttore assente, con valore diverso
+  da `true` esatto e con token configurato corto; 401 con token mancante, errato o parziale; GET 405 (la rotta è
+  riconoscibile, non accessibile). Non provata nel runtime Netlify.
+- `brain_notify` sul catalogo del banco: nessun login né attributo elevato, membro di nessun ruolo (lo amministra il
+  solo `postgres` che l'ha creato), esegue soltanto le due porte delle notifiche (`SECURITY DEFINER`, `search_path`
+  vuoto), nessun privilegio su tabelle o viste; le porte non sono eseguibili da `anon`, `authenticated`,
+  `service_role` o `brain_worker`.
+- Resta voluto che un arresto che interrompe un task consumi un tentativo.

@@ -3,11 +3,18 @@
 # dello schedulatore dell'ospite. Nessuna chiave amministrativa, nessuna chiamata AI, nessun file scritto.
 #
 #   docker build -f tools/company-brain/Dockerfile -t vinea-brain-worker .
-#   docker run --rm --read-only -e VINEA_WORKER_ENABLED=true -e VINEA_AGENT_DATABASE_URL -e VINEA_DB_CA_PEM vinea-brain-worker
+#   docker run --rm --read-only --memory 256m --cpus 0.5 --pids-limit 128 --cap-drop ALL --security-opt no-new-privileges \
+#     -e VINEA_WORKER_ENABLED=true -e VINEA_AGENT_DATABASE_URL -e VINEA_DB_CA_PEM vinea-brain-worker
 #
 # Esecuzione AUTONOMA (ospite senza schedulatore proprio): stessa immagine, un lotto ogni N minuti; il processo esce con
 # codice 1 dopo tre giri falliti di fila, cosi l'ospite lo riavvia e avvisa.
-#   docker run -d --restart on-failure --read-only -e VINEA_WORKER_ENABLED=true -e VINEA_AGENT_DATABASE_URL \n#     -e VINEA_DB_CA_PEM -e VINEA_WORKER_INTERVAL_MINUTES=15 \n#     --entrypoint bun vinea-brain-worker tools/company-brain/esecutore.mjs
+#   docker run -d --restart on-failure:5 --stop-timeout 15 --read-only --memory 256m --cpus 0.5 --pids-limit 128 \
+#     --cap-drop ALL --security-opt no-new-privileges -e VINEA_WORKER_ENABLED=true -e VINEA_AGENT_DATABASE_URL \
+#     -e VINEA_DB_CA_PEM -e VINEA_WORKER_INTERVAL_MINUTES=15 \
+#     --entrypoint bun vinea-brain-worker tools/company-brain/esecutore.mjs
+# WI-019: l'URL deve usare la modalità sessione (porta 5432, anche tramite pooler): l'annullamento di un lavoro passa
+# da pg_cancel_backend sul processo della stessa sessione, e un pooler a transazione non la conserva. `docker stop` ha
+# bisogno di grazia (VINEA_WORKER_GRACE_SECONDS, 6) più 3 secondi.
 FROM oven/bun:1.3.14-alpine
 WORKDIR /app
 COPY tools/company-brain/worker.mjs tools/company-brain/esecutore.mjs tools/company-brain/segnale.mjs tools/company-brain/osservatore.mjs tools/company-brain/
