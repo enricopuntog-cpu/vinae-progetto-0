@@ -2,8 +2,8 @@
 
 30 novembre 2026. WI-020 **non crea sistemi nuovi**: collega catalogo, Company Brain, gateway AI, pratiche di
 autenticità, OCR e comparabili già esistenti. Nessun interruttore viene acceso. Lo stato del rilascio si legge dalla
-PR di WI-020 e dal ledger di Production. Tre migration additive: `20261204100000`, `20261205100000` (prima review) e
-`20261206100000` (completamento).
+PR di WI-020 e dal ledger di Production. Quattro migration additive: `20261204100000`, `20261205100000` (prima
+review), `20261206100000` (completamento) e `20261207100000` (limite dei lotti di pulizia, §7).
 
 ## 1. Che cosa è collegato
 
@@ -155,11 +155,12 @@ Function e gateway. Di prova: utenti, vino, fonte, fotografia, tariffa, tetti e 
 corsa della PR) → artefatto **`wi020-dimostrazione`**. Gli screenshot dei percorsi sono nell'artefatto della suite
 browser.
 
-**Browser** (`E2E_BROWSER.md`): `wine-intelligence` 9 casi su desktop e su 375 px, con 13 istantanee per progetto;
-`wine-intelligence.sommelier` 3 casi su desktop e 375 px. In CI gira lo smoke (desktop). WebKit non è stato eseguito
-per queste due suite.
+**Browser** (`E2E_BROWSER.md`): `wine-intelligence` 9 casi su Chromium desktop, 375 px e WebKit, con 13 istantanee
+per i progetti Chromium; `wine-intelligence.sommelier` 3 casi su desktop e 375 px (WebKit non eseguito). In CI sulla
+PR gira lo smoke (desktop); la suite completa si avvia a mano.
 
-**Griglie:** `wi020_intelligence.sql` 51 casi (due mutazioni di controllo li rendono rossi); WI-006B, 007, 007B, 008A,
+**Griglie:** `wi020_intelligence.sql` 52 casi (mutazioni di controllo rendono rossi i casi sull'impronta,
+sull'ordine e sul lotto); WI-006B, 007, 007B, 008A,
 008E, 010, 011, 013, 015a, 015b, 016, 016f, 016g, 019, VP-C, 018 superfici anonime e definer rieseguite sullo schema
 nuovo. `price_intelligence_1a`, fuori dal gate CI, ha 12 casi rossi **anche senza i trigger nuovi** (stessi numeri).
 
@@ -176,6 +177,13 @@ nuovo. `price_intelligence_1a`, fuori dal gate CI, ha 12 casi rossi **anche senz
 | P3 — un LWIN dichiarato e non corrispondente toglieva al curatore le candidate per nome | corretto: il database accetta il codice solo per produttore e nome di quella scheda (griglia 45) |
 | P3 — dati di catalogo verso il modello senza filtro delle istruzioni sospette | corretto in tutti i rami del Sommelier (test Edge) |
 | P3 — colonna nuova esposta dalle RPC che restituiscono `orders`; conteggio con campione 1 | accettati (§4) |
+
+**Difetto trovato dalla CI, preesistente (WI-019).** `brain.pulizia_temporanei` non garantiva il limite del lotto:
+con un piano a ciclo annidato la sottoquery con `limit … for update skip locked` si rieseguiva e un lotto da 2
+cancellava tutte le righe idonee (solo righe idonee: nessuna perdita indebita). Il piano dipende dalle statistiche,
+quindi il rosso compariva a caso (griglia WI-019, caso 5). Riprodotto forzando il piano, corretto con
+`20261207100000` (CTE materializzata), provato rosso→verde (griglia WI-020, caso 52) e con WI-019 sotto il piano
+peggiore.
 
 I quattro rilievi teorici residui: (1) incrocio di lock fra job e annullamento — **non confermato** sulle superfici
 WI-020; (2) nessuna conservazione di evidenze e consensi — **confermato** come lacuna di policy, decisione founder e
@@ -200,10 +208,10 @@ ramo con la chiave disponibile (build o funzioni di un'anteprima, aggiornamenti 
 
 ## 9. Rilascio e ripristino
 
-Il merge applica le tre migration e ridistribuisce Edge Function e sito in modo non atomico. Finestre: il sito nuovo
+Il merge applica le quattro migration e ridistribuisce Edge Function e sito in modo non atomico. Finestre: il sito nuovo
 con database vecchio degrada chiuso (porte assenti); il sito vecchio con database nuovo può aggiungere bottiglie (il
 parametro nuovo è facoltativo); allegare una foto fallisce finché sito e database coincidono, ed è spento. Dopo il
-merge: ledger atteso **163**, 36 controlli Sentinel, ACL e RLS delle porte nuove, interruttori spenti. In caso di
+merge: ledger atteso **164**, 36 controlli Sentinel, ACL e RLS delle porte nuove, interruttori spenti. In caso di
 difetto si corregge in avanti con migration additive.
 
 ## 10. Che cosa resta

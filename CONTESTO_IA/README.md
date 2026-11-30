@@ -89,8 +89,8 @@ Aprire soltanto ciò che serve al task:
   mancano; stato e accensione in [`COMPANY_BRAIN.md`](../docs/COMPANY_BRAIN.md) §10.
 
   **WI-020** (30 novembre 2026) completa i consumer della Wine Intelligence e li collauda: browser, dimostrazione a
-  65 passi con il Sommelier attraverso la sua Edge Function, review consolidata, runtime OCR verificato; tre
-  migration, tutto spento. Stato del rilascio dalla PR e dal ledger; collegamenti, limiti, gate e collaudo in
+  65 passi con il Sommelier attraverso la sua Edge Function, review consolidata, runtime OCR verificato; quattro
+  migration (l'ultima rende deterministico il limite dei lotti di WI-019), tutto spento. Stato del rilascio dalla PR e dal ledger; collegamenti, limiti, gate e collaudo in
   [`WI_020_COLLEGAMENTI.md`](../docs/wine-intelligence/WI_020_COLLEGAMENTI.md). Due lezioni durevoli: i test con
   client finto non vedono la RLS (il blocco dati dell'annuncio non compariva a chi compra), e una sostituzione di
   testo per prima occorrenza ha agganciato la porta sbagliata finché il browser non l'ha mostrata.
