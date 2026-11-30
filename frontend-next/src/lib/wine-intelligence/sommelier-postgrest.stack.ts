@@ -15,9 +15,9 @@
  */
 
 import { strict as assert } from "node:assert";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
+import { caricaSommelier } from "./sommelier-host";
 
 const env = (nome: string): string => {
   const v = process.env[nome];
@@ -40,7 +40,6 @@ if (!["127.0.0.1", "localhost", "[::1]"].includes(host) || API.includes("pijnmcl
 
 const radice = join(import.meta.dir, "../../../..");
 const frontendNext = join(import.meta.dir, "../../..");
-const leggiRepo = (p: string) => readFileSync(join(radice, p), "utf8");
 
 // ---- Esiti --------------------------------------------------------------------------
 
@@ -96,36 +95,7 @@ const ENV: Record<string, string | undefined> = {
   AI_MODEL_CHAT: "gpt-4.1-mini-2025-04-14",
   OPENAI_API_KEY: "sk-FINTA-per-la-prova",
 };
-type Handler = (request: Request) => Promise<Response>;
-let handler: Handler | undefined;
-const dir = mkdtempSync(join(tmpdir(), "vinea-wi004-stack-"));
-const slash = (p: string) => p.replace(/\\/g, "/");
-const fn = (p: string) => slash(join(radice, "supabase/functions", p));
-const supabaseJs = slash(Bun.resolveSync("@supabase/supabase-js", frontendNext));
-writeFileSync(
-  join(dir, "ai-gate.ts"),
-  leggiRepo("supabase/functions/_shared/ai-gate.ts")
-    .replace('"@supabase/supabase-js"', JSON.stringify(supabaseJs))
-    .replace('"./ai-cors.ts"', JSON.stringify(fn("_shared/ai-cors.ts")))
-      .replace('"./ai-provider.ts"', JSON.stringify(fn("_shared/ai-provider.ts")))
-      .replace('"./ai-sicurezza.ts"', JSON.stringify(fn("_shared/ai-sicurezza.ts"))),
-);
-const sorgente = leggiRepo("supabase/functions/ai-sommelier/index.ts")
-  .replace('"../_shared/ai-provider.ts"', JSON.stringify(fn("_shared/ai-provider.ts")))
-  .replace('"../_shared/ai-gate.ts"', JSON.stringify(slash(join(dir, "ai-gate.ts"))))
-  .replace('"../_shared/sommelier-contesto.ts"', JSON.stringify(fn("_shared/sommelier-contesto.ts")))
-    .replace('"../_shared/ai-sicurezza.ts"', JSON.stringify(fn("_shared/ai-sicurezza.ts")))
-  .replace('"../_shared/sommelier-ricerca.ts"', JSON.stringify(fn("_shared/sommelier-ricerca.ts")));
-assert.ok(!sorgente.includes('"../_shared/'), "import relativi non riscritti");
-writeFileSync(join(dir, "index.ts"), sorgente);
-(globalThis as unknown as { Deno: unknown }).Deno = {
-  env: { get: (n: string) => ENV[n] },
-  serve: (h: Handler) => {
-    handler = h;
-  },
-};
-await import(join(dir, "index.ts"));
-assert.ok(handler, "la function non ha registrato il gestore");
+const { gestore: handler, cartella: dir } = await caricaSommelier({ radice, frontendNext, env: ENV });
 
 // ---- Utenti reali: accesso con password, token veri ----------------------------------
 
@@ -145,7 +115,7 @@ assert.notEqual(A.id, B.id);
 
 const SESSIONE = "wi004-stack-sessione-1";
 const chiama = (corpo: Record<string, unknown>, token = A.token, sessione = SESSIONE) =>
-  handler!(
+  handler(
     new Request("https://edge.test/functions/v1/ai-sommelier", {
       method: "POST",
       headers: { origin: "http://localhost:3000", authorization: `Bearer ${token}`, "content-type": "application/json" },

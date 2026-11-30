@@ -42,7 +42,11 @@
 // connessione e fanno accorgere subito di un client che se n'è andato. Un
 // guasto o un troncamento a metà non consegna testo non verificato.
 
-import { rilevaDatiSensibili } from "../_shared/ai-sicurezza.ts";
+import { rilevaDatiSensibili, rilevaIstruzioniSospette } from "../_shared/ai-sicurezza.ts";
+
+/** Un dato del catalogo che somiglia a un recapito o a un'istruzione per il modello resta fuori dal contesto. */
+const datoAmmesso = (testo: string): boolean =>
+  rilevaDatiSensibili(testo) === null && !rilevaIstruzioniSospette(testo);
 import { AiFormatError, attendiAi } from "../_shared/ai-provider.ts";
 import {
   apriIngresso,
@@ -58,7 +62,10 @@ import {
   type Ingresso,
 } from "../_shared/ai-gate.ts";
 import {
-  costruisciContestoCantina,
+  costruisciContestoCantinaConVini,
+  PROMPT_ISTRUZIONI_CATALOGO_CANTINA,
+  serializzaCantinaConCatalogo,
+  type ContestoCantina,
   costruisciContestoVino,
   costruisciPromptConContesto,
   LIMITI_CONTESTO,
@@ -211,7 +218,8 @@ const COLONNE_VINO = "slug, produttore, nome, annata, regione, denominazione, ti
 // Elenco chiuso. Assenti di proposito: id, owner_id, note_personali,
 // override_nota, degustazione_nota, acquisition_cost_cents, immagini, posizione
 // (cellar_slots), prezzi, date, collegamenti a annunci e ordini.
-const COLONNE_BOTTIGLIA = "stato, formato, ceduta_at, override_finestra_inizio, override_finestra_fine, " +
+// `wine_id` serve solo alla lettura dal catalogo lato server: non entra nel blocco inviato al fornitore.
+const COLONNE_BOTTIGLIA = "wine_id, stato, formato, ceduta_at, override_finestra_inizio, override_finestra_fine, " +
   `override_apice_inizio, override_apice_fine, override_preferenza, wines!inner(${COLONNE_VINO})`;
 
 type Letto =
@@ -251,7 +259,10 @@ const leggiContesto = async (supabase: any, userId: string, richiesta: Richiesta
       const scheda = await supabase.rpc("vini_canonici_scheda_servizio", { p_codice: richiesta.codice });
       if (scheda.error) console.error("[ai-sommelier] scheda documentata non disponibile", { code: scheda.error.code });
       else {
-        const testo = serializzaSchedaDocumentata(costruisciSchedaDocumentata(scheda.data));
+        const documentata = costruisciSchedaDocumentata(scheda.data);
+        const testo = serializzaSchedaDocumentata(
+          documentata && { ...documentata, dati_documentati: documentata.dati_documentati.filter((d) => datoAmmesso(JSON.stringify(d))) },
+        );
         if (testo) blocco += `\nScheda documentata del candidato identificato:\n${testo}`;
       }
     }
@@ -291,11 +302,12 @@ const leggiContesto = async (supabase: any, userId: string, richiesta: Richiesta
     const collegata = await supabase.rpc("vino_scheda_collegata_servizio", { p_wine_id: annuncio.wine_id });
     if (collegata.error) console.error("[ai-sommelier] vino collegato non disponibile", { code: collegata.error.code });
     else {
+      const scheda = costruisciSchedaDocumentata({ dati_documentati: collegata.data?.dati_documentati });
+      // un recapito dentro un dato farebbe rifiutare l'intera richiesta: si lascia fuori solo quel dato
       const testoDati = serializzaSchedaDocumentata(
-        costruisciSchedaDocumentata({ dati_documentati: collegata.data?.dati_documentati }),
+        scheda && { ...scheda, dati_documentati: scheda.dati_documentati.filter((d) => datoAmmesso(JSON.stringify(d))) },
       );
-      // un recapito dentro un dato del catalogo farebbe rifiutare l'intera richiesta: si lascia fuori solo il blocco
-      if (testoDati && rilevaDatiSensibili(testoDati) === null) {
+      if (scheda?.dati_documentati.some((d) => datoAmmesso(JSON.stringify(d))) && testoDati) {
         blocco += `
 Dati documentati dal catalogo per questo vino (collegamento verificato):
 ${testoDati}`;
@@ -323,8 +335,36 @@ ${testoDati}`;
     .map((r) => ({ ...r, wines: primo(r.wines) }))
     .filter((r): r is RigaBottiglia => r.wines !== null);
   const letturaLimitata = typeof count === "number" && count > righe.length;
-  const contesto = costruisciContestoCantina(righe, messaggio, { annoCorrente, letturaLimitata });
-  return { ok: true, blocco: serializzaContesto(contesto).testo };
+  const { contesto, viniInclusi } = costruisciContestoCantinaConVini(righe, messaggio, { annoCorrente, letturaLimitata });
+  const arricchita = await cantinaDalCatalogo(supabase, contesto, viniInclusi);
+  return arricchita ?? { ok: true, blocco: serializzaContesto(contesto).testo };
+};
+
+/** Quanti dati del catalogo al massimo per ciascun gruppo della Cantina. */
+const DATI_CATALOGO_PER_GRUPPO = 3;
+
+/**
+ * WI-020: dati documentati dei SOLI vini inclusi nel riepilogo (al massimo 12, una lettura), tramite collegamenti
+ * rivisti. Un dato che somiglia a un recapito resta fuori. Porta assente, spenta o in errore: la Cantina di sempre.
+ */
+// deno-lint-ignore no-explicit-any
+const cantinaDalCatalogo = async (supabase: any, contesto: ContestoCantina, viniInclusi: (string | null)[]): Promise<Letto | null> => {
+  const ids = [...new Set(viniInclusi.filter((v): v is string => typeof v === "string"))];
+  if (ids.length === 0) return null;
+  const { data, error } = await supabase.rpc("vini_schede_collegate_servizio", { p_wine_ids: ids });
+  if (error) {
+    console.error("[ai-sommelier] catalogo per la Cantina non disponibile", { code: error.code });
+    return null;
+  }
+  const perVino = (data ?? {}) as Record<string, { dati_documentati?: unknown } | undefined>;
+  const datiPerGruppo = viniInclusi.map((id) => {
+    const scheda = id ? costruisciSchedaDocumentata({ dati_documentati: perVino[id]?.dati_documentati }) : null;
+    return (scheda?.dati_documentati ?? [])
+      .filter((d) => datoAmmesso(JSON.stringify(d)))
+      .slice(0, DATI_CATALOGO_PER_GRUPPO);
+  });
+  const { testo, gruppiArricchiti } = serializzaCantinaConCatalogo(contesto, datiPerGruppo);
+  return gruppiArricchiti === 0 ? null : { ok: true, blocco: testo, istruzioni: PROMPT_ISTRUZIONI_CATALOGO_CANTINA };
 };
 
 Deno.serve(async (request) => {

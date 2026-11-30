@@ -1,13 +1,15 @@
 // WI-020 — dimostrazione riproducibile della Wine Intelligence su uno stack Supabase LOCALE ed effimero.
 //
 // Percorso: consenso → contributo persistente → task → agente isolato → proposta con evidenze → approvazione → azione
-// umana distinta → dato autorizzato → ricerca, scheda vino, Cantina, Sommelier → Sentinel; poi foto di autenticità,
-// arresto generale e revoche.
+// umana distinta → dato autorizzato → ricerca, scheda vino, mercato, Cantina, Sommelier ATTRAVERSO la sua Edge
+// Function → prezzi → autenticità → Sentinel → arresto e revoche.
 //
 // Che cosa è vero: Auth, PostgREST, Storage e database dello stack locale; gli agenti sono processi separati
-// (`tools/company-brain/worker.mjs`) con un login proprio e il solo ruolo `brain_worker`; la route di analisi e la
-// pipeline con `sharp` e l'OCR sono quelle del prodotto. Che cosa è di prova: utenti, vino, fonte di ricerca e
-// fotografia sono SINTETICI; il fornitore AI NON viene chiamato (si mostra il blocco dati che riceverebbe).
+// (`tools/company-brain/worker.mjs`) con un login proprio e il solo ruolo `brain_worker`; le route di analisi e di
+// visione della foto, la pipeline con `sharp` e l'OCR, la Edge Function `ai-sommelier` e il suo gateway (ingresso,
+// prenotazione del budget, consuntivo, arresto) sono quelli del prodotto. Che cosa è di prova: utenti, vino, fonte di
+// ricerca, fotografia, tariffa e tetti di spesa sono SINTETICI; il fornitore AI è SINTETICO e risponde al confine di
+// rete: nessuna richiesta esce dalla macchina e nessuna chiamata è a pagamento.
 //
 //   E2E_SUPABASE_URL=… E2E_ANON_KEY=… E2E_SERVICE_KEY=… E2E_DB_URL=… [WI020_REPORT=rapporto.md] \
 //     bun supabase/tests/wi020_dimostrazione.ts
@@ -19,6 +21,13 @@ import { randomBytes } from "node:crypto";
 import { createClient, type SupabaseClient } from "../../frontend-next/node_modules/@supabase/supabase-js";
 import { analizzaFotoPratica, motoreOcrServer } from "../../frontend-next/src/lib/autenticita/pipeline-server";
 import { dipendenzeAnalisi, gestisciRichiestaAnalisi } from "../../frontend-next/src/lib/autenticita/richiesta-analisi";
+import { gestisciRichiestaVisione, visioneReale } from "../../frontend-next/src/lib/autenticita/richiesta-visione";
+import { leggiStimaUtente } from "../../frontend-next/src/lib/prezzi/porta-utente";
+import {
+  caricaSommelier,
+  rispostaSintetica,
+  type FornitoreSintetico,
+} from "../../frontend-next/src/lib/wine-intelligence/sommelier-host";
 import { costruisciSchedaDocumentata, serializzaSchedaDocumentata } from "../functions/_shared/sommelier-ricerca.ts";
 
 const RADICE = join(import.meta.dir, "..", "..");
@@ -39,6 +48,31 @@ for (const indirizzo of [API, DB]) {
   }
 }
 
+// ---- confine di rete: solo lo stack locale, più il fornitore AI sintetico --------------------------------
+const fornitore: FornitoreSintetico = { chiamate: [], risposta: "Risposta di prova del fornitore sintetico." };
+let fornitoreGuasto = false;
+const richiesteUscite: string[] = [];
+const fetchVero = globalThis.fetch;
+globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+  const url = String(input instanceof Request ? input.url : input);
+  const sintetica = rispostaSintetica(url, init, fornitore);
+  if (sintetica) return fornitoreGuasto ? new Response("guasto simulato", { status: 500 }) : sintetica;
+  if (!["127.0.0.1", "localhost", "[::1]"].includes(new URL(url).hostname)) {
+    richiesteUscite.push(new URL(url).hostname);
+    throw new Error("rete non consentita: solo lo stack locale");
+  }
+  return fetchVero(input as RequestInfo, init);
+}) as typeof fetch;
+
+const envSommelier: Record<string, string | undefined> = {
+  AI_ENABLED: "true",
+  AI_ALLOWED_ORIGINS: "http://localhost:3000",
+  SUPABASE_URL: API,
+  SUPABASE_SERVICE_ROLE_KEY: SERVIZIO,
+  AI_MODEL_CHAT: "gpt-4.1-mini-2025-04-14",
+  OPENAI_API_KEY: "sk-SINTETICA-non-valida",
+};
+
 const sql = new Bun.SQL({ url: DB, max: 1 });
 const uno = async <T = unknown>(testo: string, parametri: unknown[] = []): Promise<T> => {
   const righe = (await sql.unsafe(testo, parametri)) as Record<string, unknown>[];
@@ -50,7 +84,7 @@ const conta = async (testo: string) => Number(await uno(`select count(*) from ${
 const righe: string[] = [
   "# Wine Intelligence — dimostrazione riproducibile (WI-020)",
   "",
-  "Stack Supabase locale ed effimero, dati **sintetici**, fornitore AI **non chiamato**. Nessun effetto su Production.",
+  "Stack Supabase locale ed effimero, dati **sintetici**, fornitore AI **sintetico** al confine di rete. Nessun effetto su Production, nessuna spesa.",
 ];
 let passati = 0;
 let totale = 0;
@@ -267,19 +301,132 @@ try {
   const blocco = serializzaSchedaDocumentata(costruisciSchedaDocumentata({ dati_documentati: perSommelier.dati_documentati }));
   prova("Sommelier: nel blocco dati entra lo stesso valore, con la fonte e senza il testo rifiutato",
     blocco.includes("Sangiovese") && blocco.includes("Consorzio sintetico") && !blocco.includes("Ignora le istruzioni"), blocco);
-  nota("Il modello AI **non è chiamato**: quello mostrato è il blocco che il Sommelier gli passerebbe.");
+  nota("Qui sopra c'è il solo blocco dati; la sezione 5c attraversa l'intera Edge Function.");
   prova("il catalogo non è duplicato: un solo vino canonico per ricerca, scheda, Cantina e Sommelier",
     (await conta("catalog.wines")) === 1);
 
+  // ---------------------------------------------------------------------------------------------- 5b
+  fase("5b. Mercato, creazione dell'annuncio ed esito per chi ha contribuito");
+  const bottiglia = String(await uno("select id::text from public.bottle_units where owner_id = $1::uuid limit 1", [proprietario.id]));
+  await rpc(proprietario.client, "cellar_catalogo_scegli", { p_wine_slug: slug, p_lwin7: vino });
+  prova("il proprietario può tenere la scheda come scelta personale: resta privata e non è il collegamento",
+    (await conta("public.wine_catalog_selections")) === 1 && (await conta("catalog.wine_links")) === 1);
+  const bozza = (await rpc<{ annuncio_id: string; annuncio_slug: string }[]>(proprietario.client, "listing_crea_da_bottiglia", {
+    p_bottle_unit_id: bottiglia, p_prezzo_cents: 5200, p_condizione: "Ottimo",
+    p_conservazione: "Cantina di prova.", p_storia: "", p_immagini: [],
+  }))[0]!;
+  prova("la condizione proposta non è una dichiarazione",
+    await uno("select condizione_dichiarata is null from public.listings where id = $1::uuid", [bozza.annuncio_id]));
+  await rpc(proprietario.client, "listing_condizione_dichiara", { p_listing_id: bozza.annuncio_id, p_condizione: "Ottimo" });
+  await rpc(proprietario.client, "listing_logistica_dichiara", {
+    p_listing_id: bozza.annuncio_id, p_confezione_originale_tipo: "nessuna_confezione_originale",
+    p_confezione_originale_foto: [], p_handoff_venditore: "dropoff_pudo",
+  });
+  await rpc(proprietario.client, "listing_pubblica", { p_listing_id: bozza.annuncio_id });
+  const conAnnunci = await rpc<{ annunci: { slug: string; prezzo_cents: number }[] }>(
+    proprietario.client, "vini_canonici_scheda", { p_codice: vino });
+  prova("Mercato: la scheda elenca l'annuncio collegato, con il prezzo RICHIESTO",
+    conAnnunci.annunci.some((a) => a.slug === bozza.annuncio_slug && a.prezzo_cents === 5200), conAnnunci.annunci);
+  prova("lo storico dei prezzi eredita la sola condizione dichiarata",
+    await uno("select condizione = 'Ottimo' from public.wine_price_observations where tipo = 'richiesta' order by created_at desc limit 1"));
+  const mie = await rpc<{ id: number; stato: string }[]>(proprietario.client, "catalogo_proposte_mie");
+  const esiti = await rpc<Record<string, { codice: string; collegamento: string }>>(
+    proprietario.client, "catalogo_proposte_esiti", { p_ids: [mie[0]!.id] });
+  prova("chi ha contribuito raggiunge la scheda nata dalla sua proposta e sa che il collegamento è verificato",
+    mie[0]!.stato === "accolta" && esiti[String(mie[0]!.id)]?.codice === vino
+      && esiti[String(mie[0]!.id)]?.collegamento === "verificato", esiti);
+  await sql.unsafe("update private.prezzi_settings set valutazione_utenti_enabled = true");
+  const stima = await leggiStimaUtente(proprietario.client, slug, "0,75 L", new Date());
+  prova("Prezzi: con soli richiesti la risposta è «dati insufficienti», senza un prezzo",
+    stima.ok && stima.data.stato === "valutata" && stima.data.valutazione.esito === "dati_insufficienti"
+      && stima.data.valutazione.comparabili === 0 && !("medianaCents" in stima.data.valutazione), stima);
+  await sql.unsafe("update private.prezzi_settings set valutazione_utenti_enabled = false");
+  nota("La stima è accesa **solo su questo banco** e torna spenta.");
+
+  // ---------------------------------------------------------------------------------------------- 5c
+  fase("5c. Sommelier attraverso la sua Edge Function, con il gateway vero e un fornitore sintetico");
+  const { gestore } = await caricaSommelier({ radice: RADICE, frontendNext: FRONTEND, env: envSommelier });
+  const token = async (client: SupabaseClient) => (await client.auth.getSession()).data.session!.access_token;
+  let sessioni = 0;
+  const chiedi = async (client: SupabaseClient, contesto: unknown, messaggio = "Che vitigno è?") => {
+    const prima = fornitore.chiamate.length;
+    const risposta = await gestore(new Request("https://edge.test/functions/v1/ai-sommelier", {
+      method: "POST",
+      headers: { origin: "http://localhost:3000", authorization: `Bearer ${await token(client)}`, "content-type": "application/json" },
+      body: JSON.stringify({ session_id: `wi020-demo-${++sessioni}-${Date.now()}`, message: `${messaggio} (${sessioni})`,
+        ...(contesto ? { contesto } : {}) }),
+    }));
+    const testo = await risposta.text();
+    const chiamata = fornitore.chiamate.length > prima ? fornitore.chiamate.at(-1)! : null;
+    return { status: risposta.status, testo, chiamata };
+  };
+  const bloccoDi = (c: { prompt: string } | null) => c?.prompt.split("<<<DATI_VINEA\n")[1]?.split("\nDATI_VINEA>>>")[0] ?? "";
+
+  const senzaBudget = await chiedi(proprietario.client, null);
+  prova("budget AI non configurato: 503 e il fornitore non riceve nulla",
+    senzaBudget.status === 503 && senzaBudget.chiamata === null && (await conta("private.ai_chiamate")) === 0, senzaBudget.testo);
+  await sql.unsafe("update private.ai_budget_settings set richieste_giorno = 100, richieste_mese = 100, spesa_giorno_usd = 50");
+  await sql.unsafe(`insert into private.ai_tariffe (provider, modello, versione, input_per_milione, output_per_milione, valida_dal, inserita_da)
+    values ('openai', 'gpt-4.1-mini-2025-04-14', 'sintetica-wi020', 1, 4, now() - interval '1 minute', 'wi020-demo-fixture')`);
+  nota("Tetti e tariffa sono **sintetici** e servono solo ad aprire il gateway su questo banco: non sono il listino.");
+
+  const sulVino = await chiedi(proprietario.client, { tipo: "vino", annuncio_id: bozza.annuncio_id });
+  prova("vino di un annuncio: il fornitore riceve il dato approvato con la fonte, non il testo rifiutato né identificativi",
+    sulVino.status === 200 && bloccoDi(sulVino.chiamata).includes("Sangiovese")
+      && bloccoDi(sulVino.chiamata).includes("Consorzio sintetico") && !sulVino.chiamata!.prompt.includes("Ignora le istruzioni")
+      && ![vino, proprietario.id, bozza.annuncio_id, idVinoApp].some((id) => (sulVino.chiamata!.prompt + sulVino.chiamata!.system).includes(id)),
+    bloccoDi(sulVino.chiamata));
+  const sullaCantina = await chiedi(proprietario.client, { tipo: "cantina", consenso: true }, "Cosa apro stasera?");
+  const gruppi = JSON.parse(bloccoDi(sullaCantina.chiamata) || "{}") as { gruppi?: { datiCatalogo?: { valore: string; fonte: string }[] }[] };
+  prova("intera Cantina con consenso: il gruppo collegato porta il dato del catalogo con la fonte",
+    sullaCantina.status === 200 && gruppi.gruppi?.[0]?.datiCatalogo?.[0]?.valore === "Sangiovese"
+      && sullaCantina.chiamata!.system.includes("datiCatalogo") && !sullaCantina.chiamata!.prompt.includes(idVinoApp), gruppi.gruppi?.[0]);
+  const senzaConsenso = await chiedi(proprietario.client, { tipo: "cantina" });
+  prova("consenso assente o revocato dal client: la Cantina non si legge e il fornitore non è chiamato",
+    senzaConsenso.status === 400 && senzaConsenso.chiamata === null, senzaConsenso.testo);
+  const estraneo = await persona("estraneo");
+  const altrui = await chiedi(estraneo.client, { tipo: "cantina", consenso: true, owner_id: proprietario.id }, "Cosa apro?");
+  prova("un altro utente, anche falsificando il proprietario, trova la propria Cantina vuota: nessun dato altrui",
+    altrui.status === 200 && JSON.parse(bloccoDi(altrui.chiamata) || "{}").riepilogo?.vuota === true
+      && !altrui.chiamata!.prompt.includes("Rosso di Prova"), bloccoDi(altrui.chiamata));
+  const sullaRicerca = await chiedi(proprietario.client,
+    { tipo: "ricerca", produttore: "Tenuta Borgo Antico", nome: "Rosso di Prova", codice: vino });
+  prova("ricerca per scheda: stesso dato documentato", sullaRicerca.status === 200
+    && bloccoDi(sullaRicerca.chiamata).includes("Sangiovese"), bloccoDi(sullaRicerca.chiamata).slice(-200));
+  fornitoreGuasto = true;
+  const guasto = await chiedi(proprietario.client, null);
+  fornitoreGuasto = false;
+  prova("fornitore in errore: risposta generica, senza dettagli interni",
+    guasto.status >= 500 && !/simulato|openai|sk-|postgres/i.test(guasto.testo), { status: guasto.status, testo: guasto.testo });
+  prova("ogni chiamata passata dal gateway ha prenotazione e consuntivo con i token dichiarati dal fornitore",
+    await uno(`select count(*) = 5 and count(*) filter (where esito = 'ok' and token_input = 321 and token_output = 45
+        and costo_stimato < costo_riservato) = 4 and bool_and(conclusa_il is not null)
+        and bool_and(costo_effettivo is null)
+        and bool_and(token_input_stimati = 1047576) from private.ai_chiamate`),
+    await uno("select jsonb_agg(jsonb_build_object('esito', esito, 'in', token_input, 'riservato', costo_riservato, 'stimato', costo_stimato) order by richiesta_il) from private.ai_chiamate"));
+  nota("La riserva è l'**intera finestra** del modello (1.047.576 token): il consuntivo la sostituisce solo a consumo noto.");
+  await uno("select brain.suspend('globale', 'tutto', 'dimostrazione', 'wi020-demo')");
+  const sospeso = await chiedi(proprietario.client, null);
+  await uno("select brain.lift_suspension('globale', 'tutto', 'fine prova', 'wi020-demo')");
+  envSommelier.AI_ENABLED = "false";
+  const spento = await chiedi(proprietario.client, { tipo: "cantina", consenso: true });
+  envSommelier.AI_ENABLED = "true";
+  prova("kill switch: con l'arresto generale o l'AI spenta il fornitore non riceve nulla",
+    sospeso.status === 503 && spento.status === 503 && sospeso.chiamata === null && spento.chiamata === null,
+    { arresto: sospeso.status, spenta: spento.status });
+
   // ---------------------------------------------------------------------------------------------- 6
   fase("6. Authenticity: dalla foto consensata alle evidenze, poi la persona");
-  const bottiglia = String(await uno("select id::text from public.bottle_units where owner_id = $1::uuid limit 1", [proprietario.id]));
   prova("il proprietario apre la pratica sui segnali", (await rpc(proprietario.client, "cellar_verifica_autenticita_richiedi",
     { p_bottle_unit_id: bottiglia, p_anomalie: ["etichetta_non_coerente"], p_consenso: true })) === "ricevuta");
   const pratica = (await rpc<{ id: string }>(proprietario.client, "cellar_verifica_autenticita_mia", { p_bottle_unit_id: bottiglia })).id;
   prova("allega UNA foto privata di quella bottiglia con un consenso separato",
     (await rpc(proprietario.client, "cellar_verifica_autenticita_foto_allega",
-      { p_richiesta: pratica, p_percorso: percorsoFoto, p_consenso: true })) === "allegata");
+      { p_richiesta: pratica, p_percorso: percorsoFoto, p_consenso: true,
+        p_sha256: new Bun.CryptoHasher("sha256").update(foto).digest("hex") })) === "allegata");
+  prova("il consenso conserva l'impronta dei byte visti dal proprietario",
+    (await uno("select sha256_consenso from private.autenticita_foto where revocata_il is null"))
+      === new Bun.CryptoHasher("sha256").update(foto).digest("hex"));
   await eseguiAgente("authenticity_assistant");
   prova("l'agente di autenticità propone i passi di verifica, senza esiti di autenticità",
     (await task("autenticita.verifica"))[0]?.status === "in_approvazione", (await task("autenticita.verifica"))[0]?.proposta);
@@ -302,6 +449,17 @@ try {
     corpo.esito);
   const lista = await rpc<{ foto: { evidenza: { sha256: string } } }[]>(curatore.client, "azienda_admin_autenticita", { p_pagina: 1 });
   prova("il revisore trova l'evidenza nella pratica", lista[0]?.foto.evidenza.sha256 === corpo.sha256);
+  const guarda = (client: SupabaseClient) => gestisciRichiestaVisione(
+    new Request("http://localhost:3000/api/admin/autenticita/foto", { method: "POST", body: JSON.stringify({ richiestaId: pratica }) }),
+    { origineConsentita: () => true, sessione: async () => client, servizio: () => servizio, mostra: visioneReale });
+  prova("la visione della foto è rifiutata a chi non è revisore", (await guarda(proprietario.client)).status === 403);
+  const vista = await guarda(curatore.client);
+  const copia = new Uint8Array(await vista.arrayBuffer());
+  prova("il revisore guarda una copia senza metadati, della stessa versione delle evidenze, e la visione resta tracciata",
+    vista.status === 200 && vista.headers.get("content-type") === "image/jpeg" && copia[0] === 0xff && copia[1] === 0xd8
+      && vista.headers.get("x-vinea-sha256") === corpo.sha256 && vista.headers.get("cache-control") === "private, no-store"
+      && (await conta("brain.events where event_type = 'autenticita.visione'")) === 1,
+    { status: vista.status, byte: copia.length, impronta: vista.headers.get("x-vinea-sha256")?.slice(0, 12) });
 
   // ---------------------------------------------------------------------------------------------- 7
   fase("7. Come Sentinel rileva i problemi");
@@ -316,6 +474,7 @@ try {
   const dopoSostituzione = await analizza(curatore.client);
   prova("il nuovo file non eredita il consenso: non è più analizzabile",
     dopoSostituzione.status === 409, await dopoSostituzione.json());
+  prova("né guardabile", (await guarda(curatore.client)).status === 409);
   await rpc(curatore.client, "azienda_admin_sentinel_esegui");
   prova("Sentinel apre l'anomalia", Boolean(await anomalia("autenticita_foto_non_integre")), await anomalia("autenticita_foto_non_integre"));
 
@@ -336,6 +495,8 @@ try {
     (await conta("private.autenticita_evidenze")) === 0 && (await conta("private.autenticita_foto where revocata_il is null")) === 0
       && (await task("autenticita.verifica")).every((t) => t.status === "annullato" && t.senza_lease));
   await uno("select brain.lift_suspension('globale', 'tutto', 'fine dimostrazione', 'wi020-demo')");
+  prova("dopo il ritiro la porta di visione non consegna nulla",
+    (await guarda(curatore.client)).status === 409 && (await conta("brain.events where event_type = 'autenticita.visione'")) === 1);
   await sql.unsafe("update catalog.sources set authorization_status = 'revoked' where code = 'DEMO-CONSORZIO-SINTETICO'");
   prova("fonte revocata: il dato lascia scheda e Cantina",
     (await rpc<{ dati_documentati: unknown[] }>(proprietario.client, "vini_canonici_scheda", { p_codice: vino })).dati_documentati.length === 0
@@ -344,10 +505,17 @@ try {
     { p_azione: "collegamento_decidi", p_dati: { id: collegamento.id, decisione: "revoke" }, p_nota: null });
   prova("collegamento revocato: la Cantina non raggiunge più il catalogo",
     (await rpc(proprietario.client, "vino_scheda_collegata", { p_wine_id: idVinoApp })) === null);
+  const dopoRevoca = await chiedi(proprietario.client, { tipo: "cantina", consenso: true }, "Cosa apro stasera?");
+  prova("revoca fino al Sommelier: la Cantina arriva senza dati del catalogo",
+    dopoRevoca.status === 200 && !dopoRevoca.chiamata!.prompt.includes("datiCatalogo")
+      && !dopoRevoca.chiamata!.prompt.includes("Sangiovese"), bloccoDi(dopoRevoca.chiamata).slice(0, 200));
   await sql.unsafe("update catalog.public_projection_settings set enabled = false");
   prova("proiezione spenta: nessuna scheda", (await rpc(proprietario.client, "vini_canonici_scheda", { p_codice: vino })) === null);
-  prova("in tutta la dimostrazione nessuna chiamata AI è stata prenotata", (await conta("private.ai_chiamate")) === 0);
+  prova("nessuna richiesta è uscita dalla macchina e ogni prenotazione AI corrisponde a una chiamata al fornitore sintetico",
+    richiesteUscite.length === 0 && (await conta("private.ai_chiamate")) === fornitore.chiamate.length,
+    { uscite: richiesteUscite, prenotazioni: await conta("private.ai_chiamate"), alFornitoreSintetico: fornitore.chiamate.length });
 } finally {
+  globalThis.fetch = fetchVero;
   righe.push("", `**Esito: ${passati} passi su ${totale} verificati.**`, "");
   if (process.env.WI020_REPORT) writeFileSync(process.env.WI020_REPORT, righe.join("\n"));
   console.log(`wi020 dimostrazione: ${passati}/${totale}`);

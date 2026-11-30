@@ -236,19 +236,19 @@ select pg_temp.salva('rich', pg_temp.utente(format('select public.cellar_verific
 select pg_temp.salva('rid', (select id::text from private.autenticita_richieste limit 1));
 select pg_temp.rec(18, 'la verifica delle foto è spenta per difetto anche con le pratiche accese',
   pg_temp.utente('select public.cellar_verifica_autenticita_foto_disponibile()::text') = 'OK:false'
-  and pg_temp.utente(format('select public.cellar_verifica_autenticita_foto_allega(%L, %L, true)', pg_temp.f('rid'), pg_temp.f('p1'))) = 'P0001'
+  and pg_temp.utente(format('select public.cellar_verifica_autenticita_foto_allega(%L, %L, true, repeat(''a'', 64))', pg_temp.f('rid'), pg_temp.f('p1'))) = 'P0001'
   and pg_temp.admin(format('select public.azienda_admin_autenticita_foto(%L)::text', pg_temp.f('rid'))) = 'P0001');
 update private.autenticita_settings set foto_enabled = true;
-select pg_temp.salva('x1', pg_temp.utente(format('select public.cellar_verifica_autenticita_foto_allega(%L, %L, true)', pg_temp.f('rid'), pg_temp.f('p1')), 'b'));
-select pg_temp.salva('x2', pg_temp.utente(format('select public.cellar_verifica_autenticita_foto_allega(%L, %L, false)', pg_temp.f('rid'), pg_temp.f('p1'))));
-select pg_temp.salva('x3', pg_temp.utente(format('select public.cellar_verifica_autenticita_foto_allega(%L, %L, true)', pg_temp.f('rid'), pg_temp.f('p2'))));
-select pg_temp.salva('x4', pg_temp.utente(format('select public.cellar_verifica_autenticita_foto_allega(%L, %L, true)', pg_temp.f('rid'), pg_temp.f('p3'))));
+select pg_temp.salva('x1', pg_temp.utente(format('select public.cellar_verifica_autenticita_foto_allega(%L, %L, true, repeat(''a'', 64))', pg_temp.f('rid'), pg_temp.f('p1')), 'b'));
+select pg_temp.salva('x2', pg_temp.utente(format('select public.cellar_verifica_autenticita_foto_allega(%L, %L, false, repeat(''a'', 64))', pg_temp.f('rid'), pg_temp.f('p1'))));
+select pg_temp.salva('x3', pg_temp.utente(format('select public.cellar_verifica_autenticita_foto_allega(%L, %L, true, repeat(''a'', 64))', pg_temp.f('rid'), pg_temp.f('p2'))));
+select pg_temp.salva('x4', pg_temp.utente(format('select public.cellar_verifica_autenticita_foto_allega(%L, %L, true, repeat(''a'', 64))', pg_temp.f('rid'), pg_temp.f('p3'))));
 select pg_temp.rec(19, 'altro utente, consenso assente, foto di un''altra bottiglia o in una cartella altrui: rifiutati',
   concat_ws(',', pg_temp.f('x1'), pg_temp.f('x2'), pg_temp.f('x3'), pg_temp.f('x4')) = '42501,P0001,42501,42501'
   and (select count(*) from private.autenticita_foto) = 0,
   concat_ws(',', pg_temp.f('x1'), pg_temp.f('x2'), pg_temp.f('x3'), pg_temp.f('x4')));
-select pg_temp.salva('y1', pg_temp.utente(format('select public.cellar_verifica_autenticita_foto_allega(%L, %L, true)', pg_temp.f('rid'), pg_temp.f('p1'))));
-select pg_temp.salva('y2', pg_temp.utente(format('select public.cellar_verifica_autenticita_foto_allega(%L, %L, true)', pg_temp.f('rid'), pg_temp.f('p1'))));
+select pg_temp.salva('y1', pg_temp.utente(format('select public.cellar_verifica_autenticita_foto_allega(%L, %L, true, repeat(''a'', 64))', pg_temp.f('rid'), pg_temp.f('p1'))));
+select pg_temp.salva('y2', pg_temp.utente(format('select public.cellar_verifica_autenticita_foto_allega(%L, %L, true, repeat(''a'', 64))', pg_temp.f('rid'), pg_temp.f('p1'))));
 select pg_temp.rec(20, 'la foto si lega alla pratica con identità e versione dell''oggetto; ripetere non duplica',
   pg_temp.f('y1') = 'OK:allegata' and pg_temp.f('y2') = 'OK:gia_allegata'
   and (select count(*) = 1 and bool_and(f.oggetto = o.id and f.versione = o.version and f.byte = 2048)
@@ -261,7 +261,7 @@ select pg_temp.rec(21, 'solo il revisore ottiene il riferimento da analizzare, c
   and pg_temp.utente(format('select public.azienda_admin_autenticita_foto(%L)::text', pg_temp.f('rid'))) = '42501'
   and pg_temp.servizio(format('select public.azienda_admin_autenticita_foto(%L)::text', pg_temp.f('rid'))) = '42501', pg_temp.f('af'));
 select pg_temp.salva('fid', pg_temp.dati('af') ->> 'foto_id');
-select pg_temp.salva('esito', '{"autenticita":"non_determinabile","segnali":["annata_non_coerente"],"qualita":[]}');
+select pg_temp.salva('esito', '{"autenticita":"non_determinabile","segnali":["annata_non_coerente"]}');
 create function pg_temp.registra(p_byte integer default 2048, p_esito text default null, p_motore text default 'collaudo:1') returns text language sql as $f$
   select pg_temp.servizio(format('select public.autenticita_evidenza_registra(%L, %L, %s, %L, %L::jsonb, ''admin:wi020'')',
     pg_temp.f('fid'), repeat('a', 64), p_byte, p_motore, coalesce(p_esito, pg_temp.f('esito')))) $f$;
@@ -352,7 +352,9 @@ select pg_temp.rec(31, 'tabelle nuove chiuse a ogni ruolo client e funzioni inte
      where n.nspname = 'public' and p.proname in ('vini_canonici_scheda', 'vino_scheda_collegata', 'vino_scheda_collegata_servizio',
        'catalogo_admin_provenienza', 'cellar_verifica_autenticita_foto_disponibile', 'cellar_verifica_autenticita_foto_allega',
        'cellar_verifica_autenticita_mia', 'cellar_verifica_autenticita_ritira', 'azienda_admin_autenticita_foto',
-       'autenticita_evidenza_registra') and (has_function_privilege('anon', p.oid, 'execute') or not p.prosecdef
+       'autenticita_evidenza_registra', 'autenticita_foto_riferimento', 'autenticita_foto_visione_registra',
+       'cellar_bottiglie_aggiungi', 'catalogo_proposte_esiti', 'vini_schede_collegate_servizio',
+       'listing_condizione_dichiara', 'prezzi_vino_osservazioni', 'prezzi_admin_osservazioni') and (has_function_privilege('anon', p.oid, 'execute') or not p.prosecdef
        or not exists (select 1 from unnest(p.proconfig) c where c like 'search_path=%'))));
 
 -- ---------------------------------------------------------------------------------------------
@@ -360,21 +362,22 @@ select pg_temp.rec(31, 'tabelle nuove chiuse a ogni ruolo client e funzioni inte
 -- ---------------------------------------------------------------------------------------------
 select pg_temp.salva('rich2', pg_temp.utente(format('select public.cellar_verifica_autenticita_richiedi(%L, array[''annata_non_coerente''], true)', pg_temp.f('bott'))));
 select pg_temp.salva('rid2', (select id::text from private.autenticita_richieste where stato <> 'chiusa' limit 1));
-select pg_temp.salva('y3', pg_temp.utente(format('select public.cellar_verifica_autenticita_foto_allega(%L, %L, true)', pg_temp.f('rid2'), pg_temp.f('p1'))));
+select pg_temp.salva('y3', pg_temp.utente(format('select public.cellar_verifica_autenticita_foto_allega(%L, %L, true, repeat(''a'', 64))', pg_temp.f('rid2'), pg_temp.f('p1'))));
 select pg_temp.salva('af2', pg_temp.admin(format('select public.azienda_admin_autenticita_foto(%L)::text', pg_temp.f('rid2'))));
 select pg_temp.salva('fid', pg_temp.dati('af2') ->> 'foto_id');
 
+select pg_temp.salva('rif', pg_temp.servizio(format('select public.autenticita_foto_riferimento(%L)::text', pg_temp.f('fid'))));
 select pg_temp.rec(32, 'la porta del revisore non consegna percorsi né l''identificativo del proprietario',
   not (pg_temp.dati('af2') ? 'percorso') and position(pg_temp.f('a') in pg_temp.f('af2')) = 0
-  and pg_temp.servizio(format('select public.autenticita_foto_percorso(%L)', pg_temp.f('fid'))) = 'OK:' || pg_temp.f('p1')
-  and pg_temp.admin(format('select public.autenticita_foto_percorso(%L)', pg_temp.f('fid'))) = '42501'
-  and pg_temp.utente(format('select public.autenticita_foto_percorso(%L)', pg_temp.f('fid'))) = '42501', pg_temp.f('af2'));
+  and pg_temp.dati('rif') = jsonb_build_object('percorso', pg_temp.f('p1'), 'sha256', repeat('a', 64))
+  and pg_temp.admin(format('select public.autenticita_foto_riferimento(%L)::text', pg_temp.f('fid'))) = '42501'
+  and pg_temp.utente(format('select public.autenticita_foto_riferimento(%L)::text', pg_temp.f('fid'))) = '42501', pg_temp.f('af2'));
 
 set local session_replication_role = replica;
 update public.bottle_units set ceduta_at = now() where id = pg_temp.f('bott')::uuid;
 set local session_replication_role = origin;
 select pg_temp.salva('z1', pg_temp.registra(2048, null, 'collaudo:ceduta'));
-select pg_temp.salva('z2', pg_temp.servizio(format('select coalesce(public.autenticita_foto_percorso(%L), ''nulla'')', pg_temp.f('fid'))));
+select pg_temp.salva('z2', pg_temp.servizio(format('select coalesce(public.autenticita_foto_riferimento(%L)::text, ''nulla'')', pg_temp.f('fid'))));
 set local session_replication_role = replica;
 update public.bottle_units set ceduta_at = null, immagini = array[pg_temp.f('p3')] where id = pg_temp.f('bott')::uuid;
 set local session_replication_role = origin;
@@ -449,6 +452,200 @@ set local session_replication_role = origin;
 select pg_temp.salva('fuso', pg_temp.utente(format('select public.vino_scheda_collegata(%L)::text', pg_temp.f('pw'))));
 select pg_temp.rec(39, 'produttore confluito: il vino collegato usa il nome finale',
   pg_temp.dati('fuso') ->> 'produttore' = 'Wi020 Produttore Finale', pg_temp.f('fuso'));
+
+-- ---------------------------------------------------------------------------------------------
+-- F. Completamento (migration 20261206100000): impronta consensata, visione, attribuzione, identità scelta nel
+--    wizard, esito per chi contribuisce, Sommelier sull'intera Cantina, condizione dichiarata nei prezzi
+-- ---------------------------------------------------------------------------------------------
+set local session_replication_role = replica;
+delete from brain.task_dependencies;
+delete from brain.tasks;
+delete from private.rate_limit_buckets;
+delete from private.autenticita_evidenze;
+delete from private.autenticita_foto;
+delete from private.autenticita_richieste;
+set local session_replication_role = origin;
+delete from brain.suspensions;
+update private.autenticita_settings set richieste_enabled = true, foto_enabled = true;
+select pg_temp.salva('rich4', pg_temp.utente(format('select public.cellar_verifica_autenticita_richiedi(%L, array[''annata_non_coerente''], true)', pg_temp.f('bott'))));
+select pg_temp.salva('rid4', (select id::text from private.autenticita_richieste where stato <> 'chiusa' limit 1));
+create function pg_temp.allega(p_sha text) returns text language sql as $f$
+  select pg_temp.utente(format('select public.cellar_verifica_autenticita_foto_allega(%L, %L, true, %L)',
+    pg_temp.f('rid4'), pg_temp.f('p1'), p_sha)) $f$;
+select pg_temp.rec(40, 'senza impronta valida il consenso non si registra; la porta a tre argomenti e quella del solo percorso non esistono più',
+  pg_temp.allega(null) = '22023' and pg_temp.allega('ABC') = '22023' and pg_temp.allega(repeat('g', 64)) = '22023'
+  and to_regprocedure('public.cellar_verifica_autenticita_foto_allega(uuid,text,boolean)') is null
+  and to_regprocedure('public.autenticita_foto_percorso(uuid)') is null
+  and (select count(*) from private.autenticita_foto) = 0);
+select pg_temp.salva('h1', pg_temp.allega(repeat('c', 64)));
+select pg_temp.salva('fid', (select id::text from private.autenticita_foto where revocata_il is null));
+create function pg_temp.visione(p_sha text, p_chi text default 'servizio') returns text language sql as $f$
+  select case p_chi
+    when 'servizio' then pg_temp.servizio(format('select public.autenticita_foto_visione_registra(%L, %L, ''admin:wi020'')', pg_temp.f('fid'), p_sha))
+    when 'admin' then pg_temp.admin(format('select public.autenticita_foto_visione_registra(%L, %L, ''x'')', pg_temp.f('fid'), p_sha))
+    else pg_temp.utente(format('select public.autenticita_foto_visione_registra(%L, %L, ''x'')', pg_temp.f('fid'), p_sha)) end $f$;
+select pg_temp.rec(41, 'impronta diversa da quella consensata: né evidenze né visione, anche con oggetto e dimensione identici',
+  pg_temp.f('h1') = 'OK:allegata' and pg_temp.allega(repeat('d', 64)) = 'P0001'
+  and pg_temp.registra(2048, null, 'collaudo:impronta') = 'OK:non_piu_valida'
+  and pg_temp.visione(repeat('a', 64)) = 'OK:non_piu_valida'
+  and (select count(*) from private.autenticita_evidenze) = 0
+  and (select count(*) from brain.events where event_type = 'autenticita.visione') = 0);
+select pg_temp.salva('v1', pg_temp.visione(repeat('c', 64)));
+select pg_temp.rec(42, 'la visione la registra solo il server e lascia una traccia con il revisore, senza percorso né proprietario',
+  pg_temp.f('v1') = 'OK:registrata'
+  and pg_temp.visione(repeat('c', 64), 'admin') = '42501' and pg_temp.visione(repeat('c', 64), 'utente') = '42501'
+  and (select count(*) = 1 and bool_and(payload = '{"revisore":"admin:wi020"}'::jsonb and subject_ref = pg_temp.f('rid4'))
+         from brain.events where event_type = 'autenticita.visione'),
+  pg_temp.f('v1'));
+select pg_temp.salva('rit4', pg_temp.utente(format('select public.cellar_verifica_autenticita_ritira(%L)', pg_temp.f('rid4'))));
+select pg_temp.rec(43, 'dopo il ritiro nessuna visione, nessun riferimento e nessuna nuova traccia',
+  pg_temp.visione(repeat('c', 64)) = 'OK:non_piu_valida'
+  and pg_temp.servizio(format('select coalesce(public.autenticita_foto_riferimento(%L)::text, ''nulla'')', pg_temp.f('fid'))) = 'OK:nulla'
+  and (select count(*) from brain.events where event_type = 'autenticita.visione') = 1, pg_temp.f('rit4'));
+
+-- attribuzione per singolo dato: solo ciò che è registrato sulla fonte del claim
+update catalog.sources set license_url = 'https://consorzio.test/licenza', attribution_text = 'Dati: Consorzio di prova',
+  url = 'https://consorzio.test/' where code = 'WI020-CONSORZIO';
+update catalog.public_projection_settings set enabled = true;
+select pg_temp.salva('link4', catalog.propose_wine_link(pg_temp.f('pw')::uuid, pg_temp.f('slug'), pg_temp.f('annata')::uuid, 'manual', 'wi020')::text)
+ where not exists (select 1 from catalog.wine_links where public_wine_id = pg_temp.f('pw')::uuid and status = 'active');
+select catalog.review_wine_link(pg_temp.f('link4')::bigint, 'activate', 'wi020') where pg_temp.f('link4') is not null;
+select pg_temp.salva('attr', pg_temp.utente(format('select (public.vino_scheda_collegata(%L) -> ''dati_documentati'' -> 0)::text', pg_temp.f('pw'))));
+select pg_temp.rec(44, 'ogni dato porta licenza, indirizzo della licenza, attribuzione e fonte come registrati; mai il riferimento di ricerca',
+  pg_temp.dati('attr') @> '{"licenza":"Uso concesso per Vinea (fixture sintetica)","licenza_url":"https://consorzio.test/licenza","attribuzione":"Dati: Consorzio di prova","fonte_url":"https://consorzio.test/"}'
+  and position('/wi020/1' in pg_temp.f('attr')) = 0, pg_temp.f('attr'));
+
+-- identità scelta nel wizard: il codice LWIN entra nella proposta e diventa la candidata del curatore
+-- un vino con LWIN nasce solo da una promozione: la fixture gli dà il record di origine che il vincolo richiede
+set local session_replication_role = replica;
+insert into catalog.source_records (source_id, external_id, status, scope, payload, raw, content_hash, first_seen_run, changed_in_run)
+select id, '1234567', 'Live', 'wine', '{}'::jsonb, '{}'::jsonb, repeat('e', 64), gen_random_uuid(), gen_random_uuid()
+  from catalog.sources where code = 'WI020-CONSORZIO';
+update catalog.wines w set lwin7 = '1234567', origin = 'promotion', source_id = r.source_id, source_record_id = r.id,
+       native_published_at = null, native_published_by = null
+  from catalog.source_records r where r.external_id = '1234567' and w.id = pg_temp.f('wine')::uuid;
+delete from private.rate_limit_buckets;
+set local session_replication_role = origin;
+create function pg_temp.aggiungi(p_produttore text, p_nome text, p_annata integer, p_chiave text, p_lwin text,
+  p_consenso text default 'manuale') returns text language sql as $f$
+  select pg_temp.utente(format(
+    'select public.cellar_bottiglie_aggiungi(%L, %L, %s, ''Piemonte'', ''Rosso'', ''0,75 L'', 1, %L, ''privata'', ''{}''::text[], null, null, %L, %L)::text',
+    p_produttore, p_nome, p_annata, p_chiave, p_consenso, p_lwin)) $f$;
+-- produttore (quello finale, dopo la fusione del caso 39) e nome della scheda, con spaziatura e maiuscole diverse
+select pg_temp.salva('w1', pg_temp.aggiungi('wi020  PRODUTTORE FINALE', 'vino documentato', 2018, 'wi020-chiave-0002', '1234567'));
+select pg_temp.salva('w2', pg_temp.aggiungi('Wi020 Produttore Finale', 'Vino Documentato', 2017, 'wi020-chiave-0003', 'abc'));
+select pg_temp.salva('w3', pg_temp.aggiungi('Wi020 Produttore Finale', 'Vino Documentato', 2016, 'wi020-chiave-0004', '1234567', null));
+select pg_temp.salva('w4', pg_temp.aggiungi('Wi020 Produttore Finale', 'Un Altro Vino', 2018, 'wi020-chiave-0005', '1234567'));
+select pg_temp.rec(45, 'il codice scelto entra nella proposta solo con consenso e solo per il vino di quella scheda, e la offre al curatore; malformato, estraneo o senza consenso non entra; nessun collegamento nasce da solo',
+  pg_temp.f('w1') like 'OK:%' and pg_temp.f('w2') like 'OK:%' and pg_temp.f('w3') like 'OK:%' and pg_temp.f('w4') like 'OK:%'
+  and (select count(*) = 1 and bool_and(identity ->> 'annata' = '2018' and match_candidates -> 0 ->> 'motivo' = 'lwin_dichiarato'
+          and match_candidates -> 0 ->> 'wine_id' = pg_temp.f('wine'))
+        from catalog.contributions where identity ->> 'lwin7' = '1234567')
+  and (select not (identity ? 'lwin7') from catalog.contributions where identity ->> 'annata' = '2017')
+  and (select not (identity ? 'lwin7') from catalog.contributions where identity ->> 'nome' = 'Un Altro Vino')
+  and not exists (select 1 from catalog.contributions where identity ->> 'annata' = '2016')
+  and (select count(*) from catalog.wine_links where status in ('proposed', 'active')) = 1,
+  concat_ws(' | ', pg_temp.f('w1'), pg_temp.f('w2'), pg_temp.f('w3'), pg_temp.f('w4')));
+
+-- esito per chi contribuisce
+select pg_temp.salva('sub', (select s.id::text from catalog.contribution_submissions s where s.contribution_id = pg_temp.f('cid')::bigint
+  and s.user_id = pg_temp.f('a')::uuid limit 1));
+select pg_temp.salva('e1', pg_temp.utente(format('select public.catalogo_proposte_esiti(array[%s]::bigint[])::text', pg_temp.f('sub'))));
+select pg_temp.salva('e2', pg_temp.utente(format('select public.catalogo_proposte_esiti(array[%s]::bigint[])::text', pg_temp.f('sub')), 'b'));
+update catalog.public_projection_settings set enabled = false;
+select pg_temp.salva('e3', pg_temp.utente(format('select public.catalogo_proposte_esiti(array[%s]::bigint[])::text', pg_temp.f('sub'))));
+update catalog.public_projection_settings set enabled = true;
+select pg_temp.rec(46, 'chi ha proposto raggiunge la scheda solo se visibile a tutti; altri, anon e liste troppo lunghe non ottengono nulla; mai la nota del curatore',
+  pg_temp.dati('e1') -> pg_temp.f('sub') = jsonb_build_object('codice', pg_temp.f('wine'), 'collegamento', 'verificato')
+  and pg_temp.f('e2') = 'OK:{}' and pg_temp.dati('e3') -> pg_temp.f('sub') -> 'codice' = 'null'::jsonb
+  and position('creata dal curatore' in pg_temp.f('e1')) = 0
+  and pg_temp.come('anon', null, 'select public.catalogo_proposte_esiti(array[1]::bigint[])::text') = '42501'
+  and pg_temp.utente('select public.catalogo_proposte_esiti((select array_agg(g) from generate_series(1, 101) g))::text') = '22023',
+  concat_ws(' | ', pg_temp.f('e1'), pg_temp.f('e2'), pg_temp.f('e3')));
+
+-- Sommelier: lettura in blocco dei soli vini del riepilogo
+select pg_temp.salva('pw2', (select wine_id::text from public.bottle_units where owner_id = pg_temp.f('a')::uuid
+  and wine_id <> pg_temp.f('pw')::uuid limit 1));
+select pg_temp.salva('blocco', pg_temp.servizio(format('select public.vini_schede_collegate_servizio(array[%L, %L, %L]::uuid[])::text',
+  pg_temp.f('pw'), pg_temp.f('pw2'), pg_temp.f('pw'))));
+select pg_temp.rec(47, 'la lettura in blocco restituisce solo i vini con collegamento attivo, è del solo servizio e ha un tetto di 12',
+  (select count(*) from jsonb_object_keys(pg_temp.dati('blocco'))) = 1
+  and pg_temp.dati('blocco') -> pg_temp.f('pw') ->> 'codice' = pg_temp.f('wine')
+  and pg_temp.utente(format('select public.vini_schede_collegate_servizio(array[%L]::uuid[])::text', pg_temp.f('pw'))) = '42501'
+  and pg_temp.admin(format('select public.vini_schede_collegate_servizio(array[%L]::uuid[])::text', pg_temp.f('pw'))) = '42501'
+  and pg_temp.servizio('select public.vini_schede_collegate_servizio((select array_agg(gen_random_uuid()) from generate_series(1, 13)))::text') = '22023'
+  and pg_temp.servizio('select public.vini_schede_collegate_servizio(''{}''::uuid[])::text') = 'OK:{}', pg_temp.f('blocco'));
+
+-- forma interna delle evidenze
+select pg_temp.rec(51, 'forma interna chiusa: testo libero nelle sezioni o negli elenchi rifiutato; la forma prodotta dal server è ammessa',
+  private.autenticita_esito_ammesso('{"autenticita":"non_determinabile","immagine":{"formato":"png","larghezza":900,"altezza":1200},"qualita":{"sufficiente":false,"motivi":["risoluzione_bassa"]},"lettura":{"confidenza":91,"produttore":"coerente","annata_letta":null},"annuncio":"assente","segnali":["annata_non_coerente"],"mancanti":["annata_non_letta"],"revisione_specialistica":true}')
+  and not private.autenticita_esito_ammesso('{"lettura":{"confidenza":1,"testo":"Mario Rossi via Roma"}}')
+  and not private.autenticita_esito_ammesso('{"lettura":{"produttore":"Tenuta Segreta"}}')
+  and not private.autenticita_esito_ammesso('{"lettura":{"annata_letta":"2019 Mario Rossi"}}')
+  and not private.autenticita_esito_ammesso('{"immagine":{"exif":"45.1,9.2"}}')
+  and not private.autenticita_esito_ammesso('{"segnali":["Testo libero letto"]}')
+  and not private.autenticita_esito_ammesso('{"mancanti":[{"testo":"x"}]}')
+  and not private.autenticita_esito_ammesso('{"qualita":{"motivi":["Via Roma 1"]}}')
+  and not private.autenticita_esito_ammesso('{"annuncio":"testo"}')
+  and exists (select 1 from pg_constraint where conname = 'autenticita_evidenze_forma_interna'));
+
+-- condizione dichiarata
+set local session_replication_role = replica;
+update public.listings set expires_at = null, stato = 'attivo', condizione = 'Ottimo' where id = '20000000-0000-4000-8000-0000000000e1';
+set local session_replication_role = origin;
+create function pg_temp.dichiara(p_cond text, p_chi text default 'a') returns text language sql as $f$
+  select pg_temp.utente(format('select public.listing_condizione_dichiara(%L, %L)', '20000000-0000-4000-8000-0000000000e1', p_cond), p_chi) $f$;
+select pg_temp.salva('c0', concat_ws(',', pg_temp.dichiara('Ottimo', 'b'), pg_temp.dichiara('Buono'),
+  pg_temp.come('anon', null, 'select public.listing_condizione_dichiara(''20000000-0000-4000-8000-0000000000e1'', ''Ottimo'')')));
+select pg_temp.rec(48, 'dichiara solo il venditore, solo la condizione attuale; nessun client scrive direttamente le colonne nuove',
+  pg_temp.f('c0') = '42501,42501,42501'
+  and (select condizione_dichiarata is null from public.listings where id = '20000000-0000-4000-8000-0000000000e1')
+  and not has_column_privilege('authenticated', 'public.listings', 'condizione_dichiarata', 'insert,update')
+  and not has_column_privilege('anon', 'public.listings', 'condizione_dichiarata', 'insert,update')
+  and not has_column_privilege('authenticated', 'public.orders', 'condizione_dichiarata', 'insert,update')
+  and not has_table_privilege('authenticated', 'public.wine_price_observations', 'select,insert,update'), pg_temp.f('c0'));
+select pg_temp.salva('c1', pg_temp.dichiara('Ottimo'));
+create temp table ordine_prova (n serial, listing_id uuid, condizione_dichiarata text) on commit drop;
+create trigger prova before insert on ordine_prova for each row execute function private.orders_condizione_dichiarata();
+insert into ordine_prova (listing_id, condizione_dichiarata) values ('20000000-0000-4000-8000-0000000000e1', 'Perfetto');
+set local session_replication_role = replica;
+update public.listings set condizione = 'Buono' where id = '20000000-0000-4000-8000-0000000000e1';
+set local session_replication_role = origin;
+insert into ordine_prova (listing_id, condizione_dichiarata) values ('20000000-0000-4000-8000-0000000000e1', 'Perfetto');
+set local session_replication_role = replica;
+update public.listings set condizione = 'Ottimo' where id = '20000000-0000-4000-8000-0000000000e1';
+set local session_replication_role = origin;
+select pg_temp.rec(49, 'l''ordine fotografa la dichiarazione valida, ignora il valore del chiamante e non usa una dichiarazione superata; il trigger è sulla tabella reale',
+  pg_temp.f('c1') = 'OK:dichiarata'
+  and (select array_agg(coalesce(condizione_dichiarata, '-') order by n) = array['Ottimo', '-'] from ordine_prova)
+  and exists (select 1 from pg_trigger where tgrelid = 'public.orders'::regclass and tgname = 'orders_condizione_dichiarata' and tgenabled = 'O'),
+  (select string_agg(coalesce(condizione_dichiarata, '-'), ',' order by n) from ordine_prova));
+insert into public.wine_price_observations (wine_id, formato, tipo, fonte, prezzo_cents, observed_at, origine_ref, condizione)
+values (pg_temp.f('pw')::uuid, '0,75 L', 'richiesta', 'vinea_interno', 4900, now(), '20000000-0000-4000-8000-0000000000e1', 'Perfetto'),
+       (pg_temp.f('pw')::uuid, '0,75 L', 'vendita', 'vinea_interno', 4500, now(), '20000000-0000-4000-8000-0000000000a1', 'Perfetto');
+-- vendita con un ordine che aveva la dichiarazione: l'osservazione la eredita dall'ordine, non dal valore fornito
+set local session_replication_role = replica;
+insert into public.orders (id, listing_id, buyer_id, seller_id, seller_bottle_unit_id, delivery_mode, prezzo_cents,
+  prezzo_unitario_cents, venditore_classe, idempotency_key, reservation_expires_at, condizione_dichiarata)
+select '20000000-0000-4000-8000-0000000000a2', '20000000-0000-4000-8000-0000000000e1', pg_temp.f('b')::uuid,
+  pg_temp.f('a')::uuid, pg_temp.f('bott')::uuid, (enum_range(null::public.delivery_mode))[1], 4600, 4600,
+  (enum_range(null::public.classe_venditore))[1], 'wi020-ordine-di-prova-0001', now() + interval '1 hour', 'Buono';
+set local session_replication_role = origin;
+insert into public.wine_price_observations (wine_id, formato, tipo, fonte, prezzo_cents, observed_at, origine_ref)
+values (pg_temp.f('pw')::uuid, '0,75 L', 'vendita', 'vinea_interno', 4600, now(), '20000000-0000-4000-8000-0000000000a2');
+update private.prezzi_settings set valutazione_utenti_enabled = true;
+select pg_temp.salva('oss', pg_temp.utente(format('select public.prezzi_vino_osservazioni(%L, ''0,75 L'')::text', pg_temp.f('slug'))));
+update private.prezzi_settings set valutazione_utenti_enabled = false;
+select pg_temp.rec(50, 'l''osservazione eredita la dichiarazione dal fatto che la origina, non dal valore fornito; senza dichiarazione resta nulla; la vista pubblica non cambia',
+  (select condizione = 'Ottimo' from public.wine_price_observations where prezzo_cents = 4900)
+  and (select condizione is null from public.wine_price_observations where prezzo_cents = 4500)
+  -- la porta utente: righe come prima (senza condizione) e, a parte, i soli conteggi delle vendite
+  and jsonb_path_query_array(pg_temp.dati('oss'), '$.osservazioni[*].condizione') <@ '[null]'::jsonb
+  and (select condizione = 'Buono' from public.wine_price_observations where prezzo_cents = 4600)
+  and pg_temp.dati('oss') -> 'condizioniVendite' = '{"Buono":1,"non_dichiarata":1}'::jsonb
+  and not has_function_privilege('authenticated', 'private.prezzi_condizioni_vendite(uuid, integer)', 'EXECUTE')
+  and not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'wine_price_history' and column_name = 'condizione')
+  and position('origine' in pg_temp.f('oss')) = 0, pg_temp.f('oss'));
 
 select id, descrizione, passed, detail from esiti order by id;
 
