@@ -82,13 +82,17 @@ Aprire soltanto ciò che serve al task:
   gate firme causale. Il recupero delle prenotazioni effimere è in WI-018.
   Il recovery degli orfani già pubblicati in assenza di traffico e la
   pulizia schedulata a lotti dei temporanei AI restano in WI-019.
-  L'efficienza della prenotazione economica resta in WI-020.
+  L'efficienza della prenotazione economica è trattata in WI-020.
 
-  **WI-019** è costruita sul ramo `claude/wi-019-autonomous-ops`, impilata su WI-018, non mergiata e spenta:
-  stato, fonti collegate e non collegate, limiti e accensione in
-  [`COMPANY_BRAIN.md`](../docs/COMPANY_BRAIN.md) §10.
+  **WI-018 e WI-019 sono rilasciate** (30 novembre 2026: #333 `5e4aad5`, ledger 159; #334 `17454b2`, ledger 160),
+  con tutte le attivazioni spente. WI-019 non è operativa: host, fonti, canale, scheduler e osservatore indipendente
+  mancano; stato e accensione in [`COMPANY_BRAIN.md`](../docs/COMPANY_BRAIN.md) §10.
 
-  **Rischi residui da conservare (29 novembre 2026).** Nessuno blocca lo sviluppo; ognuno precede la propria
+  **WI-020** è costruita sul ramo `claude/wi-020-intelligence`, senza PR (la sua Preview richiede una nuova
+  autorizzazione di spesa): collegamenti, dimostrazione riproducibile, review, limiti, gate e collaudo consolidato in
+  [`WI_020_COLLEGAMENTI.md`](../docs/wine-intelligence/WI_020_COLLEGAMENTI.md).
+
+  **Rischi residui da conservare (29 e 30 novembre 2026).** Nessuno blocca lo sviluppo; ognuno precede la propria
   attivazione o va chiuso in un blocco dedicato.
   - Pagamenti: verificare il limite PostgREST sulle RPC chiamate con la chiave di servizio (l'esenzione WI-018
     copre solo i media). Non misurato sulle RPC di pagamento.
@@ -101,11 +105,17 @@ Aprire soltanto ciò che serve al task:
     impegni incerti chiusi solo con attestazione dell'operatore; non dimostrati il lock di un profilo oltre 2 s e
     la saturazione dei posti di decodifica con più account.
 
-  **Ingresso per WI-020 Intelligence Completion (da non avviare senza mandato).** Restano: fonti autorizzate per
-  Wine Research con provenienza; autenticità fotografica (nessuna immagine reale oggi); valutazione e comparabili
-  (spenta, finalità da approvare); gateway AI ed efficienza economica delle prenotazioni conservative; integrazione
-  con catalogo, marketplace, Cantina e Sommelier. Restano gate separati F-06, F-08, Legacy AI (attestare il runtime
-  e l'assenza di accesso diretto al fornitore), promozione LWIN, popolamento privato e ogni attivazione.
+  - WI-020: foto reali spente nel codice (diritti, procedura umana, decisione legale, conservazione, taratura);
+    runtime ospitato dell'OCR non predisposto; nessuna fonte di ricerca reale; limite AI sull'input volutamente
+    prudente; valutazione prezzi spenta e senza condizioni della bottiglia; attribuzione per singolo dato da
+    valutare. La chiave server in Netlify è definita in tutti i contesti: da restringere a Production.
+
+  **Prossimo passo: collaudo consolidato della Wine Intelligence** (`WI_020_COLLEGAMENTI.md` §10). Restano gate
+  separati F-06, F-08, Legacy AI (attestare il runtime e l'assenza di accesso diretto al fornitore), promozione LWIN,
+  popolamento privato e ogni attivazione.
+
+  [SUPERSEDED il 30 novembre 2026: WI-018 e WI-019 rilasciate, WI-020 costruita] I tre punti seguenti erano il
+  passaggio di consegne precedente.
 
   1. Per il rilascio WI-018, verificare la transizione dei client cached, concordare le soglie Storage e stimare il rischio residuo delle proiezioni pubbliche origine. Configurazione Turnstile e attivazione restano gate distinti.
   2. Rivedere il delta delle prove concorrenti di ricerca e Brain. Misurare l'efficienza economica della prenotazione AI conservativa. Verificare la pulizia dei temporanei AI a lotti e con lo scheduler. Attestare la disattivazione effettiva del legacy AI e l'assenza di credenziali operative prima di aprire il gateway.

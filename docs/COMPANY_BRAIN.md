@@ -217,15 +217,16 @@ della sua unica chiamata** al fornitore. In Production: `AI_ENABLED` spento (le 
 | Tetti di **spesa** (`spesa_giorno_usd`, `spesa_mese_usd`) | facoltativi per il database, **richiesti dalla procedura di attivazione**; con un tetto impostato serve una tariffa per provider e modello, altrimenti `tariffa_mancante` |
 | Tetto **presso il fornitore** | richiesto dalla procedura: è l'unico che protegge anche da una chiave uscita |
 | **Tariffe** (`private.ai_tariffe`) | inserite solo dal proprietario dal listino del fornitore, con versione e decorrenza; nessuna è nelle migration |
-| **Prenotazione** (`ai_budget_prenota`) | blocca la riga unica di WI-010, quindi due richieste concorrenti non superano un tetto; conta il costo **massimo** (input stimato + `AI_MAX_OUTPUT_TOKENS`) |
+| **Prenotazione** (`ai_budget_prenota`) | blocca la riga unica di WI-010, quindi due richieste concorrenti non superano un tetto; conta il costo **massimo** (intera finestra di input del modello + `AI_MAX_OUTPUT_TOKENS`) |
 | **Consumo stimato** (`costo_stimato`) | token **dichiarati dal fornitore** per la tariffa della prenotazione |
 | **Consuntivo** (`ai_budget_consuntivo`) | chiude una volta sola (`ok`, `guasto_fornitore`, `errore_richiesta`, `interrotta_client`, `formato_non_valido`); senza token resta contato il prenotato |
 | **Effettivo** (`costo_effettivo`) | solo da fattura; **nessuna funzione lo registra ancora** |
 
 **Rischio residuo, da accettare prima di accendere l'AI:**
 
-1. la stima dell'input è un'euristica (circa 3 caratteri per token, più 16): un testo che consuma più token può far
-   superare il tetto della differenza sulle chiamate in volo; dal consuntivo in poi conta il valore dichiarato;
+1. [SUPERSEDED: da WI-016/017 non c'è più la stima euristica] l'input prenotato è l'intera finestra del modello;
+   da WI-020 una chiamata mai inoltrata si consuntiva a zero, ogni altro consumo ignoto occupa il massimo
+   (`wine-intelligence/WI_020_COLLEGAMENTI.md` §5);
 2. la somma della spesa conta **zero** per le chiamate prenotate **senza tariffa**: le tariffe vanno inserite **prima**
    di accendere l'AI, non insieme ai tetti a consumi già iniziati (il cruscotto mostra `chiamate_senza_tariffa_mese`);
 3. costo stimato ≠ fattura: listino cambiato, arrotondamenti, imposte, cambio o addebiti del fornitore non sono noti al
@@ -444,3 +445,11 @@ delta rispetto a `main` è la sola WI-019.
   vuoto), nessun privilegio su tabelle o viste; le porte non sono eseguibili da `anon`, `authenticated`,
   `service_role` o `brain_worker`.
 - Resta voluto che un arresto che interrompe un task consumi un tentativo.
+
+## 11. WI-020: collegamenti della Wine Intelligence
+
+Quando WI-020 è rilasciata, il job `lavoro_catalogo` chiude anche i task di ricerca e autenticità decaduti, il
+Control Center mostra le evidenze degli agenti e Sentinel ha **36** controlli (tre nuovi sui collegamenti e sulle
+evidenze fotografiche). Stato, limiti e gate in
+[`wine-intelligence/WI_020_COLLEGAMENTI.md`](wine-intelligence/WI_020_COLLEGAMENTI.md). Nessun agente o job si
+accende con WI-020.
