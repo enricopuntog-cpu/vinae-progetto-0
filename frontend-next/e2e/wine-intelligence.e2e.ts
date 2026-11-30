@@ -217,7 +217,7 @@ test.describe.serial("WI-020 · Wine Intelligence collegata @smoke @cross", () =
     // blocca, e la sospensione senza fine lasciava il canvas nero (nessuno scaffale, nessuna bottiglia).
     const richiesteEsterne: string[] = [];
     contesto.on("request", (r) => {
-      if (r.url().includes("cdn.jsdelivr.net")) richiesteEsterne.push(r.url());
+      if (new URL(r.url()).hostname === "cdn.jsdelivr.net") richiesteEsterne.push(r.url());
     });
     // il solo avviso di WebGL della macchina di prova resta ammesso: nessun errore di pagina
     diagnostica.ammetti("GL Driver Message");
