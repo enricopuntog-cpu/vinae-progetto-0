@@ -114,7 +114,11 @@ Aprire soltanto ciò che serve al task:
     (preesistente). La chiave server in Netlify va ristretta a Production: il comando `ignore` è solo difesa in
     profondità.
 
-  **Prossimo passo: collaudo consolidato della Wine Intelligence** (`WI_020_COLLEGAMENTI.md` §11). Restano gate
+  **Collaudo consolidato eseguito il 30 novembre 2026**
+  ([`WI_FINAL_QA_READINESS.md`](../docs/wine-intelligence/WI_FINAL_QA_READINESS.md): percorsi, piano DATA READY e
+  OPERATIONAL READY). Credenziali Production: regola P0 in `CLAUDE.md`, inventario e sostituzione in
+  [`SECRETS_PRODUCTION.md`](../docs/SECRETS_PRODUCTION.md). Lezione durevole: una prova che ammette «un solo errore
+  preesistente» può coprire un difetto di Production (la Cantina 3D era nera). Restano gate
   separati F-06, F-08, Legacy AI (attestare il runtime e l'assenza di accesso diretto al fornitore), promozione LWIN,
   popolamento privato e ogni attivazione.
 

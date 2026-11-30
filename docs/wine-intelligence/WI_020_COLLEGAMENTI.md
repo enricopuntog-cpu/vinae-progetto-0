@@ -226,6 +226,10 @@ osservatore indipendente, canali (issue #322), chiave Netlify (§8).
 
 ## 11. Collaudo consolidato (handoff)
 
+**Eseguito il 30 novembre 2026:** `WI_FINAL_QA_READINESS.md`. Corregge il §10 (la Cantina 3D nera era un difetto, ora
+risolto, anche in Production; WebKit eseguito) e il §5 (le pagine lette non dichiarano gratuito il conteggio dei
+token). Quanto segue resta come verbale.
+
 1. Eseguire la dimostrazione dalla corsa CI e leggerne l'artefatto; guardare gli screenshot della suite browser.
 2. Collaudare la Production a interruttori spenti: filtri annata e formato, «Apri annuncio» in Cantina 3D,
    dichiarazione della condizione nel wizard.
