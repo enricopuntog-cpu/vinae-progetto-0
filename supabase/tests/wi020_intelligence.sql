@@ -647,6 +647,31 @@ select pg_temp.rec(50, 'l''osservazione eredita la dichiarazione dal fatto che l
   and not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'wine_price_history' and column_name = 'condizione')
   and position('origine' in pg_temp.f('oss')) = 0, pg_temp.f('oss'));
 
+-- ---------------------------------------------------------------------------------------------
+-- G. Il limite del lotto della pulizia vale anche col piano peggiore (migration 20261207100000)
+-- ---------------------------------------------------------------------------------------------
+delete from private.ai_porte;
+delete from private.ai_segnalazioni;
+delete from private.media_pubblici_upload where stato in ('riservato', 'in_validazione', 'scaduto');
+insert into private.ai_porte (scope, soggetto, impronta, aperta_il, scade_il)
+select (select scope from private.ai_funzioni order by scope limit 1), repeat('a', 32), 'impronta-wi020-lotto-' || n,
+       clock_timestamp() - interval '49 hours', clock_timestamp()
+  from generate_series(1, 5) n;
+insert into private.ai_segnalazioni (scope, soggetto, tipo, registrata_il)
+select (select scope from private.ai_funzioni order by scope limit 1), repeat('a', 32), 'richiesta_ripetuta',
+       clock_timestamp() - interval '49 hours' from generate_series(1, 5);
+-- il piano a ciclo annidato è quello che rieseguiva la sottoquery con il limite
+set local enable_hashjoin = off;
+set local enable_mergejoin = off;
+set local enable_hashagg = off;
+set local enable_sort = off;
+set local enable_material = off;
+select pg_temp.salva('l1', brain.pulizia_temporanei(2, 1)::text);
+select pg_temp.rec(52, 'un giro con lotto 2 toglie esattamente 2 righe per tabella anche col ciclo annidato; le altre restano per i giri successivi',
+  pg_temp.f('l1')::jsonb @> '{"porte_ai_rimosse":2,"segnali_ai_rimossi":2,"lotto":2}'
+  and (select count(*) from private.ai_porte) = 3 and (select count(*) from private.ai_segnalazioni) = 3
+  and not has_function_privilege('service_role', 'brain.pulizia_temporanei(integer, integer)', 'EXECUTE'), pg_temp.f('l1'));
+
 select id, descrizione, passed, detail from esiti order by id;
 
 rollback;
