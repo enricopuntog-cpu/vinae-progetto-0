@@ -1,10 +1,12 @@
-// WI-008 — la scheda autonoma di un vino del catalogo, anche senza annunci. Mostra solo ciò che la fonte fornisce e
-// dichiara il resto come mancante: nessuna foto, prezzo, annata o recensione. Non riusa `WineIntelligenceCard` di
-// proposito: quella parte da un vino Vinea e completa con valori generici «stimati», che qui sarebbero inventati.
-// Nessun annuncio viene accostato per somiglianza di nome: servirebbe un collegamento canonico, oggi inesistente.
+// WI-008 — la scheda autonoma di un vino del catalogo, anche senza annunci. Mostra solo ciò che la fonte fornisce e i
+// dati documentati approvati (WI-020), e dichiara il resto come mancante: nessuna foto, valutazione o recensione. Non
+// riusa `WineIntelligenceCard` di proposito: quella parte da un vino Vinea e completa con valori «stimati».
+// Gli annunci compaiono solo se un collegamento canonico rivisto li lega a questa scheda: mai per somiglianza di nome.
 
 import Link from "next/link";
 import { ChiediAlSommelier } from "@/components/vinea/ChiediAlSommelier";
+import { DatiDocumentatiElenco } from "@/components/vinea/DatiDocumentati";
+import { formatEUR } from "@/lib/format";
 import { contestoRicercaDaCandidato } from "@/lib/phase10/sommelier-contesto-ui";
 import type { SchedaCanonica } from "@/lib/wine-intelligence/scheda-canonica";
 
@@ -27,11 +29,12 @@ export function SchedaVinoCatalogo({ scheda, codiceRichiesto }: { scheda: Scheda
     { etichetta: "Tipologia (come nella fonte)", valore: scheda.tipo },
     { etichetta: "Colore (come nella fonte)", valore: scheda.colore },
   ];
+  const documentati = new Set(scheda.datiDocumentati.map((d) => d.attributo));
   const mancanti = [
     ...campi.filter((c) => !c.valore).map((c) => c.etichetta),
-    "Annata",
+    ...(scheda.annate.length ? [] : ["Annata"]),
     "Formato",
-    "Vitigni",
+    ...(documentati.has("grapes") ? [] : ["Vitigni"]),
     "Prezzo",
     "Fotografie",
     "Note e recensioni",
@@ -71,6 +74,15 @@ export function SchedaVinoCatalogo({ scheda, codiceRichiesto }: { scheda: Scheda
           ))}
       </dl>
 
+      {scheda.annate.length ? (
+        <p className="text-sm" data-testid="scheda-catalogo-annate">
+          <span className="text-[11px] text-muted-foreground">Annate note: </span>
+          {scheda.annate.map((a) => a ?? "senza annata").join(", ")}
+        </p>
+      ) : null}
+
+      <DatiDocumentatiElenco dati={scheda.datiDocumentati} />
+
       <section className="text-xs text-muted-foreground" data-testid="scheda-catalogo-mancanti">
         <h2 className="font-semibold text-antracite">Informazioni non disponibili</h2>
         <p>{mancanti.join(", ")}.</p>
@@ -78,13 +90,29 @@ export function SchedaVinoCatalogo({ scheda, codiceRichiesto }: { scheda: Scheda
 
       <section className="text-xs text-muted-foreground" data-testid="scheda-catalogo-annunci">
         <h2 className="font-semibold text-antracite">Annunci</h2>
-        <p>
-          Nessun annuncio è collegato a questa scheda. Un nome uguale non basta a collegarlo.{" "}
-          <Link href="/esplora" className="underline">
-            Vai al mercato
-          </Link>
-          .
-        </p>
+        {scheda.annunci.length ? (
+          <>
+            <ul className="mt-1 space-y-1 text-sm text-antracite">
+              {scheda.annunci.map((a) => (
+                <li key={a.slug}>
+                  <Link href={`/annuncio/${a.slug}`} className="underline">
+                    {[a.annata ?? "senza annata", a.formato].filter(Boolean).join(" · ")} — prezzo richiesto{" "}
+                    {formatEUR(a.prezzoCents / 100)}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+            <p>È il prezzo chiesto dal venditore, non una valutazione del vino.</p>
+          </>
+        ) : (
+          <p>
+            Nessun annuncio è collegato a questa scheda. Un nome uguale non basta a collegarlo.{" "}
+            <Link href="/esplora" className="underline">
+              Vai al mercato
+            </Link>
+            .
+          </p>
+        )}
       </section>
 
       {domanda ? (

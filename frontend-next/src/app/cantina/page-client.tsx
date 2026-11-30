@@ -33,6 +33,7 @@ import { NotaPersonaleDialog } from "@/components/vinea/NotaPersonaleDialog";
 import { SelezioneCatalogoVino } from "@/components/vinea/SelezioneCatalogoVino";
 import { useSelezioniCatalogo } from "@/hooks/useSelezioniCatalogo";
 import { StimaPrezzoVino, useStimaDisponibile } from "@/components/vinea/StimaPrezzoVino";
+import { VinoCollegato } from "@/components/vinea/VinoCollegato";
 import { PropostaCatalogoVino } from "@/components/vinea/PropostaCatalogoVino";
 import { ProposteInviate } from "@/components/vinea/ProposteInviate";
 import { RichiestaVerificaBottiglia } from "@/components/vinea/RichiestaVerificaBottiglia";
@@ -1290,6 +1291,9 @@ function BottiglieView({
                   formato: w.formato,
                 }}
               />
+            ) : null}
+            {w.wineSlug ? (
+              <VinoCollegato client={catalogo.client} wineSlug={w.wineSlug} disponibile={catalogo.stato.disponibile} />
             ) : null}
             {w.wineSlug ? (
               <StimaPrezzoVino

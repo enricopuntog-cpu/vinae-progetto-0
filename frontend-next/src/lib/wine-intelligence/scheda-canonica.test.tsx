@@ -30,6 +30,11 @@ const RIGA = {
   attribuzione: "Contiene dati LWIN (Liv-ex), CC BY 4.0",
 };
 
+/** La forma di `vini_canonici_scheda`: identità, dati documentati e annunci collegati. */
+const busta = (vino: object, extra: Record<string, unknown> = {}) => ({
+  vino, annate: [], dati_documentati: [], annunci: [], ...extra,
+});
+
 const finto = (risposta: { data?: unknown; error?: unknown } | "lancia", utente: string | null = "u1") => {
   const chiamate: { nome: string; args: unknown }[] = [];
   const client = {
@@ -51,23 +56,21 @@ describe("leggiSchedaCanonica", () => {
   });
 
   it("legge per solo codice dalla porta della ricerca canonica", async () => {
-    const { client, chiamate } = finto({ data: [RIGA] });
+    const { client, chiamate } = finto({ data: busta(RIGA) });
     const esito = await leggiSchedaCanonica(client, "1010003");
     expect(esito.stato).toBe("trovata");
-    expect(chiamate).toEqual([
-      { nome: "vini_canonici_cerca", args: { p_produttore: "", p_nome: "", p_limite: 1, p_codice: "1010003" } },
-    ]);
+    expect(chiamate).toEqual([{ nome: "vini_canonici_scheda", args: { p_codice: "1010003" } }]);
   });
 
   it("codice malformato, catalogo spento o codice assente: assente, senza distinguere", async () => {
-    const { client, chiamate } = finto({ data: [] });
+    const { client, chiamate } = finto({ data: null });
     expect(await leggiSchedaCanonica(client, "../x")).toEqual({ stato: "assente" });
     expect(chiamate).toHaveLength(0);
     expect(await leggiSchedaCanonica(client, "1010003")).toEqual({ stato: "assente" });
   });
 
-  it("una riga che non è stata trovata PER CODICE non diventa la scheda richiesta", async () => {
-    const { client } = finto({ data: [{ ...RIGA, livello: "testo" }] });
+  it("una risposta senza identità del vino non diventa una scheda (il filtro per codice è nel database)", async () => {
+    const { client } = finto({ data: { annate: [], dati_documentati: [], annunci: [] } });
     expect(await leggiSchedaCanonica(client, "1010003")).toEqual({ stato: "assente" });
   });
 
@@ -80,7 +83,7 @@ describe("leggiSchedaCanonica", () => {
 
 describe("SchedaVinoCatalogo", () => {
   const monta = async (richiesto = "1010003") => {
-    const esito = await leggiSchedaCanonica(finto({ data: [RIGA] }).client, richiesto);
+    const esito = await leggiSchedaCanonica(finto({ data: busta(RIGA) }).client, richiesto);
     if (esito.stato !== "trovata") throw new Error("fixture");
     return render(<SchedaVinoCatalogo scheda={esito.scheda} codiceRichiesto={richiesto} />);
   };
@@ -104,6 +107,39 @@ describe("SchedaVinoCatalogo", () => {
     expect(screen.getByTestId("scheda-catalogo-annunci").textContent).toContain("Nessun annuncio è collegato");
   });
 
+  it("WI-020: mostra dati approvati con fonte, annate e annunci collegati, scartando forme non ammesse", async () => {
+    const esito = await leggiSchedaCanonica(finto({ data: busta(RIGA, {
+      annate: [{ anno: 2019, non_millesimato: false }, { anno: null, non_millesimato: true }],
+      dati_documentati: [
+        { attributo: "grapes", valore: ["Nebbiolo"], fonte: "Consorzio di prova", annata: null },
+        { attributo: "drinking_window", valore: { from: 2027, to: 2040 }, fonte: "Consorzio di prova", annata: 2019 },
+        { attributo: "prezzo_stimato", valore: 999, fonte: "Consorzio di prova" },
+        { attributo: "alcohol_pct", valore: 14, fonte: "" },
+        { attributo: "tasting_notes", valore: { testo: "forma ignota" }, fonte: "Consorzio di prova" },
+      ],
+      annunci: [
+        { slug: "barolo-2019", prezzo_cents: 4800, annata: 2019, formato: "0,75 L" },
+        { slug: "../admin", prezzo_cents: 1, annata: 2019 },
+      ],
+    }) }).client, "1010003");
+    if (esito.stato !== "trovata") throw new Error(esito.stato);
+    expect(esito.scheda.datiDocumentati.map((d) => [d.attributo, d.valore])).toEqual([
+      ["grapes", "Nebbiolo"], ["drinking_window", "2027–2040"],
+    ]);
+    const { container } = render(<SchedaVinoCatalogo scheda={esito.scheda} codiceRichiesto="1010003" />);
+    expect(screen.getByTestId("scheda-catalogo-annate").textContent).toContain("2019, senza annata");
+    const dati = screen.getByTestId("dati-documentati").textContent ?? "";
+    for (const t of ["Vitigni", "Nebbiolo", "Consorzio di prova", "2027–2040"]) expect(dati).toContain(t);
+    const mancanti = screen.getByTestId("scheda-catalogo-mancanti").textContent ?? "";
+    expect(mancanti).not.toContain("Vitigni");
+    expect(mancanti).not.toContain("Annata");
+    expect(mancanti).toContain("Prezzo");
+    const annunci = screen.getByTestId("scheda-catalogo-annunci");
+    expect(annunci.querySelector('a[href="/annuncio/barolo-2019"]')?.textContent).toContain("prezzo richiesto");
+    expect(container.innerHTML).not.toContain("../admin");
+    expect(container.textContent).not.toContain("999");
+  });
+
   it("un codice Combined dichiara di essere stato risolto sulla scheda di destinazione", async () => {
     await monta("1010099");
     expect(screen.getByTestId("scheda-catalogo-risolto").textContent).toContain("1010099");
@@ -116,9 +152,9 @@ describe("WI-011 — scheda di un vino senza LWIN", () => {
     attribuzione: "Scheda del catalogo Vinea, verificata da un curatore." };
 
   it("si apre per UUID e non dichiara alcun codice LWIN", async () => {
-    const { client, chiamate } = finto({ data: [NATIVA] });
+    const { client, chiamate } = finto({ data: busta(NATIVA) });
     const esito = await leggiSchedaCanonica(client, UUID);
-    expect(chiamate).toEqual([{ nome: "vini_canonici_cerca", args: { p_produttore: "", p_nome: "", p_limite: 1, p_codice: UUID } }]);
+    expect(chiamate).toEqual([{ nome: "vini_canonici_scheda", args: { p_codice: UUID } }]);
     if (esito.stato !== "trovata") throw new Error(esito.stato);
     expect(esito.scheda.lwin7).toBeNull();
     expect(esito.scheda.codice).toBe(UUID);
@@ -130,7 +166,7 @@ describe("WI-011 — scheda di un vino senza LWIN", () => {
 
   it("un UUID confluito in un altro vino lo dichiara", async () => {
     const altro = "11000000-0000-4000-8000-0000000000ff";
-    const esito = await leggiSchedaCanonica(finto({ data: [NATIVA] }).client, altro);
+    const esito = await leggiSchedaCanonica(finto({ data: busta(NATIVA) }).client, altro);
     if (esito.stato !== "trovata") throw new Error(esito.stato);
     render(<SchedaVinoCatalogo scheda={esito.scheda} codiceRichiesto={altro} />);
     expect(screen.getByTestId("scheda-catalogo-risolto").textContent).toContain(altro);

@@ -3,6 +3,9 @@ import { SECURITY_HEADERS } from "./src/lib/security-headers";
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // Il worker di tesseract.js carica file dal disco: non va impacchettato. Core WASM e dati di lingua non entrano nel
+  // bundle di produzione: l'analisi lato server delle foto è spenta e il suo runtime ospitato resta un gate operativo.
+  serverExternalPackages: ["tesseract.js"],
   // Solo il vecchio host pubblico: le anteprime conservano il proprio URL.
   redirects: async () => [{
     source: "/:path*",
