@@ -1,0 +1,49 @@
+name: Container sito
+
+# INFRA-01: costruisce l'immagine destinata a Railway e la collauda in esecuzione
+# (.github/scripts/container-smoke.mjs): utente non root, confine dei segreti, OCR
+# offline, header e redirect, interruttori spenti, SIGTERM e riavvio. Solo valori
+# sintetici: nessun secret, nessun ambiente, nessun deploy e nessun registro.
+#
+# Non e un check richiesto dal ruleset `main-protection`.
+
+on:
+  pull_request:
+    paths:
+      - "frontend-next/**"
+      - ".github/scripts/container-smoke.mjs"
+      - ".github/workflows/container.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "frontend-next/**"
+      - ".github/scripts/container-smoke.mjs"
+      - ".github/workflows/container.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: container-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  immagine:
+    name: Container sito - build e collaudo
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "22"
+
+      - name: Build and verify the image
+        run: node .github/scripts/container-smoke.mjs

@@ -1,0 +1,26 @@
+# Fuori dal contesto di build: segreti locali, artefatti e prove. `.env*` esce TUTTO (anche l'esempio): i valori
+# arrivano solo dalle variabili dichiarate nel Dockerfile o dal runtime.
+.env*
+**/.env*
+*.pem
+**/*.pem
+
+node_modules
+.next
+out
+build
+coverage
+*.tsbuildinfo
+next-env.d.ts
+
+# rigenerato da `scripts/copia-asset-ocr.mjs` durante la build
+public/ocr
+
+# Prove e banchi: non servono al sito. Alcune importano file fuori da questo contesto (supabase/functions), quindi
+# senza escluderle il controllo dei tipi di `next build` fallirebbe. La CI continua a controllarle tutte.
+e2e
+playwright*.config.ts
+scripts/e2e-*
+**/*.test.ts
+**/*.test.tsx
+**/*.stack.ts

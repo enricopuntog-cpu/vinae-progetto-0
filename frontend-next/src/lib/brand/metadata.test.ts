@@ -152,7 +152,9 @@ describe("anteprima social", () => {
 
   it("il layout radice dichiara icone e anteprima Vinea senza toccare metadataBase e robots", () => {
     const layout = leggi("src/app/layout.tsx").toString("utf8");
-    expect(layout).toContain('metadataBase: new URL(process.env.URL ?? "http://localhost:3000")');
+    expect(layout).toContain(
+      'metadataBase: new URL(process.env.URL || process.env.AUTH_REDIRECT_ORIGIN || "http://localhost:3000")',
+    );
     expect(layout).toContain("icons: VINEA_ICONS");
     expect(layout).toContain('...anteprimaSocialVinea({ title: VINEA_SITE_NAME, description: DESCRIZIONE, path: "/" })');
     expect(layout).toMatch(/robots: \{\s+index: false,\s+follow: false,/);
