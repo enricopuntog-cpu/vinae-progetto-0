@@ -191,9 +191,12 @@ test.describe.serial("WI-020 · Wine Intelligence collegata @smoke @cross", () =
     expect(ambiente.ok, `ambiente: HTTP ${ambiente.status}`).toBe(true);
     const modulo = leggiDalDatabase(
       `select m.id from public.cellar_modules m join public.cellar_environments e on e.id = m.environment_id where e.nome = 'Cantina ${corsa}';`);
-    const posta = await rpc("cellar_posiziona",
-      { p_bottle_unit_id: collegata.bottleUnitIds[1], p_module_id: modulo, p_riga: 0, p_colonna: 0 }, venditore);
-    expect(posta.ok, `posizione: HTTP ${posta.status}`).toBe(true);
+    // si collocano ENTRAMBE le unità: la ricerca mostra un risultato per bottiglia e il loro ordine non è garantito
+    for (const [colonna, unita] of collegata.bottleUnitIds.entries()) {
+      const posta = await rpc("cellar_posiziona",
+        { p_bottle_unit_id: unita, p_module_id: modulo, p_riga: 0, p_colonna: colonna }, venditore);
+      expect(posta.ok, `posizione: HTTP ${posta.status}`).toBe(true);
+    }
     // prima di ricaricare: una lettura in volo annullata dalla navigazione risulterebbe un errore di pagina
     await page.waitForLoadState("networkidle");
     await page.reload();
@@ -202,7 +205,16 @@ test.describe.serial("WI-020 · Wine Intelligence collegata @smoke @cross", () =
     // un CDN che la CSP di Vinea blocca. Si ammette solo questo, e sotto si prova che ogni errore di pagina viene da lì.
     const erroriDiPagina: string[] = [];
     page.on("pageerror", (e) => erroriDiPagina.push(e.stack ?? e.message));
-    diagnostica.ammetti("WebGL", "THREE.", "[venditore] Failed to fetch", "cdn.jsdelivr.net", "unicode-font-resolver");
+    // l'ammissione di WebKit vale solo per ciò che nasce in un worker `blob:`: l'origine si controlla sotto
+    const caricamentiFalliti: string[] = [];
+    page.on("console", (m) => {
+      if (m.type() === "error" && m.text().includes("Load failed")) caricamentiFalliti.push(m.location().url);
+    });
+    // lo stesso errore, come lo scrive ciascun motore: Chromium come errore di pagina, WebKit in console dal worker `blob:`
+    diagnostica.ammetti("WebGL", "THREE.", "[venditore] Failed to fetch", "cdn.jsdelivr.net", "unicode-font-resolver",
+      "[venditore] Unhandled Promise Rejection: TypeError: Load failed",
+      // solo Report-Only (non blocca nulla): i worker `blob:` della stessa libreria del testo 3D
+      "[venditore] [Report Only] Refused to load blob:");
     await page.getByTestId("cantina-view-3d").click();
     await page.getByPlaceholder("Produttore, vino, annata…").fill(NOME_COLLEGATO);
     await page.getByRole("button").filter({ hasText: NOME_COLLEGATO }).first().click();
@@ -214,6 +226,7 @@ test.describe.serial("WI-020 · Wine Intelligence collegata @smoke @cross", () =
     await expect(pannello.getByTestId("vino-collegato")).toContainText(DATO);
     await istantanea(page, info, "07-cantina-3d-bottiglia-selezionata");
     expect(erroriDiPagina.filter((e) => !e.includes("getFontsForString")), "errori di pagina oltre al font della scena").toEqual([]);
+    expect(caricamentiFalliti.filter((u) => !u.startsWith("blob:")), "caricamenti falliti fuori dal worker del font").toEqual([]);
     await contesto.close();
   });
 
