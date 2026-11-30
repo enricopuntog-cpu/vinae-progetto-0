@@ -294,9 +294,12 @@ const leggiContesto = async (supabase: any, userId: string, richiesta: Richiesta
       const testoDati = serializzaSchedaDocumentata(
         costruisciSchedaDocumentata({ dati_documentati: collegata.data?.dati_documentati }),
       );
-      if (testoDati) blocco += `
+      // un recapito dentro un dato del catalogo farebbe rifiutare l'intera richiesta: si lascia fuori solo il blocco
+      if (testoDati && rilevaDatiSensibili(testoDati) === null) {
+        blocco += `
 Dati documentati dal catalogo per questo vino (collegamento verificato):
 ${testoDati}`;
+      }
     }
     return { ok: true, blocco };
   }

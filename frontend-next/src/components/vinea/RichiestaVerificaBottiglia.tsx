@@ -69,7 +69,8 @@ export function RichiestaVerificaBottiglia({
       </Button>
     );
   }
-  if (pratica && pratica.stato !== "chiusa") {
+  // una pratica chiusa con la foto ancora consensata resta mostrata: da lì si ritira
+  if (pratica && (pratica.stato !== "chiusa" || pratica.foto)) {
     return <VerificaBottigliaStato client={client} bottleUnitId={bottleUnitId} pratica={pratica} onCambio={() => void rileggi()} />;
   }
   if (esito) {

@@ -1,5 +1,5 @@
 // WI-014 — fondamenta della valutazione economica. Modulo PURO: niente database, rete, orologio implicito o AI.
-// Nessuna attivazione: nessuna pagina lo usa.
+// La stima raggiunge le pagine solo se il database l'accende (spenta per difetto).
 //
 // Regole non negoziabili:
 // - un prezzo RICHIESTO (annuncio) non è una transazione: non entra mai nella stima. Il riferimento di Cantina D3-A

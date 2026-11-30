@@ -74,6 +74,10 @@ describe("leggiSchedaCanonica", () => {
     expect(await leggiSchedaCanonica(client, "1010003")).toEqual({ stato: "assente" });
   });
 
+  it("porta non ancora distribuita (finestra di rilascio): assente, come a catalogo spento", async () => {
+    expect(await leggiSchedaCanonica(finto({ error: { code: "PGRST202" } }).client, "1010003")).toEqual({ stato: "assente" });
+  });
+
   it("errore o limite superato: non disponibile (mai «non esiste»)", async () => {
     expect(await leggiSchedaCanonica(finto({ error: { code: "PGRST" } }).client, "1010003")).toEqual({ stato: "non_disponibile" });
     expect(await leggiSchedaCanonica(finto("lancia").client, "1010003")).toEqual({ stato: "non_disponibile" });

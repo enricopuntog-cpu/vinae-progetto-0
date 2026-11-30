@@ -37,6 +37,7 @@ import { VinoCollegato } from "@/components/vinea/VinoCollegato";
 import { PropostaCatalogoVino } from "@/components/vinea/PropostaCatalogoVino";
 import { ProposteInviate } from "@/components/vinea/ProposteInviate";
 import { RichiestaVerificaBottiglia } from "@/components/vinea/RichiestaVerificaBottiglia";
+import { ConsensiVerifica } from "@/components/vinea/ConsensiVerifica";
 import { ancoraGruppo } from "@/lib/cantina/consigli";
 import { chiaveVino } from "@/lib/price-intelligence/insights";
 import { AperturaBottiglia } from "@/components/vinea/AperturaBottiglia";
@@ -1415,6 +1416,12 @@ function BottiglieView({
           </div>
         );
       })}
+      {/* indipendente dagli interruttori delle verifiche: un consenso si deve poter ritirare sempre */}
+      {catalogo.client && authUser ? (
+        <div className="col-span-full">
+          <ConsensiVerifica client={catalogo.client} />
+        </div>
+      ) : null}
       {catalogo.client && authUser ? (
         <div className="col-span-full">
           <ProposteInviate client={catalogo.client} utenteId={authUser.userId} />

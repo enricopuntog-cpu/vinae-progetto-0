@@ -7,6 +7,7 @@ apriDom();
 const { cleanup, fireEvent, render, screen, waitFor } = await import("@testing-library/react");
 const { RichiestaVerificaBottiglia } = await import("./RichiestaVerificaBottiglia");
 const { EvidenzaFoto, MESSAGGI_ANALISI } = await import("./azienda-admin/EvidenzaFoto");
+const { ConsensiVerifica } = await import("./ConsensiVerifica");
 
 afterEach(cleanup);
 afterAll(chiudiDom);
@@ -94,6 +95,54 @@ describe("pratica del proprietario", () => {
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Non è stato possibile ritirare"));
     expect(document.body.textContent).not.toContain("SEGRETO");
     expect(screen.getByTestId("verifica-pratica")).toBeDefined();
+  });
+});
+
+describe("il consenso resta sempre raggiungibile (R1)", () => {
+  it("pratica chiusa dal revisore con foto ancora consensata: stato e ritiro, non il modulo", async () => {
+    const b = proprietario({ pratica: { ...PRATICA, stato: "chiusa",
+      foto: { consenso_il: "2026-11-30T10:00:00Z", integra: true, analizzata: true } } });
+    await apri(b.client);
+    await waitFor(() => expect(screen.getByTestId("verifica-pratica")).toBeDefined());
+    expect(screen.queryByTestId("verifica-bottiglia")).toBeNull();
+    expect(screen.getByRole("button", { name: "Ritira la richiesta e il consenso" })).toBeDefined();
+  });
+
+  it("l'elenco dei consensi non dipende dagli interruttori e permette di ritirare ciascuno", async () => {
+    let righe = [
+      { id: "c1", stato: "chiusa", aperta_il: "2026-11-01T10:00:00Z", consenso_foto_il: "2026-11-02T10:00:00Z",
+        produttore: "Produttore Uno", nome: "Rosso", annata: 2019 },
+      { id: "c2", stato: "aperta", aperta_il: "2026-11-03T10:00:00Z", consenso_foto_il: null,
+        produttore: "Produttore Due", nome: "Bianco", annata: null },
+    ];
+    const ritirate: unknown[] = [];
+    const client = { rpc: async (nome: string, args?: { p_richiesta: string }) => {
+      if (nome === "cellar_verifica_autenticita_consensi") return { data: righe, error: null };
+      if (nome === "cellar_verifica_autenticita_ritira") {
+        ritirate.push(args);
+        righe = righe.filter((r) => r.id !== args!.p_richiesta);
+        return { data: "gia_chiusa", error: null };
+      }
+      throw new Error(`inattesa: ${nome}`);
+    } } as unknown as SupabaseClient;
+    render(<ConsensiVerifica client={client} />);
+    await waitFor(() => expect(screen.getByTestId("verifica-consensi")).toBeDefined());
+    const testo = screen.getByTestId("verifica-consensi").textContent ?? "";
+    for (const t of ["Produttore Uno — Rosso 2019", "Produttore Due — Bianco", "con una foto"]) expect(testo).toContain(t);
+    fireEvent.click(screen.getAllByRole("button", { name: "Ritira" })[0]!);
+    await waitFor(() => expect(screen.getByTestId("verifica-consensi").textContent).not.toContain("Produttore Uno"));
+    expect(ritirate).toEqual([{ p_richiesta: "c1" }]);
+  });
+
+  it("senza nulla da ritirare, o con la porta assente, non compare nulla", async () => {
+    for (const risposta of [{ data: [], error: null }, { data: null, error: { code: "PGRST202" } }]) {
+      let letture = 0;
+      const client = { rpc: async () => { letture++; return risposta; } } as unknown as SupabaseClient;
+      const { container, unmount } = render(<ConsensiVerifica client={client} />);
+      await waitFor(() => expect(letture).toBe(1));
+      expect(container.textContent).toBe("");
+      unmount();
+    }
   });
 });
 

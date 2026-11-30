@@ -327,6 +327,9 @@ try {
       && (await analizza(curatore.client)).status === 409);
   const fermo = await eseguiAgente("catalog_manager");
   prova("arresto generale: l'agente non riceve lavoro", !fermo.giri?.some((g) => g.esito === "in_approvazione"), fermo);
+  const consensi = await rpc<{ id: string; consenso_foto_il: string | null }[]>(proprietario.client, "cellar_verifica_autenticita_consensi");
+  prova("anche da fermo il proprietario vede il consenso che ha dato",
+    consensi.length === 1 && consensi[0]!.id === pratica && consensi[0]!.consenso_foto_il !== null, consensi);
   prova("anche da fermo il proprietario può ritirare",
     (await rpc(proprietario.client, "cellar_verifica_autenticita_ritira", { p_richiesta: pratica })) === "ritirata");
   prova("ritiro: evidenze eliminate, consenso revocato, pratica e task chiusi",

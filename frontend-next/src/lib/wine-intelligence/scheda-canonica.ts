@@ -66,6 +66,8 @@ export async function leggiSchedaCanonica(client: SupabaseClient | null, codice:
     const { data: sessione } = await client.auth.getUser();
     if (!sessione.user) return { stato: "accesso" };
     const { data, error } = await client.rpc("vini_canonici_scheda", { p_codice: codice });
+    // porta non ancora distribuita (finestra fra frontend e migration): come a catalogo spento, non un guasto
+    if (error?.code === "PGRST202") return { stato: "assente" };
     if (error) return { stato: "non_disponibile" };
     if (data === null) return { stato: "assente" };
     const risposta = data as Record<string, unknown>;

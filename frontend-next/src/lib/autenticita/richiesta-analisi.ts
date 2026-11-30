@@ -5,7 +5,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { codiceErrore } from "@/lib/errore-per-log";
-import { origineMediaConsentita } from "@/lib/images/ricevi-media-pubblico";
+import { origineMediaConsentita, riceviMediaPubblico } from "@/lib/images/ricevi-media-pubblico";
 import { clientMediaPubblici } from "@/lib/images/media-pubblici-server";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import {
@@ -18,6 +18,7 @@ import {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_CORPO = 200;
+const ATTESA_CORPO_MS = 5_000;
 const BUCKET_FOTO_PRIVATE = "cantina";
 
 export type DipendenzeRichiesta = {
@@ -65,9 +66,11 @@ export async function gestisciRichiestaAnalisi(
   if (!deps.origineConsentita(request)) return risposta(403, { stato: "origine_non_ammessa" });
   let richiestaId: unknown;
   try {
-    const testo = await request.text();
-    if (testo.length > MAX_CORPO) return risposta(400, { stato: "richiesta_non_valida" });
-    const corpo = JSON.parse(testo) as Record<string, unknown>;
+    // lettura a flusso con tetto in byte: un corpo grande si interrompe, prima di sessione e database
+    const ricevuto = await riceviMediaPubblico(
+      request.body, "application/json", MAX_CORPO, null, AbortSignal.timeout(ATTESA_CORPO_MS));
+    if (!ricevuto.file) return risposta(400, { stato: "richiesta_non_valida" });
+    const corpo = JSON.parse(await ricevuto.file.text()) as Record<string, unknown>;
     if (Object.keys(corpo).join() !== "richiestaId") return risposta(400, { stato: "richiesta_non_valida" });
     richiestaId = corpo.richiestaId;
   } catch {
@@ -88,7 +91,12 @@ export async function gestisciRichiestaAnalisi(
     if (occupata) return risposta(429, { stato: "analisi_in_corso" });
     occupata = true;
     try {
-      const r = await deps.analizza(porta.data as FotoDaAnalizzare, servizio);
+      const riferimento = porta.data as Omit<FotoDaAnalizzare, "percorso">;
+      // il percorso comincia con l'identificativo del proprietario: lo legge solo il server, per questa foto
+      const percorso = await servizio.rpc("autenticita_foto_percorso", { p_foto: riferimento.foto_id });
+      if (percorso.error) return risposta(503, { stato: "non_disponibile" });
+      if (typeof percorso.data !== "string") return risposta(409, { stato: "foto_non_disponibile" });
+      const r = await deps.analizza({ ...riferimento, percorso: percorso.data }, servizio);
       if (r.stato === "registrata" || r.stato === "gia_registrata") {
         return risposta(200, { stato: r.stato, sha256: r.sha256, esito: r.esito });
       }

@@ -482,6 +482,17 @@ describe("Sommelier del vino", () => {
     expect(prompt).not.toContain("40000000-0000-4000-8000-000000000002");
   });
 
+  it("WI-020: un dato del catalogo con un recapito resta fuori dal contesto e non blocca il Sommelier", async () => {
+    vinoCollegato = { dati_documentati: [
+      { attributo: "producer_website", valore: "Telefono +39 333 1234567", fonte: "Consorzio di prova", annata: null }] };
+    const r = await chiama({ message: "Che vino è?", contesto: { tipo: "vino", annuncio_id: ANNUNCIO } });
+    expect(r.status).toBe(200);
+    await r.text();
+    expect(chiamateProvider[0]!.prompt).toContain("Monfortino");
+    expect(chiamateProvider[0]!.prompt).not.toContain("333 1234567");
+    expect(chiamateProvider[0]!.prompt).not.toContain("Dati documentati dal catalogo");
+  });
+
   it("WI-020: senza collegamento, o se la porta non risponde, il contesto resta quello di prima e nulla trapela", async () => {
     for (const ko of [false, true]) {
       vinoCollegatoKo = ko;

@@ -144,19 +144,21 @@ select pg_temp.salva('chiusi0', brain.close_obsolete_catalog_tasks('wi020')::tex
 select pg_temp.rec(6, 'con la decisione ancora aperta il task di ricerca resta in coda',
   (select count(*) from brain.tasks where task_type = 'ricerca.verifica' and status = 'in_attesa') = 1);
 select pg_temp.salva('dec', pg_temp.admin(format($q$select public.catalogo_admin_azione('attributo_decidi', '{"id":%s,"decisione":"accepted"}')::text$q$, pg_temp.f('claim'))));
--- un lavoro dipendente ancora aperto trattiene la chiusura del padre
+-- la chiusura per regola soddisfa le dipendenze: il padre si chiude e il lavoro derivato diventa eseguibile
 select pg_temp.salva('tric', (select id::text from brain.tasks where task_type = 'ricerca.verifica'));
 select pg_temp.salva('figlio', brain.enqueue_task('qualita.scansione', 'Figlio di collaudo', 3, '{}'::jsonb, 'wi020:figlio', true, null)::text);
 insert into brain.task_dependencies (task_id, depends_on) values (pg_temp.f('figlio')::uuid, pg_temp.f('tric')::uuid);
 select pg_temp.salva('chiusi1', brain.close_obsolete_catalog_tasks('wi020')::text);
-select pg_temp.rec(7, 'dopo la decisione, un task con un lavoro dipendente aperto non viene annullato',
-  (select status from brain.tasks where id = pg_temp.f('tric')::uuid) = 'in_attesa', pg_temp.f('chiusi1'));
+select pg_temp.rec(7, 'un padre decaduto con un lavoro dipendente si chiude e il dipendente resta eseguibile, non annullato',
+  (select status from brain.tasks where id = pg_temp.f('tric')::uuid) = 'annullato'
+  and brain.dependencies_met(pg_temp.f('figlio')::uuid)
+  and brain.cancel_blocked_tasks() >= 0
+  and (select status from brain.tasks where id = pg_temp.f('figlio')::uuid) = 'in_attesa', pg_temp.f('chiusi1'));
+select pg_temp.rec(8, 'la chiusura per regola lascia esecutore e motivazione',
+  (select status = 'annullato' and decided_by = 'regola:chiusura_consentita' and decision_note = 'La rivendicazione è già stata decisa.'
+     from brain.tasks where id = pg_temp.f('tric')::uuid), pg_temp.f('chiusi1'));
 delete from brain.task_dependencies;
 delete from brain.tasks where id = pg_temp.f('figlio')::uuid;
-select pg_temp.salva('chiusi2', brain.close_obsolete_catalog_tasks('wi020')::text);
-select pg_temp.rec(8, 'senza dipendenti il task decaduto si chiude per regola e lascia la motivazione',
-  (select status = 'annullato' and decided_by = 'regola:chiusura_consentita' and decision_note = 'La rivendicazione è già stata decisa.'
-     from brain.tasks where id = pg_temp.f('tric')::uuid), pg_temp.f('chiusi2'));
 
 select pg_temp.salva('s1', pg_temp.utente(format('select public.vini_canonici_scheda(%L)::text', pg_temp.f('wine'))));
 select pg_temp.salva('sv', pg_temp.servizio(format('select public.vini_canonici_scheda_servizio(%L)::text', pg_temp.f('wine'))));
@@ -352,6 +354,101 @@ select pg_temp.rec(31, 'tabelle nuove chiuse a ogni ruolo client e funzioni inte
        'cellar_verifica_autenticita_mia', 'cellar_verifica_autenticita_ritira', 'azienda_admin_autenticita_foto',
        'autenticita_evidenza_registra') and (has_function_privilege('anon', p.oid, 'execute') or not p.prosecdef
        or not exists (select 1 from unnest(p.proconfig) c where c like 'search_path=%'))));
+
+-- ---------------------------------------------------------------------------------------------
+-- E. Rilievi della review indipendente (migration 20261205100000)
+-- ---------------------------------------------------------------------------------------------
+select pg_temp.salva('rich2', pg_temp.utente(format('select public.cellar_verifica_autenticita_richiedi(%L, array[''annata_non_coerente''], true)', pg_temp.f('bott'))));
+select pg_temp.salva('rid2', (select id::text from private.autenticita_richieste where stato <> 'chiusa' limit 1));
+select pg_temp.salva('y3', pg_temp.utente(format('select public.cellar_verifica_autenticita_foto_allega(%L, %L, true)', pg_temp.f('rid2'), pg_temp.f('p1'))));
+select pg_temp.salva('af2', pg_temp.admin(format('select public.azienda_admin_autenticita_foto(%L)::text', pg_temp.f('rid2'))));
+select pg_temp.salva('fid', pg_temp.dati('af2') ->> 'foto_id');
+
+select pg_temp.rec(32, 'la porta del revisore non consegna percorsi né l''identificativo del proprietario',
+  not (pg_temp.dati('af2') ? 'percorso') and position(pg_temp.f('a') in pg_temp.f('af2')) = 0
+  and pg_temp.servizio(format('select public.autenticita_foto_percorso(%L)', pg_temp.f('fid'))) = 'OK:' || pg_temp.f('p1')
+  and pg_temp.admin(format('select public.autenticita_foto_percorso(%L)', pg_temp.f('fid'))) = '42501'
+  and pg_temp.utente(format('select public.autenticita_foto_percorso(%L)', pg_temp.f('fid'))) = '42501', pg_temp.f('af2'));
+
+set local session_replication_role = replica;
+update public.bottle_units set ceduta_at = now() where id = pg_temp.f('bott')::uuid;
+set local session_replication_role = origin;
+select pg_temp.salva('z1', pg_temp.registra(2048, null, 'collaudo:ceduta'));
+select pg_temp.salva('z2', pg_temp.servizio(format('select coalesce(public.autenticita_foto_percorso(%L), ''nulla'')', pg_temp.f('fid'))));
+set local session_replication_role = replica;
+update public.bottle_units set ceduta_at = null, immagini = array[pg_temp.f('p3')] where id = pg_temp.f('bott')::uuid;
+set local session_replication_role = origin;
+select pg_temp.salva('z3', pg_temp.registra(2048, null, 'collaudo:tolta'));
+set local session_replication_role = replica;
+update public.bottle_units set immagini = array[pg_temp.f('p1'), pg_temp.f('p3')] where id = pg_temp.f('bott')::uuid;
+set local session_replication_role = origin;
+select pg_temp.rec(33, 'bottiglia ceduta o foto tolta dalla bottiglia durante l''analisi: nulla si registra né si scarica',
+  concat_ws(',', pg_temp.f('z1'), pg_temp.f('z2'), pg_temp.f('z3')) = 'OK:non_piu_valida,OK:nulla,OK:non_piu_valida'
+  and (select count(*) from private.autenticita_evidenze) = 0, concat_ws(',', pg_temp.f('z1'), pg_temp.f('z2'), pg_temp.f('z3')));
+
+select pg_temp.rec(34, 'la forma delle evidenze è chiusa anche nel database: chiavi estranee rifiutate',
+  pg_temp.registra(2048, '{"autenticita":"non_determinabile","testo_letto":"Mario Rossi"}', 'collaudo:extra') = '23514');
+select pg_temp.salva('g3', pg_temp.registra(2048, null, 'collaudo:valida'));
+
+-- il revisore chiude la pratica: il consenso sulla foto deve restare raggiungibile e ritirabile
+select pg_temp.salva('chius', pg_temp.admin(format('select public.azienda_admin_autenticita_decidi(%L, ''chiudi'', ''verifica conclusa'')', pg_temp.f('rid2'))));
+update private.autenticita_settings set richieste_enabled = false, foto_enabled = false;
+insert into brain.suspensions (target_type, target_key, reason, suspended_by) values ('globale', 'tutto', 'collaudo', 'wi020');
+select pg_temp.salva('cons', pg_temp.utente('select public.cellar_verifica_autenticita_consensi()::text'));
+select pg_temp.rec(35, 'pratica chiusa, funzioni spente e arresto generale: il consenso resta elencato al solo proprietario',
+  pg_temp.f('g3') = 'OK:registrata'
+  and (pg_temp.dati('cons') -> 0) @> jsonb_build_object('id', pg_temp.f('rid2'), 'stato', 'chiusa', 'produttore', 'Wi020 Produttore')
+  and (pg_temp.dati('cons') -> 0 ->> 'consenso_foto_il') is not null and jsonb_array_length(pg_temp.dati('cons')) = 1
+  and pg_temp.utente('select public.cellar_verifica_autenticita_consensi()::text', 'b') = 'OK:[]'
+  and pg_temp.come('anon', null, 'select public.cellar_verifica_autenticita_consensi()::text') = '42501', pg_temp.f('cons'));
+select pg_temp.salva('rit2', pg_temp.utente(format('select public.cellar_verifica_autenticita_ritira(%L)', pg_temp.f('rid2'))));
+select pg_temp.rec(36, 'ritirando una pratica chiusa si eliminano le evidenze, l''elenco si svuota e la nota del revisore resta',
+  pg_temp.f('rit2') = 'OK:gia_chiusa' and (select count(*) from private.autenticita_evidenze) = 0
+  and pg_temp.utente('select public.cellar_verifica_autenticita_consensi()::text') = 'OK:[]'
+  and (select nota_admin = 'verifica conclusa' from private.autenticita_richieste where id = pg_temp.f('rid2')::uuid), pg_temp.f('rit2'));
+delete from brain.suspensions;
+update private.autenticita_settings set richieste_enabled = true, foto_enabled = true;
+
+-- ritiro con un lavoro derivato dal task di autenticità: il derivato non deve partire
+set local session_replication_role = replica;
+delete from brain.task_dependencies;
+delete from brain.tasks;
+delete from private.rate_limit_buckets;
+set local session_replication_role = origin;
+select pg_temp.salva('rich3', pg_temp.utente(format('select public.cellar_verifica_autenticita_richiedi(%L, array[''annata_non_coerente''], true)', pg_temp.f('bott'))));
+select pg_temp.salva('rid3', (select id::text from private.autenticita_richieste where stato <> 'chiusa' limit 1));
+select pg_temp.salva('padre', (select id::text from brain.tasks where task_type = 'autenticita.verifica'));
+select pg_temp.salva('derivato', brain.enqueue_task('qualita.scansione', 'Derivato di collaudo', 3, '{}'::jsonb, 'wi020:derivato', true, null)::text);
+insert into brain.task_dependencies (task_id, depends_on) values (pg_temp.f('derivato')::uuid, pg_temp.f('padre')::uuid);
+select pg_temp.salva('rit3', pg_temp.utente(format('select public.cellar_verifica_autenticita_ritira(%L)', pg_temp.f('rid3'))));
+select pg_temp.rec(37, 'ritiro: anche i lavori derivati dal task di autenticità sono annullati, per consenso ritirato',
+  pg_temp.f('rit3') = 'OK:ritirata'
+  and (select status = 'annullato' and decided_by = 'regola:consenso_ritirato' from brain.tasks where id = pg_temp.f('derivato')::uuid),
+  pg_temp.f('rit3'));
+
+select pg_temp.salva('senza', brain.enqueue_task('ricerca.verifica', 'Senza riferimento', 3, '{}'::jsonb, 'wi020:senza', true, null)::text);
+select pg_temp.salva('storto', brain.enqueue_task('autenticita.verifica', 'Riferimento storto', 3,
+  '{"richiesta_id":"non-un-uuid"}'::jsonb, 'wi020:storto', true, null)::text);
+select pg_temp.salva('job', pg_temp.prova('select brain.close_obsolete_catalog_tasks(''wi020'')::text'));
+select pg_temp.rec(38, 'task senza riferimento valido: non si chiudono da soli e non rompono il lavoro né Sentinel',
+  pg_temp.f('job') like 'OK:%'
+  and (select count(*) from brain.tasks where id in (pg_temp.f('senza')::uuid, pg_temp.f('storto')::uuid) and status = 'in_attesa') = 2
+  and pg_temp.prova((select query from brain.sentinel_checks() where code = 'verifiche_decise_ancora_aperte')) like 'OK:%'
+  and (select count(*) = 36 and count(distinct code) = 36 from brain.sentinel_checks()), pg_temp.f('job'));
+
+-- produttore confluito: il vino collegato riporta il nome finale, come ricerca e scheda
+update catalog.public_projection_settings set enabled = true;
+select pg_temp.salva('link2', catalog.propose_wine_link(pg_temp.f('pw')::uuid, pg_temp.f('slug'), pg_temp.f('annata')::uuid, 'manual', 'wi020')::text);
+select catalog.review_wine_link(pg_temp.f('link2')::bigint, 'activate', 'wi020');
+set local session_replication_role = replica;
+insert into catalog.producers (id, name, name_key, origin, status, provenance_note)
+values ('20000000-0000-4000-8000-0000000000f1', 'Wi020 Produttore Finale', 'wi020 produttore finale', 'manual', 'active', 'fixture');
+update catalog.producers set status = 'merged', merged_into = '20000000-0000-4000-8000-0000000000f1', merge_id = 1
+ where id = (select producer_id from catalog.wines where id = pg_temp.f('wine')::uuid);
+set local session_replication_role = origin;
+select pg_temp.salva('fuso', pg_temp.utente(format('select public.vino_scheda_collegata(%L)::text', pg_temp.f('pw'))));
+select pg_temp.rec(39, 'produttore confluito: il vino collegato usa il nome finale',
+  pg_temp.dati('fuso') ->> 'produttore' = 'Wi020 Produttore Finale', pg_temp.f('fuso'));
 
 select id, descrizione, passed, detail from esiti order by id;
 

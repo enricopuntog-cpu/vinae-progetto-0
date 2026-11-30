@@ -21,6 +21,36 @@ export type PraticaMia = {
 
 export type FotoBottiglia = { percorso: string; anteprima: string | null };
 
+export type ConsensoVerifica = {
+  id: string;
+  stato: string;
+  apertaIl: string;
+  consensoFotoIl: string | null;
+  produttore: string;
+  nome: string;
+  annata: number | null;
+};
+
+/** Ciò che il proprietario può ancora ritirare; vuoto anche se la porta non risponde. */
+export async function leggiConsensiMiei(client: SupabaseClient): Promise<ConsensoVerifica[]> {
+  try {
+    const { data, error } = await client.rpc("cellar_verifica_autenticita_consensi");
+    if (error || !Array.isArray(data)) return [];
+    return (data as Record<string, unknown>[]).flatMap((r) =>
+      typeof r.id === "string" && typeof r.stato === "string" && typeof r.aperta_il === "string"
+        ? [{
+            id: r.id, stato: r.stato, apertaIl: r.aperta_il,
+            consensoFotoIl: typeof r.consenso_foto_il === "string" ? r.consenso_foto_il : null,
+            produttore: String(r.produttore ?? ""), nome: String(r.nome ?? ""),
+            annata: Number.isInteger(r.annata) ? (r.annata as number) : null,
+          }]
+        : []);
+  } catch (errore) {
+    console.error("[verifica-bottiglia] consensi non letti:", codiceErrore(errore));
+    return [];
+  }
+}
+
 type Esito = { ok: true } | { ok: false; error: string };
 
 /** `undefined` = lettura non riuscita (o porta assente); `null` = nessuna pratica. */
