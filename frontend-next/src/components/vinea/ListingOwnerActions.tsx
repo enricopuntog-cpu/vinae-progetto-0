@@ -5,7 +5,8 @@ import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Pencil, PackageX, Info } from "lucide-react";
-import { firmaUploadFoto } from "@/app/vendi/actions";
+import { eliminaMediaPubblici } from "@/app/vendi/media-actions";
+import { caricaMediaPubblico } from "@/lib/images/carica-media-pubblico";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -126,10 +127,8 @@ export function ListingOwnerActions({ annuncio }: { annuncio: AnnuncioProprietar
 
     const messaggio = "Non è stato possibile eliminare tutti gli upload temporanei.";
     try {
-      const { error } = await client.storage.from(BUCKET_ANNUNCI).remove(percorsi);
-      if (!error) return null;
-
-      console.error("[annuncio] pulizia fotografie di sessione fallita:", codiceErrore(error));
+      const esito = await eliminaMediaPubblici(BUCKET_ANNUNCI, percorsi);
+      if (esito.ok) return null;
       return messaggio;
     } catch (error) {
       console.error("[annuncio] eccezione durante la pulizia fotografie di sessione:", codiceErrore(error));
@@ -152,7 +151,7 @@ export function ListingOwnerActions({ annuncio }: { annuncio: AnnuncioProprietar
     if (puliziaAttivaRef.current) return;
 
     // X, Escape, click esterno e pulsante Annulla arrivano tutti qui. Se un
-    // upload termina mentre si sta chiudendo, il percorso firmato è già nel Set:
+    // upload termina mentre si sta chiudendo, il percorso validato entra nel Set:
     // non entra più nella bozza e viene incluso nella stessa pulizia.
     chiusuraRichiestaRef.current = true;
     puliziaAttivaRef.current = true;
@@ -209,40 +208,19 @@ export function ListingOwnerActions({ annuncio }: { annuncio: AnnuncioProprietar
         return;
       }
 
-      const firma = await firmaUploadFoto(file.type, file.size, "annuncio");
-      if (!firma.ok) {
-        setErroreUpload(firma.error);
-        toast.error(firma.error);
+      const caricata = await caricaMediaPubblico(BUCKET_ANNUNCI, file);
+      if (!caricata.ok) {
+        setErroreUpload(caricata.error);
+        toast.error(caricata.error);
         return;
       }
-      if (firma.data.bucket !== BUCKET_ANNUNCI) {
-        const errore = "Il caricamento non ha restituito la destinazione prevista.";
-        setErroreUpload(errore);
-        toast.error(errore);
-        return;
-      }
-
-      // Il percorso arriva dal signer autenticato, mai dal file o dalla UI. Si
-      // registra prima dell'upload: anche un errore di rete dall'esito incerto
-      // verrà compensato quando la bozza si chiude o viene salvata.
-      percorsiSessioneRef.current.add(firma.data.percorso);
-      const { error } = await client.storage
-        .from(BUCKET_ANNUNCI)
-        .uploadToSignedUrl(firma.data.percorso, firma.data.token, file);
-
-      if (error) {
-        console.error("[annuncio] upload fotografia fallito:", codiceErrore(error));
-        const messaggio = "Caricamento non riuscito. Riprova.";
-        setErroreUpload(messaggio);
-        toast.error(messaggio);
-        return;
-      }
+      percorsiSessioneRef.current.add(caricata.data);
 
       if (chiusuraRichiestaRef.current) return;
 
       applica({
-        chiave: `sessione:${firma.data.percorso}`,
-        percorso: firma.data.percorso,
+        chiave: `sessione:${caricata.data}`,
+        percorso: caricata.data,
         anteprima: URL.createObjectURL(file),
         origine: "sessione",
       });

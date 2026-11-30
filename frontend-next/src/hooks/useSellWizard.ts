@@ -5,6 +5,7 @@ import { messaggioEsitoProposta, origineConsenso, proposteDisponibiliPerNuovoVin
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { firmaUploadFoto, riusaFotoDellaBottiglia } from "@/app/vendi/actions";
+import { caricaMediaPubblico } from "@/lib/images/carica-media-pubblico";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { createCellarService } from "@/services/cellar-service";
 import { createListingService } from "@/services/listing-service";
@@ -237,6 +238,7 @@ export function useSellWizard({
   // `rigaAVino()` ripiega sulle foto di cantina quando l'annuncio non ne ha,
   // la vista pubblica no.
   const [riusoInCorso, setRiusoInCorso] = useState(daCantina);
+  const [fotoCantinaDisponibili, setFotoCantinaDisponibili] = useState(0);
   const [prezzoPrecedente, setPrezzoPrecedente] = useState<number | null>(null);
   const [prezzoConfermato, setPrezzoConfermato] = useState(false);
   // «L'utente ha scelto un prezzo», che non è «nel campo c'è un prezzo».
@@ -264,11 +266,7 @@ export function useSellWizard({
           toast.error(esito.error);
           return;
         }
-        // Si aggiunge in testa senza sostituire: se nel frattempo il venditore
-        // ha già caricato qualcosa, quello che ha fatto lui non si perde.
-        if (esito.data.foto.length > 0) {
-          setFoto((attuali) => [...esito.data.foto, ...attuali]);
-        }
+        setFotoCantinaDisponibili(esito.data.fotoDisponibili);
         if (esito.data.prezzoCentsPrecedente !== null) {
           setPrezzoPrecedente(esito.data.prezzoCentsPrecedente);
           setD((s) => (s.prezzo ? s : { ...s, prezzo: String(esito.data.prezzoCentsPrecedente! / 100) }));
@@ -282,6 +280,25 @@ export function useSellWizard({
       attivo = false;
     };
   }, [bottleUnitId]);
+
+  const usaFotoCantina = useCallback(async () => {
+    const libere = MAX_FOTO - foto.length;
+    if (!bottleUnitId || riusoInCorso || fotoInCorso || libere < 1) return;
+    setRiusoInCorso(true);
+    try {
+      const esito = await riusaFotoDellaBottiglia(bottleUnitId, libere);
+      if (!esito.ok || esito.data.foto.length === 0) {
+        toast.error(esito.ok ? "Non è stato possibile riusare le fotografie." : esito.error);
+        return;
+      }
+      setFoto((attuali) => [...esito.data.foto, ...attuali]);
+      setFotoCantinaDisponibili(0);
+    } catch {
+      toast.error("Non è stato possibile riusare le fotografie. Riprova.");
+    } finally {
+      setRiusoInCorso(false);
+    }
+  }, [bottleUnitId, foto.length, fotoInCorso, riusoInCorso]);
 
   const supabase = useMemo(() => getSupabaseClient(), []);
   const listingService = useMemo(() => createListingService(supabase), [supabase]);
@@ -584,6 +601,7 @@ export function useSellWizard({
   // e React lo riesegue in sviluppo — un `toast` al suo interno comparirebbe
   // due volte.
   const next = useCallback(() => {
+    if (riusoInCorso) return;
     if (suIdentificazione && !regioneValida) {
       toast.error("Scegli una Regione dall'elenco prima di continuare.");
       return;
@@ -627,6 +645,7 @@ export function useSellWizard({
     d.quantita,
     d.disponibili,
     maxInVendita,
+    riusoInCorso,
   ]);
   const prev = useCallback(() => setStep((s) => Math.max(primoPasso, s - 1)), [primoPasso]);
 
@@ -646,27 +665,30 @@ export function useSellWizard({
 
     setFotoInCorso(true);
     try {
-      const firma = await firmaUploadFoto(
-        file.type,
-        file.size,
-        daCantina ? "annuncio" : "cantina",
-      );
-      if (!firma.ok) {
-        toast.error(firma.error);
-        return false;
+      let percorso: string;
+      if (daCantina) {
+        const caricata = await caricaMediaPubblico("annunci", file);
+        if (!caricata.ok) {
+          toast.error(caricata.error);
+          return false;
+        }
+        percorso = caricata.data;
+      } else {
+        const firma = await firmaUploadFoto(file.type, file.size, "cantina");
+        if (!firma.ok) {
+          toast.error(firma.error);
+          return false;
+        }
+        const { error } = await client.storage.from(firma.data.bucket)
+          .uploadToSignedUrl(firma.data.percorso, firma.data.token, file);
+        if (error) {
+          console.error("[vendi] upload privato fallito:", codiceErrore(error));
+          toast.error("Caricamento non riuscito. Riprova.");
+          return false;
+        }
+        percorso = firma.data.percorso;
       }
-
-      const { error } = await client.storage
-        .from(firma.data.bucket)
-        .uploadToSignedUrl(firma.data.percorso, firma.data.token, file);
-
-      if (error) {
-        console.error("[vendi] upload fallito:", codiceErrore(error));
-        toast.error("Caricamento non riuscito. Riprova.");
-        return false;
-      }
-
-      setFoto((f) => [...f, { percorso: firma.data.percorso, anteprima: URL.createObjectURL(file) }]);
+      setFoto((f) => [...f, { percorso, anteprima: URL.createObjectURL(file) }]);
       toast.success("Fotografia caricata");
       return true;
     } finally {
@@ -712,14 +734,7 @@ export function useSellWizard({
     }
   }, []);
 
-  /**
-   * Carica una fotografia della confezione originale.
-   *
-   * Stessa porta delle fotografie della bottiglia — `firmaUploadFoto` decide
-   * percorso e token, il bucket `annunci` e i suoi limiti restano quelli — con
-   * due differenze: l'uso è sempre `"annuncio"` perché queste immagini sono
-   * pubbliche quanto l'annuncio, e l'esito finisce in `fotoConfezione`.
-   */
+  /** Le fotografie della confezione usano la stessa validazione delle foto pubbliche. */
   const caricaFotoConfezione = useCallback(async (file: File) => {
     const client = getSupabaseClient();
     if (!client) {
@@ -736,27 +751,14 @@ export function useSellWizard({
 
     setFotoConfezioneInCorso(true);
     try {
-      const firma = await firmaUploadFoto(file.type, file.size, "annuncio");
-      if (!firma.ok) {
-        toast.error(firma.error);
+      const caricata = await caricaMediaPubblico("annunci", file);
+      if (!caricata.ok) {
+        toast.error(caricata.error);
         return;
       }
-
-      const { error } = await client.storage
-        .from(firma.data.bucket)
-        .uploadToSignedUrl(firma.data.percorso, firma.data.token, file);
-
-      if (error) {
-        // Un caricamento fallito non tocca quelle già caricate: l'array
-        // cresce solo in caso di successo.
-        console.error("[vendi] upload confezione fallito:", codiceErrore(error));
-        toast.error("Caricamento non riuscito. Riprova.");
-        return;
-      }
-
       setFotoConfezione((f) => [
         ...f,
-        { percorso: firma.data.percorso, anteprima: URL.createObjectURL(file) },
+        { percorso: caricata.data, anteprima: URL.createObjectURL(file) },
       ]);
       toast.success("Fotografia caricata");
     } finally {
@@ -871,6 +873,7 @@ export function useSellWizard({
   }, [cellarService, datiBottiglia, modalita, onCantinaCambiata, onNavigate, d.quantita, d.formato, proposteAttive, consensoCatalogo]);
 
   const pubblica = useCallback(async () => {
+    if (riusoInCorso) return;
     if (!isVendita) {
       setInviando(true);
       try {
@@ -947,9 +950,11 @@ export function useSellWizard({
     onCantinaCambiata,
     confermaPrezzoRichiesta,
     statoLogistica,
+    riusoInCorso,
   ]);
 
   const salvaBozza = useCallback(async () => {
+    if (riusoInCorso) return;
     if (!isVendita) {
       setInviando(true);
       try {
@@ -990,7 +995,7 @@ export function useSellWizard({
     } finally {
       setInviando(false);
     }
-  }, [aggiungiInCantina, assicuraBozza, isVendita, listingService, onNavigate, statoLogistica]);
+  }, [aggiungiInCantina, assicuraBozza, isVendita, listingService, onNavigate, statoLogistica, riusoInCorso]);
 
   return {
     modalita,
@@ -1029,6 +1034,8 @@ export function useSellWizard({
     impostaHandoffVenditore: setHandoffVenditore,
     logisticaDichiarata,
     riusoInCorso,
+    fotoCantinaDisponibili,
+    usaFotoCantina,
     prezzoPrecedente,
     prezzoPrecedenteDaConfermare,
     prezzoConfermato,

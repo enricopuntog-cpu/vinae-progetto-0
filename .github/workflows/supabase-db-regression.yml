@@ -83,16 +83,32 @@ jobs:
       # fallisce (es. `toomanyrequests`, 23 settembre 2026) si riprova da
       # public.ecr.aws, il registry predefinito della CLI. Stesse immagini e
       # versioni: cambia solo la sorgente del download.
-      - name: Start ephemeral Supabase stack
+      - name: Start ephemeral Supabase stack before WI-018 Storage
         if: steps.scope.outputs.relevant == 'true'
         run: |
+          sospese="$(mktemp -d "$RUNNER_TEMP/wi018-migration.XXXXXX")"
+          shopt -s nullglob
+          ripristina_migration() {
+            for migrazione in "$sospese"/*.sql; do
+              mv -- "$migrazione" supabase/migrations/
+            done
+            rmdir -- "$sospese"
+          }
+          trap ripristina_migration EXIT
+          for migrazione in supabase/migrations/*.sql; do
+            nome="${migrazione##*/}"
+            versione="${nome%%_*}"
+            if [[ "$versione" > 20261202100000 ]]; then
+              mv -- "$migrazione" "$sospese/"
+            fi
+          done
           log="$RUNNER_TEMP/supabase-start.log"
           for registry in "${SUPABASE_INTERNAL_IMAGE_REGISTRY:-ghcr.io}" public.ecr.aws; do
             if SUPABASE_INTERNAL_IMAGE_REGISTRY="$registry" supabase start \
               --exclude realtime,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor \
               > "$log" 2>&1; then
               rm -f "$log"
-              echo "Stack locale avviato con le migrazioni del commit (immagini da $registry)."
+              echo "Stack locale avviato prima delle protezioni Storage WI-018 (immagini da $registry)."
               exit 0
             fi
             grep -viE 'key|secret|jwt|token|password|postgres(ql)?://' "$log" | tail -n 20
@@ -102,6 +118,95 @@ jobs:
           rm -f "$log"
           echo "::error title=Gate 12g::Stack Supabase locale non avviato."
           exit 1
+
+      - name: Verify mandatory WI-018 pre-cutover signatures
+        if: steps.scope.outputs.relevant == 'true'
+        run: |
+          stack_env="$(supabase status -o env 2>/dev/null)"
+          value() { printf '%s\n' "$stack_env" | sed -nE "s/^$1=\"?([^\"]*)\"?$/\1/p" | head -n 1; }
+          export E2E_SUPABASE_URL="$(value API_URL)"
+          export E2E_ANON_KEY="$(value ANON_KEY)"
+          export E2E_SERVICE_KEY="$(value SERVICE_ROLE_KEY)"
+          db_url="$(value DB_URL)"
+          export E2E_DB_URL="$db_url"
+          unset stack_env
+          for masked in "$E2E_ANON_KEY" "$db_url" "$E2E_SERVICE_KEY"; do
+            if [ -n "$masked" ]; then echo "::add-mask::$masked"; fi
+          done
+          if [ "$(psql "$db_url" -XAt -v ON_ERROR_STOP=1 -c "select to_regclass('private.media_pubblici_upload') is null")" != t ]; then
+            echo "::error title=WI-018 cutover::Protezione Storage già applicata alla fixture."
+            exit 1
+          fi
+          export WI018_FIXTURE_FILE="$(mktemp "$RUNNER_TEMP/wi018-firme.XXXXXX")"
+          pid_app=
+          log_app="$(mktemp "$RUNNER_TEMP/wi018-next.XXXXXX")"
+          pulizia_wi018() {
+            if [ -n "$pid_app" ]; then
+              kill "$pid_app" 2>/dev/null || true
+              wait "$pid_app" 2>/dev/null || true
+            fi
+            rm -f -- "$WI018_FIXTURE_FILE" "$log_app"
+          }
+          trap pulizia_wi018 EXIT
+          node supabase/tests/wi018_media_pubblici_e2e.mjs --prepara-cutover
+
+          # Conserva la griglia FIX-01 e acquisisci il RED nel suo schema
+          # effettivo, immediatamente prima della migration additiva.
+          (
+            sospese="$(mktemp -d "$RUNNER_TEMP/wi018-final.XXXXXX")"
+            shopt -s nullglob
+            ripristina() {
+              for migrazione in "$sospese"/*.sql; do
+                mv -- "$migrazione" supabase/migrations/
+              done
+              rmdir -- "$sospese"
+            }
+            trap ripristina EXIT
+            for migrazione in supabase/migrations/*.sql; do
+              nome="${migrazione##*/}"
+              if [[ "${nome%%_*}" > 20261202130000 ]]; then mv -- "$migrazione" "$sospese/"; fi
+            done
+            supabase migration up --local
+            fix01="$(psql "$db_url" -XqAt -v ON_ERROR_STOP=1 -f supabase/tests/wi018_fix_01_storage.sql)"
+            printf '%s\n' "$fix01"
+            printf '%s\n' "$fix01" | awk -F '|' 'NF { n++; if ($3 == "t") ok++ } END { exit !(n == 14 && ok == n) }'
+            rosso="$(psql "$db_url" -XqAt -v ON_ERROR_STOP=1 -v wi018_fix01=1 -f supabase/tests/wi018_ricezione_server.sql)"
+            printf '%s\n' "$rosso"
+            [[ "$rosso" == 1\|RED:*\|t ]]
+          )
+
+          supabase migration up --local
+          if [ "$(psql "$db_url" -XAt -v ON_ERROR_STOP=1 -c "select to_regclass('private.media_pubblici_impegni') is not null")" != t ]; then
+            echo "::error title=WI-018 cutover::Correzione Storage assente."
+            exit 1
+          fi
+          psql "$db_url" -Xq -v ON_ERROR_STOP=1 -c "notify pgrst, 'reload schema'"
+          node supabase/tests/wi018_media_pubblici_e2e.mjs --verifica-cutover
+          export WI018_APP_URL=http://127.0.0.1:58380
+          (
+            cd frontend-next
+            export NEXT_PUBLIC_SUPABASE_URL="$E2E_SUPABASE_URL"
+            export NEXT_PUBLIC_SUPABASE_ANON_KEY="$E2E_ANON_KEY"
+            export SUPABASE_SERVICE_ROLE_KEY="$E2E_SERVICE_KEY"
+            export AUTH_REDIRECT_ORIGIN="$WI018_APP_URL"
+            export NEXT_TELEMETRY_DISABLED=1
+            exec node node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port 58380
+          ) > "$log_app" 2>&1 &
+          pid_app=$!
+          for tentativo in {1..30}; do
+            if curl -fsS --max-time 4 "$WI018_APP_URL/api/health" -o /dev/null; then break; fi
+            kill -0 "$pid_app"
+            sleep 1
+          done
+          curl -fsS --max-time 10 "$WI018_APP_URL/api/health" -o /dev/null
+          node supabase/tests/wi018_media_pubblici_e2e.mjs --verifica-route
+
+      # Il Partner di prova attraversa le porte reali e ha un audit append-only.
+      # Il reset riguarda solo il banco effimero del job e restituisce al gate
+      # successivo il database senza account che la sua guardia richiede.
+      - name: Reset ephemeral database after cutover fixtures
+        if: steps.scope.outputs.relevant == 'true'
+        run: supabase db reset --local
 
       - name: Run Club/dispute gate (12e, 12f, 12g) and delegate matrix (12h)
         if: steps.scope.outputs.relevant == 'true'

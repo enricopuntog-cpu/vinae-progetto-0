@@ -1,5 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
-import { URL_APP, risolviBersaglio } from "./e2e/support/stack";
+import { URL_APP, chiaveServizioE2E, risolviBersaglio } from "./e2e/support/stack";
 
 /**
  * Suite browser Vinea (VPM-LAB-003). Gira SOLO contro lo stack Supabase E2E
@@ -66,6 +66,10 @@ export default defineConfig({
       PORT: String(new URL(URL_APP).port),
       NEXT_PUBLIC_SUPABASE_URL: bersaglio.apiUrl,
       NEXT_PUBLIC_SUPABASE_ANON_KEY: bersaglio.anonKey,
+      // WI-018: la route dei media pubblici scrive su Storage solo dal server, e
+      // sotto `next start` accetta soltanto un'origine decisa dal server.
+      SUPABASE_SERVICE_ROLE_KEY: chiaveServizioE2E(),
+      AUTH_REDIRECT_ORIGIN: URL_APP,
       // Accessori acceso nel solo processo di prova; pagamenti lato server (PAYMENTS_ENABLED) e IA sempre spenti.
       NEXT_PUBLIC_ACCESSORI_ENABLED: "true",
       ACCESSORI_ENABLED: "true",

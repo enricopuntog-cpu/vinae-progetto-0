@@ -8,6 +8,7 @@ import {
 } from "@/lib/auth/ritorno-auth";
 import { classificaErroreAuth, classificaErroreRecuperoSenzaSessione } from "@/lib/auth/errori-auth";
 import { metodiRiautenticazioneDa } from "@/lib/auth/riautenticazione";
+import { richiediCaptchaAuth } from "@/lib/auth/captcha-auth";
 import type { AuthService, OAuthProvider, Result } from "./types";
 
 /**
@@ -39,12 +40,15 @@ export const supabaseAuthService: AuthService = {
   async registra({ email, password, dataNascita, username }, contesto) {
     const supabase = getSupabaseClient();
     if (!supabase) return { ok: false, error: NON_CONFIGURATO };
+    const captcha = await richiediCaptchaAuth();
+    if (!captcha.ok) return captcha;
 
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
       options: {
         data: { username, dob: dataNascita },
+        ...(captcha.token ? { captchaToken: captcha.token } : {}),
         // Riporta la conferma sull'origine da cui è partita la registrazione, e
         // sul percorso che sa scambiare il `code` per una sessione — non
         // sull'origine nuda. Vedi lib/auth/ritorno-auth.ts: con il flusso PKCE
@@ -94,8 +98,14 @@ export const supabaseAuthService: AuthService = {
   async login(email, password) {
     const supabase = getSupabaseClient();
     if (!supabase) return { ok: false, error: NON_CONFIGURATO };
+    const captcha = await richiediCaptchaAuth();
+    if (!captcha.ok) return captcha;
 
-    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email,
+      password,
+      ...(captcha.token ? { options: { captchaToken: captcha.token } } : {}),
+    });
     if (error) return { ok: false, error: classificaErroreAuth(error, "login") };
     return { ok: true, data: { userId: data.user.id } };
   },
@@ -103,6 +113,8 @@ export const supabaseAuthService: AuthService = {
   async inviaMagicLink(email, contesto) {
     const supabase = getSupabaseClient();
     if (!supabase) return { ok: false, error: NON_CONFIGURATO };
+    const captcha = await richiediCaptchaAuth();
+    if (!captcha.ok) return captcha;
 
     // Stessa destinazione della registrazione, e per la stessa ragione: il
     // magic link rientra con un `code` da scambiare, non con una sessione
@@ -110,7 +122,9 @@ export const supabaseAuthService: AuthService = {
     const redirectTo = urlRitornoAuthDalBrowser(contesto);
     const { error } = await supabase.auth.signInWithOtp({
       email,
-      options: redirectTo ? { emailRedirectTo: redirectTo } : undefined,
+      options: redirectTo || captcha.token
+        ? { emailRedirectTo: redirectTo, ...(captcha.token ? { captchaToken: captcha.token } : {}) }
+        : undefined,
     });
     if (error) return { ok: false, error: classificaErroreAuth(error, "magic-link") };
     return { ok: true, data: undefined };
@@ -119,6 +133,8 @@ export const supabaseAuthService: AuthService = {
   async inviaRecuperoPassword(email, opzioni) {
     const supabase = getSupabaseClient();
     if (!supabase) return { ok: false, error: NON_CONFIGURATO };
+    const captcha = await richiediCaptchaAuth();
+    if (!captcha.ok) return captcha;
 
     // Stessa destinazione di rientro degli altri flussi, con `next` che porta
     // alla pagina di reimpostazione: il link torna su /auth/callback, che
@@ -127,7 +143,9 @@ export const supabaseAuthService: AuthService = {
     const redirectTo = urlRitornoAuthDalBrowser({ next: PERCORSO_REIMPOSTA_PASSWORD });
     const { error } = await supabase.auth.resetPasswordForEmail(
       email,
-      redirectTo ? { redirectTo } : undefined,
+      redirectTo || captcha.token
+        ? { redirectTo, ...(captcha.token ? { captchaToken: captcha.token } : {}) }
+        : undefined,
     );
     if (!error) return { ok: true, data: undefined };
     if (opzioni?.indirizzoDellaSessione) {
@@ -225,10 +243,13 @@ export const supabaseAuthService: AuthService = {
     // Senza sessione non c'è un'identità da confermare: è un accesso, non una
     // conferma, e lo fa /accedi.
     if (!utente?.email) return { ok: false, error: "generico" };
+    const captcha = await richiediCaptchaAuth();
+    if (!captcha.ok) return captcha;
 
     const { data, error } = await supabase.auth.signInWithPassword({
       email: utente.email,
       password,
+      ...(captcha.token ? { options: { captchaToken: captcha.token } } : {}),
     });
     if (error) return { ok: false, error: classificaErroreAuth(error, "login") };
     // L'email è quella della sessione, quindi l'utente è lo stesso. Se non lo

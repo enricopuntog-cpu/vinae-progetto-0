@@ -85,8 +85,8 @@ const misureWebp = (b: Uint8Array): Misure => {
 
 const MISURE: Record<FormatoImmagine, (b: Uint8Array) => Misure> = { png: misurePng, jpeg: misureJpeg, webp: misureWebp };
 
-/** Formato e dimensioni letti dal CONTENUTO; il tipo dichiarato deve coincidere. Non decodifica i pixel. */
-export function ispezionaImmagine(byte: Uint8Array, mimeDichiarato: string): Ispezione {
+/** Controllo strutturale condiviso. La decodifica dei pixel spetta al chiamante. */
+export function ispezionaStrutturaImmagine(byte: Uint8Array, mimeDichiarato: string): Ispezione {
   const no = (motivo: MotivoRifiuto): Ispezione => ({ ok: false, motivo });
   if (byte.length === 0) return no("vuoto");
   if (byte.length > MAX_BYTE) return no("troppo_grande");
@@ -95,15 +95,22 @@ export function ispezionaImmagine(byte: Uint8Array, mimeDichiarato: string): Isp
   if (!formato || `image/${formato}` !== mimeDichiarato) return no("contenuto_non_corrisponde");
   const misure = MISURE[formato](byte);
   if (misure === "troncata") return no("troncata");
+  return { ok: true, formato, ...misure };
+}
+
+/** L'analisi di autenticità richiede anche la risoluzione minima della foto. */
+export function ispezionaImmagine(byte: Uint8Array, mimeDichiarato: string): Ispezione {
+  const misure = ispezionaStrutturaImmagine(byte, mimeDichiarato);
+  if (!misure.ok) return misure;
   const { larghezza, altezza } = misure;
   if (
     Math.min(larghezza, altezza) < LATO_MIN ||
     Math.max(larghezza, altezza) > LATO_MAX ||
     larghezza * altezza > PIXEL_MAX
   ) {
-    return no("dimensioni_non_ammesse");
+    return { ok: false, motivo: "dimensioni_non_ammesse" };
   }
-  return { ok: true, formato, larghezza, altezza };
+  return misure;
 }
 
 export type PixelGrigi = { larghezza: number; altezza: number; grigi: Uint8Array };

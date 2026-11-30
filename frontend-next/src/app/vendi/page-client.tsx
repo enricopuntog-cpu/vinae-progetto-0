@@ -37,6 +37,7 @@ import { useSellWizard, type Modalita } from "@/hooks/useSellWizard";
 import { confidenzaPercento } from "@/lib/phase10/catalogazione";
 import { AiTransparencyLabel } from "@/components/vinea/AiTransparencyLabel";
 import { FotoGriglia } from "@/components/vinea/FotoGriglia";
+import { MAX_FOTO } from "@/lib/annunci/foto-modifica";
 import { FotoEtichettaPanel } from "./foto-etichetta-panel";
 import { RicercaManuale } from "./ricerca-manuale";
 import { BetaActionNotice } from "@/components/vinea/BetaActionNotice";
@@ -146,6 +147,8 @@ function WizardVendi() {
     impostaHandoffVenditore,
     logisticaDichiarata,
     riusoInCorso,
+    fotoCantinaDisponibili,
+    usaFotoCantina,
     prezzoPrecedente,
     prezzoPrecedenteDaConfermare,
     prezzoConfermato,
@@ -339,16 +342,19 @@ function WizardVendi() {
               </p>
             ) : null}
 
-            {daCantina && !riusoInCorso && foto.length > 0 ? (
-              <p className="text-sm text-muted-foreground">
-                Queste sono le fotografie della bottiglia in Cantina. Puoi aggiungerne altre o
-                toglierne: quelle in Cantina restano dove sono.
-              </p>
+            {daCantina && fotoCantinaDisponibili > 0 ? (
+              <div className="space-y-2">
+                <p className="text-sm text-muted-foreground">Le foto riutilizzate avranno una copia pubblica.</p>
+                <Button type="button" variant="outline" disabled={riusoInCorso || fotoInCorso || foto.length >= MAX_FOTO}
+                  onClick={() => void usaFotoCantina()}>
+                  Usa le foto della Cantina
+                </Button>
+              </div>
             ) : null}
 
             <FotoGriglia
               foto={foto}
-              inCorso={fotoInCorso}
+              inCorso={fotoInCorso || riusoInCorso}
               onCarica={caricaFoto}
               onRimuovi={rimuoviFoto}
             />
@@ -969,7 +975,7 @@ function WizardVendi() {
         </Button>
         <div className="contents sm:flex sm:gap-2">
           {isVendita && (
-            <Button variant="ghost" onClick={salvaBozza} disabled={inviando}>
+            <Button variant="ghost" onClick={salvaBozza} disabled={inviando || riusoInCorso}>
               Salva bozza
             </Button>
           )}
@@ -977,7 +983,7 @@ function WizardVendi() {
             <Button
               className={`${isVendita ? "col-span-2 " : ""}bg-bordeaux hover:bg-bordeaux/90`}
               onClick={next}
-              disabled={suIdentificazione && !regioneValida}
+              disabled={riusoInCorso || (suIdentificazione && !regioneValida)}
             >
               Continua <ArrowRight className="h-4 w-4" />
             </Button>
@@ -985,7 +991,7 @@ function WizardVendi() {
             <Button
               className="col-span-2 bg-bordeaux hover:bg-bordeaux/90"
               onClick={pubblica}
-              disabled={inviando}
+              disabled={inviando || riusoInCorso}
             >
               {inviando && <Loader2 className="h-4 w-4 animate-spin" />}
               {isVendita

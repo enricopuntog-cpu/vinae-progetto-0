@@ -75,9 +75,17 @@ Aprire soltanto ciò che serve al task:
   verification-before-completion, systematic-debugging per il runner e Computer Use per la dashboard in sola lettura.
 
   Dall'[audit WI-016](../docs/audits/WI-016-CONSOLIDATED-REVIEW.md) restano questi blocchi.
+  Il [report WI-018](../docs/audits/WI-018-SECURITY-ABUSE.md) (chiusura tecnica del 29 novembre 2026 in testa)
+  contiene le correzioni di concorrenza, il percorso Storage validato e la matrice dei gate
+  ancora aperti. FINAL riceve i byte in memoria nel backend Next e ottiene
+  un impegno Storage solo alla pubblicazione, con autorizzazione atomica e
+  gate firme causale. Il recupero delle prenotazioni effimere è in WI-018.
+  Il recovery degli orfani già pubblicati in assenza di traffico e la
+  pulizia schedulata a lotti dei temporanei AI restano in WI-019.
+  L'efficienza della prenotazione economica resta in WI-020.
 
-  1. Misurare la contesa dei contatori di ricerca, verificare il client precedente, coprire le API pubbliche dirette a Supabase e integrare CAPTCHA Auth, quote upload e validazione effettiva del contenuto.
-  2. Provare derivazione da radici concorrenti e annullamento simultaneo dei task. Misurare l'efficienza economica della prenotazione AI conservativa. Verificare la pulizia dei temporanei AI a lotti e con lo scheduler. Attestare la disattivazione effettiva del legacy AI e l'assenza di credenziali operative prima di aprire il gateway.
+  1. Per il rilascio WI-018, verificare la transizione dei client cached, concordare le soglie Storage e stimare il rischio residuo delle proiezioni pubbliche origine. Configurazione Turnstile e attivazione restano gate distinti.
+  2. Rivedere il delta delle prove concorrenti di ricerca e Brain. Misurare l'efficienza economica della prenotazione AI conservativa. Verificare la pulizia dei temporanei AI a lotti e con lo scheduler. Attestare la disattivazione effettiva del legacy AI e l'assenza di credenziali operative prima di aprire il gateway.
   3. Verificare runtime cloud, log, Sentinel e allarme esterno per silenzio simultaneo. Wine Research richiede fonti autorizzate, Authenticity Assistant il flusso immagini/OCR, Price Intelligence un campione reale di vendite idonee. Prima del popolamento restano i prerequisiti F-06 e F-08 del gate WI-015, incluso rischio F-08(c) o prova di restore, insieme alla finestra, al lotto, all'impronta e al digest.
 
 - **Company Brain e Sentinel** (WI-013 e WI-015: identità per credenziale, worker deterministici, scheduler unico non

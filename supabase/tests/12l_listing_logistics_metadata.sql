@@ -180,14 +180,13 @@ create function pg_temp.fantasma() returns text language sql immutable as $f$
   select pg_temp.fa(9);
 $f$;
 
-insert into storage.objects (bucket_id, name, owner, metadata)
-select 'annunci', pg_temp.fa(n), '1c000000-0000-4000-8000-000000000001',
-       '{"mimetype":"image/webp"}'::jsonb
-from generate_series(1, 5) as n;
-
-insert into storage.objects (bucket_id, name, owner, metadata) values
-  ('annunci', pg_temp.fe(), '1c000000-0000-4000-8000-000000000003',
-   '{"mimetype":"image/webp"}'::jsonb);
+\ir wi018_media_fixture.sql
+do $$ begin
+  for n in 1..5 loop
+    perform pg_temp.media_fixture('annunci', pg_temp.fa(n), '1c000000-0000-4000-8000-000000000001');
+  end loop;
+  perform pg_temp.media_fixture('annunci', pg_temp.fe(), '1c000000-0000-4000-8000-000000000003');
+end $$;
 
 -- Fotografia della griglia dentro `annunci` e oggetti preesistenti: la
 -- dichiarazione non deve toccarli.
@@ -964,6 +963,23 @@ begin
     left(v_d, 5) = 'P0001' and v_d like '%modificabile%'
     and pg_temp.riga(v_l11) = '-|0|-|scaduto',
     format('%s / riga %s', v_d, pg_temp.riga(v_l11)));
+end $$;
+
+-- Un oggetto storico con il formato atteso rimane in lettura. La sua
+-- associazione nuova richiede il percorso di validazione.
+do $$
+declare
+  v_a uuid := '1c000000-0000-4000-8000-000000000001';
+  v_l1 uuid := '1c000000-0000-4000-8000-000000000301';
+  v_r text;
+begin
+  set local session_replication_role = replica;
+  insert into storage.objects (bucket_id, name, owner, metadata)
+  values ('annunci', pg_temp.fa(8), v_a, '{"mimetype":"image/webp","size":1000}');
+  set local session_replication_role = origin;
+  v_r := pg_temp.dichiara(v_a, v_l1, 'cofanetto_originale', array[pg_temp.fa(8)], 'dropoff_pudo');
+  perform pg_temp.registra(49, 'media storico esistente ma non validato: associazione rifiutata',
+    left(v_r, 5) = '42501' and v_r like '%Fotografia non validata%', v_r);
 end $$;
 
 select id, descrizione, passed, detail from esiti_12l order by id;

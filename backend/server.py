@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 
-from ai_provider import build_ai_provider
+from ai_provider import DisabledAIProvider
 from ai_routes import router as ai_router
 from app_services import AppServices
 from auth import AuthenticatedUser, JwtTokenVerifier, current_user, require_owner_or_admin
@@ -64,7 +64,7 @@ def build_default_services(settings: Settings) -> AppServices:
         settings=settings,
         repositories=database_resources.repositories,
         stripe=StripeGateway(settings.stripe_secret_key),
-        ai=build_ai_provider(settings),
+        ai=DisabledAIProvider(),
         token_verifier=JwtTokenVerifier(settings),
         rate_limiter=database_resources.rate_limiter,
         database_resources=database_resources,
@@ -108,7 +108,7 @@ def create_app(
         return {
             "ok": True,
             "stripe_mode": resolved_settings.stripe_mode,
-            "ai_provider": resolved_settings.ai_provider,
+            "ai_provider": "disabled",
         }
 
     @api.post("/payments/checkout", response_model=CheckoutResponse)

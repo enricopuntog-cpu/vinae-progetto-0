@@ -12,8 +12,7 @@
 -- proposte; invarianza di Blocco A, ruoli e configurazione economica.
 --
 -- Lo Storage vieta da se ogni DELETE diretta su `storage.objects` (vedi 12m):
--- la policy di cancellazione si prova sul suo predicato valutato dal
--- chiamante, con il testo della policy fissato dal caso 22.
+-- la griglia prova la porta che seleziona i percorsi eliminabili dal servizio.
 
 begin;
 
@@ -171,12 +170,22 @@ create function pg_temp.percorso(p_uid uuid, p_partner uuid) returns text langua
   select p_uid::text || '/' || p_partner::text || '/' || gen_random_uuid()::text || '.webp';
 $f$;
 
--- Un oggetto come lo lascia lo Storage dopo un caricamento riuscito.
-create function pg_temp.oggetto_fixture(p_name text, p_owner uuid, p_mime text default 'image/webp')
-returns void language sql as $f$
-  insert into storage.objects (bucket_id, name, owner, metadata)
-  values ('partner-vetrine', p_name, p_owner,
-          jsonb_build_object('mimetype', p_mime, 'size', 120000));
+\ir wi018_media_fixture.sql
+
+-- Il solo server può preparare la pubblicazione del WebP ricodificato.
+create function pg_temp.carica_validata(p_uid uuid, p_partner uuid)
+returns text language plpgsql as $f$
+declare v_percorso text;
+begin
+  v_percorso := public.media_pubblici_prenota(p_uid, 'partner-vetrine', p_partner, gen_random_uuid(), 'image/webp')->>'percorso';
+  if public.media_pubblici_inizia(p_uid, 'partner-vetrine', v_percorso, false)->>'stato' <> 'in_validazione'
+      or not public.media_pubblici_valida('partner-vetrine', v_percorso, 120000) then
+    raise exception 'Griglia 12y: validazione fixture fallita.';
+  end if;
+  insert into storage.objects (bucket_id, name, owner, metadata, version)
+  values ('partner-vetrine', v_percorso, p_uid, '{"mimetype":"image/webp","size":120000}', gen_random_uuid()::text);
+  return v_percorso;
+end;
 $f$;
 
 -- In plpgsql e non in SQL: in una sola espressione il conteggio, che non
@@ -192,18 +201,6 @@ begin
     p_name, p_uid), p_uid, p_ruolo);
   return v_esito || ' / oggetti ' || (select count(*) from storage.objects
                                        where bucket_id = 'partner-vetrine' and name = p_name)::text;
-end;
-$f$;
-
--- Predicato della policy di DELETE, valutato dal chiamante.
-create function pg_temp.cancellabile(p_uid uuid, p_name text) returns text language plpgsql as $f$
-declare
-  v_c record;
-begin
-  select * into v_c from pg_temp.chiama(format(
-    'select to_jsonb((storage.foldername(%L))[1] = (select auth.uid())::text '
-    'and private.partner_media_cancellabile_dal_chiamante(%L))', p_name, p_name), p_uid);
-  return coalesce(v_c.dati #>> '{}', v_c.esito);
 end;
 $f$;
 
@@ -388,8 +385,11 @@ begin
   -- 10-14: policy di caricamento a privilegi del chiamante.
   v_logo := pg_temp.percorso(c_u1, v_p1);
   v_s := pg_temp.carica(c_u1, v_logo);
-  perform pg_temp.registra(10, 'il titolare attivo carica un WebP nella propria cartella di vetrina',
-    v_s = 'ok / oggetti 1', v_s);
+  v_logo := pg_temp.carica_validata(c_u1, v_p1);
+  perform pg_temp.registra(10, 'titolare attivo: caricamento diretto chiuso, WebP validato disponibile',
+    v_s = '42501 / oggetti 0' and exists (
+      select 1 from storage.objects where bucket_id = 'partner-vetrine' and name = v_logo
+    ), v_s);
 
   v_s := pg_temp.carica(c_u1, pg_temp.percorso(c_u1, v_p4));
   v_s := v_s || ' | ' || pg_temp.carica(c_u2, pg_temp.percorso(c_u2, v_p1));
@@ -405,11 +405,11 @@ begin
   perform pg_temp.registra(12, 'Partner sospeso, revocato e anon non caricano',
     v_s = '42501 / oggetti 0 | 42501 / oggetti 0 | 42501 / oggetti 0', v_s);
 
-  v_p4_file := pg_temp.percorso(c_u4, v_p4);
-  v_s := pg_temp.carica(c_u4, v_p4_file);
-  v_s := v_s || ' | ' || pg_temp.carica(c_u7, pg_temp.percorso(c_u7, v_p7));
-  perform pg_temp.registra(13, 'Partner in verifica e invitato preparano la vetrina (caricano)',
-    v_s = 'ok / oggetti 1 | ok / oggetti 1', v_s);
+  v_p4_file := pg_temp.carica_validata(c_u4, v_p4);
+  v_s := pg_temp.carica_validata(c_u7, v_p7);
+  perform pg_temp.registra(13, 'Partner in verifica e invitato preparano la vetrina dal percorso validato',
+    exists (select 1 from storage.objects where bucket_id = 'partner-vetrine' and name = v_p4_file)
+      and exists (select 1 from storage.objects where bucket_id = 'partner-vetrine' and name = v_s));
 
   -- 14: lettura della cartella: ognuno vede solo la propria.
   select * into v_c from pg_temp.chiama(
@@ -425,10 +425,10 @@ begin
   v_f1 := pg_temp.percorso(c_u1, v_p1); v_f2 := pg_temp.percorso(c_u1, v_p1);
   v_f3 := pg_temp.percorso(c_u1, v_p1); v_f4 := pg_temp.percorso(c_u1, v_p1);
   v_f5 := pg_temp.percorso(c_u1, v_p1); v_libero := pg_temp.percorso(c_u1, v_p1);
-  perform pg_temp.oggetto_fixture(v_cop, c_u1);
-  perform pg_temp.oggetto_fixture(v_f1, c_u1); perform pg_temp.oggetto_fixture(v_f2, c_u1);
-  perform pg_temp.oggetto_fixture(v_f3, c_u1); perform pg_temp.oggetto_fixture(v_f4, c_u1);
-  perform pg_temp.oggetto_fixture(v_f5, c_u1); perform pg_temp.oggetto_fixture(v_libero, c_u1);
+  perform pg_temp.media_fixture('partner-vetrine', v_cop, c_u1, v_p1);
+  perform pg_temp.media_fixture('partner-vetrine', v_f1, c_u1, v_p1); perform pg_temp.media_fixture('partner-vetrine', v_f2, c_u1, v_p1);
+  perform pg_temp.media_fixture('partner-vetrine', v_f3, c_u1, v_p1); perform pg_temp.media_fixture('partner-vetrine', v_f4, c_u1, v_p1);
+  perform pg_temp.media_fixture('partner-vetrine', v_f5, c_u1, v_p1); perform pg_temp.media_fixture('partner-vetrine', v_libero, c_u1, v_p1);
   select * into v_c from pg_temp.chiama(format(
     'select public.vetrina_partner_salva(''Vini naturali dal 1998'', ''Enoteca di quartiere.'', %L, %L, %L::text[])',
     v_logo, v_cop, array[v_f1, v_f2, v_f3, v_f4]), c_u1);
@@ -475,7 +475,10 @@ begin
     'select public.vetrina_partner_salva(null, null, %L, null, null)', pg_temp.percorso(c_u1, v_p1)), c_u1);
   v_s := v_c.esito || ':' || v_c.hint;
   v_f5 := pg_temp.percorso(c_u1, v_p1);
-  perform pg_temp.oggetto_fixture(v_f5, c_u1, 'image/svg+xml');
+  set local session_replication_role = replica;
+  insert into storage.objects (bucket_id, name, owner, metadata)
+  values ('partner-vetrine', v_f5, c_u1, '{"mimetype":"image/svg+xml","size":120000}');
+  set local session_replication_role = origin;
   select * into v_c from pg_temp.chiama(format(
     'select public.vetrina_partner_salva(null, null, %L, null, null)', v_f5), c_u1);
   perform pg_temp.registra(18, 'file inesistente o non WebP: media_non_trovato',
@@ -521,21 +524,16 @@ begin
   perform pg_temp.registra(21, 'titolare con account sospeso: niente salvataggio, niente caricamento, modificabile false',
     v_s = '42501:utente_non_attivo/42501 / oggetti 0/false', v_s);
 
-  -- 22: cancellazione: predicato della policy e suo testo.
-  v_s := pg_temp.cancellabile(c_u1, v_logo) || '/' || pg_temp.cancellabile(c_u1, v_f1)
-    || '/' || pg_temp.cancellabile(c_u1, v_libero) || '/' || pg_temp.cancellabile(c_u2, v_libero);
-  perform pg_temp.registra(22, 'si cancella solo un proprio file non in uso; la policy di DELETE e quel predicato',
-    v_s = 'false/false/true/false'
-      and exists (select 1 from pg_policies
-                  where schemaname = 'storage' and tablename = 'objects'
-                    and policyname = 'partner_vetrine_delete_propria_non_in_uso'
-                    and cmd = 'DELETE' and roles = '{authenticated}'
-                    and qual like '%partner_media_cancellabile_dal_chiamante(name)%'
-                    and qual like '%foldername(name)%')
-      and not exists (select 1 from pg_policies
-                      where schemaname = 'storage' and tablename = 'objects'
-                        and policyname like 'partner_vetrine%' and cmd = 'UPDATE'),
-    v_s);
+  -- 22: la nuova porta esclude i media associati e i file altrui.
+  perform pg_temp.registra(22, 'la rimozione richiede il servizio e ammette solo un media proprio non associato',
+    public.media_pubblici_prepara_rimozione(c_u2, 'partner-vetrine', array[v_libero]) = '{}'::text[]
+      and public.media_pubblici_prepara_rimozione(c_u1, 'partner-vetrine', array[v_logo, v_f1, v_libero]) = array[v_libero]
+      and not has_function_privilege('authenticated', 'public.media_pubblici_prepara_rimozione(uuid,text,text[])', 'execute')
+      and exists (select 1 from pg_policies where schemaname = 'storage'
+                  and tablename = 'objects' and policyname = 'media_pubblici_no_delete_client'
+                  and permissive = 'RESTRICTIVE' and cmd = 'DELETE')
+      and not exists (select 1 from pg_policies where schemaname = 'storage'
+                      and tablename = 'objects' and policyname like 'partner_vetrine%' and cmd = 'UPDATE'));
 
   -- 23: scritture dirette privilegiate rifiutate; marcatore per un'altra riga
   -- non apre questa; il trigger rifiuta un percorso altrui anche con marcatore.
@@ -644,6 +642,49 @@ begin
       and exists (select 1 from pg_trigger t
                   where t.tgrelid = 'public.orders'::regclass
                     and t.tgname = 'orders_partner_checkout_gate' and not t.tgisinternal));
+  -- 31: un oggetto storico può rimanere leggibile. La nuova associazione
+  -- richiede che il validatore abbia accettato quei byte.
+  v_f5 := pg_temp.percorso(c_u1, v_p1);
+  set local session_replication_role = replica;
+  insert into storage.objects (bucket_id, name, owner, metadata)
+  values ('partner-vetrine', v_f5, c_u1, '{"mimetype":"image/webp","size":120000}');
+  set local session_replication_role = origin;
+  select * into v_c from pg_temp.chiama(format(
+    'select public.vetrina_partner_salva(null, null, %L, null, null)', v_f5), c_u1);
+  perform pg_temp.registra(31, 'WebP esistente senza validazione non associabile alla vetrina',
+    v_c.esito = '42501' and v_c.hint = 'immagini_non_validate', v_c.esito || ':' || v_c.hint);
+
+  -- FIX-01: lo stesso Partner aveva un'autorizzazione valida al momento del lease.
+  v_f5 := public.media_pubblici_prenota(c_u1, 'partner-vetrine', v_p1, gen_random_uuid(), 'image/webp')->>'percorso';
+  if public.media_pubblici_inizia(c_u1, 'partner-vetrine', v_f5, false)->>'stato' is distinct from 'in_validazione'
+     or not public.media_pubblici_valida('partner-vetrine', v_f5, 42) then
+    raise exception 'Fixture FIX-01 Partner non validata.';
+  end if;
+  perform private.media_pubblici_autorizza_commit(c_u1, v_p1);
+  v_s := 'ammesso';
+  begin
+    perform private.media_pubblici_autorizza_commit(c_u2, v_p1);
+  exception when insufficient_privilege then
+    v_s := sqlstate;
+  end;
+  perform pg_temp.registra(33, 'la pubblicazione verifica la titolarità corrente del Partner',
+    v_s = '42501', v_s);
+
+  select * into v_c from pg_temp.chiama(
+    format('select to_jsonb(public.partner_admin_decidi(%L, ''revoca'', ''fixture FIX-01''))', v_p1), c_a1);
+  v_ok := v_c.dati #>> '{}' = 'revocato';
+  v_s := 'ammesso';
+  begin
+    insert into storage.objects (bucket_id, name, version, metadata)
+    values ('partner-vetrine', v_f5, gen_random_uuid()::text, '{"mimetype":"image/webp","size":42}');
+  exception when insufficient_privilege then
+    v_s := sqlstate;
+  end;
+  perform pg_temp.registra(32, 'la revoca dopo il lease chiude l’autorizzazione alla pubblicazione',
+    v_ok and v_s = '42501' and not exists (
+      select 1 from storage.objects where bucket_id = 'partner-vetrine' and name = v_f5
+    ), v_c.esito || ':' || v_s);
+
 end $$;
 
 select id, descrizione, passed, detail
