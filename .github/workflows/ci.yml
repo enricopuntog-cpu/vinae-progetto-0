@@ -115,7 +115,7 @@ jobs:
       # che si svuota in silenzio.
       - name: Test
         env:
-          MIN_TESTS: "4279"
+          MIN_TESTS: "4323"
         run: |
           set -o pipefail
           bun run test 2>&1 | tee "$RUNNER_TEMP/test-output.txt"
@@ -129,6 +129,12 @@ jobs:
 
       - name: Build
         run: bun run build
+
+      # WI-020: il runtime OCR ospitato si prova su Linux con i SOLI file che Next traccia per la funzione di analisi
+      # (è l'elenco con cui l'hosting la compone): versioni e licenze, dimensione, memoria e lettura della fixture
+      # sintetica con la rete disabilitata. Nessun segreto e nessun servizio esterno.
+      - name: Verify the hosted OCR runtime from traced files only
+        run: node scripts/verifica-runtime-ocr.mjs
 
   payout-runner:
     name: Payout runner - tests
