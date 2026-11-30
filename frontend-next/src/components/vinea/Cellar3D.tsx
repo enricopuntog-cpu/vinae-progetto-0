@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, type ThreeEvent } from "@react-three/fiber";
-import { OrbitControls, Text, Html } from "@react-three/drei";
+import { OrbitControls, Html } from "@react-three/drei";
 import type * as THREE from "three";
 import type { CellarBottle, StorageEnvironment, StorageModule, StorageSlot } from "@/data/cellar";
 import type { Wine } from "@/data/wines";
@@ -71,7 +71,8 @@ export default function Cellar3D({
   const frameloop: "always" | "demand" = shouldAutoRotate ? "always" : "demand";
 
   return (
-    <div ref={wrapperRef} className="h-full w-full">
+    // `isolate`: lo z-index altissimo degli elementi `Html` resta dentro la scena, sotto header e dialoghi
+    <div ref={wrapperRef} className="isolate h-full w-full">
       <Canvas
         shadows={false}
         dpr={[1, 1.25]}
@@ -189,16 +190,16 @@ function ModuleMesh({
           </group>
         );
       })}
-      {/* Label modulo */}
-      <Text
-        position={[0, -0.1, 0.2]}
-        fontSize={0.09}
-        color="#F7F3EC"
-        anchorX="center"
-        anchorY="top"
-      >
-        {mod.label}
-      </Text>
+      {/* Etichetta del modulo: HTML e non testo 3D. Senza un font locale il testo 3D di drei lo scarica da un CDN che
+          la CSP blocca, la sospensione non si risolve e l'intera scena (scaffali e bottiglie) non compare mai. */}
+      <Html position={[0, -0.16, 0.2]} center distanceFactor={6}>
+        <p
+          className="pointer-events-none whitespace-nowrap text-[11px] font-medium text-crema"
+          data-testid="cantina-3d-modulo"
+        >
+          {mod.label}
+        </p>
+      </Html>
     </group>
   );
 }

@@ -164,6 +164,28 @@ sources of truth are forbidden.
 
 ## Security invariants
 
+### Secrets — binding, operational P0
+
+This section prevails over any broader authorization in this file or in a task.
+Procedures, consumer inventory and rotation: `docs/SECRETS_PRODUCTION.md`.
+
+- No AI agent reads, obtains, prints, copies, exports, decodes or transmits a
+  real Production credential, nor asks the founder for one.
+- Never run a command or call an API, MCP tool, CLI or browser page that **can**
+  return a secret or environment-variable value (environment dumps, hosting
+  env-var readers, vault or API-key readers), even if you would not print it.
+  Verify metadata only (names, scopes, contexts, dates) with tools that
+  guarantee no values; if none exists, report the item as not verified.
+- No credential goes into a prompt, chat, log, report, memory, repository or
+  temporary file. Production secrets never reach development or Preview
+  environments; tests use only synthetic or isolated-environment credentials.
+- Only authorized server-side runtimes use Production credentials, through their
+  own variables. Verify behaviour through those services, never with the value.
+- The founder alone types each new secret into the target platform. Agents never
+  rotate or revoke Production keys, the JWT secret or auth credentials.
+- Before anything creates a preview, confirm it cannot receive Production
+  credentials. `netlify-ignore.sh` is defence in depth, not that confirmation.
+
 ### Trust boundaries
 
 - The frontend is never a trust boundary. It cannot assign roles, confirm a

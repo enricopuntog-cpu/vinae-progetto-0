@@ -40,6 +40,8 @@ const apriTetti = (aperti: boolean) =>
     // lo storico del Sommelier segue gli utenti con una cascata che la pulizia in modalità replica non esegue
     : `delete from public.sommelier_messaggi;
        delete from private.ai_chiamate; delete from private.ai_tariffe where inserita_da = '${TARIFFA}';
+       -- anche gli ingressi: contano per la quota oraria dei nuovi account, che tre progetti di fila esauriscono
+       delete from private.ai_porte; delete from private.ai_segnalazioni;
        update private.ai_budget_settings set richieste_giorno = null, richieste_mese = null, spesa_giorno_usd = null;`);
 
 test.describe.serial("WI-020 · Sommelier attraverso la sua Edge Function", () => {
@@ -121,6 +123,17 @@ test.describe.serial("WI-020 · Sommelier attraverso la sua Edge Function", () =
     await expect.poll(async () => (await prova()).chiamate.length).toBe(2);
     expect((await prova()).chiamate.at(-1)!.prompt).not.toContain('"datiCatalogo"');
     expect((await prova()).chiamate.at(-1)!.prompt).not.toContain("<<<DATI_VINEA");
+
+    // A pannello chiuso: la scheda in Cantina senza foto mostra il ripiego. L'immagine è lazy e il pannello aperto blocca
+    // lo scorrimento, quindi nelle istantanee a pagina intera può comparire come riquadro ancora vuoto.
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("sommelier-panel")).toBeHidden();
+    const foto = page.locator('[data-testid^="wine-card-link-"] img').first();
+    // scroll esplicito: su WebKit `scrollIntoViewIfNeeded` non muove una scheda con `content-visibility: auto`
+    await foto.evaluate((img) => img.scrollIntoView({ block: "center" }));
+    await expect.poll(() => foto.evaluate((img: HTMLImageElement) => (img.complete ? img.naturalWidth : 0)),
+      { message: "la foto della scheda si carica" }).toBeGreaterThan(0);
+    await istantanea(page, info, "23-scheda-cantina-foto");
     await contesto.close();
   });
 
