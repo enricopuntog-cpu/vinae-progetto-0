@@ -37,6 +37,8 @@ ARG NEXT_PUBLIC_ACCESSORI_NAV_MOBILE
 ARG NEXT_PUBLIC_MARKET_VALIDATION_ENABLED
 
 ENV NEXT_TELEMETRY_DISABLED=1 VINEA_BUILD_STANDALONE=true
+# Prima di incorporare i valori: nessuna credenziale server in una variabile pubblica.
+RUN node scripts/controlla-variabili-pubbliche.mjs
 RUN bun run build
 
 FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS runtime

@@ -40,6 +40,7 @@ Nessun worker, scheduler o agente è stato creato o avviato.
 | `frontend-next/Dockerfile`, `.dockerignore` | immagine riproducibile: Node 22, Bun 1.3.14, basi fissate per digest, output standalone, utente non root, healthcheck, SIGTERM |
 | `frontend-next/next.config.ts` | standalone solo con `VINEA_BUILD_STANDALONE=true`; trasferite da Netlify l'eccezione `/brand/*` e il 301 di `www` |
 | `frontend-next/src/lib/infra/container-contratto.test.ts` | in CI: nessun `ARG` segreto, nessuna variabile pubblica dimenticata |
+| `frontend-next/scripts/controlla-variabili-pubbliche.mjs` | la build si ferma se una variabile pubblica contiene una credenziale server |
 | `.github/scripts/container-smoke.mjs`, `workflows/container.yml` | collaudo del contenitore in esecuzione, con soli valori sintetici |
 | `frontend-next/scripts/e2e-serve-container.mjs` | `E2E_CONTENITORE=1`: la suite browser contro l'immagine |
 | `tools/infra/vineawineclub.com.zone`, `verifica-dns.mjs` | backup dei record pubblici e controllo di parità |
@@ -58,6 +59,7 @@ Non c'è un `railway.json`: la «Config as Code» di Railway è deprecata, non �
 | `URL` per le anteprime social | ripiego su `AUTH_REDIRECT_ORIGIN` |
 | `Netlify-CDN-Cache-Control` | innocuo altrove; resta fino alla dismissione. Le pagine hanno `private, no-store` |
 | ottimizzazione immagini della CDN | `sharp` nel processo (verificato) |
+| limite della piattaforma sul corpo delle richieste | Cloudflare Free ammette 100 MB: il webhook di pagamento ora legge a flusso e si ferma a 1 MB (upload ed eventi lo facevano già) |
 | comando `ignore` | non serve: su Railway le anteprime restano disattivate |
 
 ## 3. Variabili del servizio `vinea-web`
@@ -95,6 +97,11 @@ appartengano: **verificare nel pannello Hobby prima di inserire il segreto**.
 
 ## 4. Railway: preparazione (founder o agente con il connettore Railway)
 
+**Confine per gli agenti.** Variabili e token del tunnel li inserisce **solo il founder**. Un agente, con connettore, CLI
+o browser, non usa strumenti che leggono o restituiscono variabili, non apre né fotografa le pagine delle variabili o
+del token e, mentre il founder inserisce un segreto, non guarda quella schermata. Se `TUNNEL_TOKEN` si espone va
+sostituito subito: chi lo ha può collegare un proprio connettore e ricevere traffico del sito.
+
 In questa sessione il connettore Railway **non risulta collegato** (registro: `connected: false`), quindi nessun
 progetto, servizio o account Railway è stato letto o creato. Prima di creare, **controllare che non esista già un
 progetto Vinea**.
@@ -109,8 +116,12 @@ progetto Vinea**.
 5. Variabili non segrete del §3. Primo deploy **senza alcun segreto**: log di avvio puliti e healthcheck verde.
 6. Facoltativo, prima di inserire segreti: generare per pochi minuti un dominio Railway, controllare `/api/health`,
    la home e gli header, poi **rimuoverlo**. Senza chiave server il sito legge solo con la publishable.
-7. Founder: creare in Supabase la secret key «vinea-web-railway» e digitarla in Railway come Sealed. Da qui il
-   servizio non deve più avere domini pubblici.
+7. **Prima del segreto**, provare che l'origine sia chiusa: nella scheda Networking di `vinea-web` nessun dominio e
+   nessun TCP Proxy, e l'eventuale vecchio URL temporaneo non risponde più. Poi, founder: creare in Supabase la secret
+   key «vinea-web-railway» e digitarla in Railway come Sealed. Se il piano non offre le Sealed Variables, **fermarsi**.
+   Da qui il servizio non deve più avere domini pubblici.
+   La build si ferma se una `NEXT_PUBLIC_*` contiene una credenziale server (publishable e secret scambiate); in quel
+   caso correggere il valore, e se il sito era già pubblicato con quel valore sostituire la chiave.
 8. Servizio `vinea-tunnel` da immagine `cloudflare/cloudflared` con tag di versione fisso (ultima release letta il
    30/11: `2026.11.2`; confermare che il tag esista su Docker Hub), comando di avvio
    `tunnel --no-autoupdate run`, variabile Sealed `TUNNEL_TOKEN`, stessa regione, nessun dominio, limiti 0,5 vCPU e
@@ -207,9 +218,9 @@ valide: **le chiavi legacy non si disattivano finché serve poter tornare a Netl
 | **C** DNS a Cloudflare, **traffico invariato** | founder, agente | passo 0; aggiungere la zona Free; importare il file di zona; **tutti i record DNS only**; impostazioni del §5; completare con l'inventario Netlify. **Prima** di cambiare delega: `node tools/infra/verifica-dns.mjs --nameserver <ns>.ns.cloudflare.com` tutto OK (interroga i soli nameserver nuovi). Poi cambiare i nameserver | stesso comando e `--solo-posta` senza `--nameserver`; posta Microsoft 365 **in entrata e in uscita**; un'email di accesso Resend ricevuta; `status.` 200; sito 200 ancora da Netlify (in Pages, il dominio `status` resta «Active») | rimettere i nameserver `nsone.net`. **La zona Netlify non si tocca e non si elimina** |
 | **D** prova dal dominio | founder | nel tunnel pubblicare il solo `nuovo.vineawineclub.com` | §9 | togliere l'hostname |
 | **E** informativa | founder, agente | approvare il testo sull'hosting (sotto) e mergiarlo con il resto fermo su Netlify | testo su Railway | revert |
-| **F** cutover | founder | nel tunnel pubblicare apice e `www`; i due record `CNAME` verso Netlify vengono sostituiti da quelli del tunnel, proxied. Solo quei due | `/api/health` e home 200 con `server: cloudflare`; `www` 301; login; `verifica-dns.mjs --solo-posta` | rimettere `@` → `apex-loadbalancer.netlify.com` e `www` → `timely-lokum-43a12e.netlify.app`, **DNS only** |
-| **G** collaudo Production autorizzato | founder, agente | §9 sull'apice; osservazione di almeno 7 giorni | nessuna regressione, consumi nel previsto | come F |
-| **H** revoca legacy | founder | `SECRETS_PRODUCTION.md` §5, fasi E e F. **Chiude il ritorno a Netlify** | backup, payout e upload verdi | solo quanto indicato lì |
+| **F** cutover | founder | **prima**, il controllo dei limiti Auth del §12; nel tunnel pubblicare apice e `www`; i due record `CNAME` verso Netlify vengono sostituiti da quelli del tunnel, proxied. Solo quei due | `/api/health` e home 200 con `server: cloudflare`; `www` 301; login; `verifica-dns.mjs --solo-posta` | rimettere `@` → `apex-loadbalancer.netlify.com` e `www` → `timely-lokum-43a12e.netlify.app`, **DNS only** |
+| **G** collaudo Production autorizzato | founder, agente | **rimuovere `nuovo.`** dal tunnel e dal DNS (non deve restare un secondo ingresso con un proprio ambito di cookie); §9 sull'apice; osservazione di almeno 7 giorni | nessuna regressione, consumi nel previsto | come F |
+| **H** revoca legacy | founder | **vietata finché le fasi B, C e D di `SECRETS_PRODUCTION.md` §5.2 non sono verdi** (ramo Edge mergiato e flag acceso, chiavi di backup e payout sostituite): le function usano ancora la `service_role`. Poi fasi E e F. **Chiude il ritorno a Netlify** | backup, payout e upload verdi | solo quanto indicato lì |
 | **I** dismissione | founder dopo approvazione finale | §11 | | nessuno |
 
 Rischio del ritorno in F: con il DNS fuori da Netlify, il rinnovo del certificato del sito Netlify non è documentato
@@ -287,6 +298,14 @@ Eliminare Netlify **non revoca** la vecchia `service_role`: lo fa solo la fase H
   Railway (provato nell'immagine, senza rete, su Docker locale), disponibilità delle Sealed Variables su Hobby.
 - **Una sola replica:** un deploy o un riavvio può dare pochi secondi di errore; i limiti di volume di
   `technical-events` e `csp-report` sono per processo.
+- **Limiti Auth per IP (ipotesi, non verificata):** `/auth/confirm`, `/auth/recupero`, `/auth/accesso` e
+  `/auth/callback` chiamano Supabase dal server; con una sola replica l'IP di uscita è in pratica uno. Molti token
+  falsi ma ben formati potrebbero esaurire un limite condiviso e rallentare gli accessi veri. Prima di F: leggere i
+  limiti Auth nel pannello Supabase e valutare la regola di rate limit del piano Free su `/auth/*` con azione di
+  blocco, non di sfida.
+- **Rilascio payout:** con `verify_jwt` spento (ramo Edge) il job token è l'unica porta. Il confronto esce subito se
+  la lunghezza differisce, quindi la rivela: irrilevante per un token casuale di almeno 32 caratteri. Il founder
+  conferma la lunghezza senza mostrarlo.
 - **IP del client:** il limite del webhook Stripe usa il primo valore di `x-forwarded-for`, che il chiamante può
   scrivere. Il limite si applica **dopo** la verifica della firma, quindi non apre un varco; con i pagamenti attivi
   conviene usare `cf-connecting-ip`, affidabile qui perché l'origine è raggiungibile solo dal tunnel. Non modificato.

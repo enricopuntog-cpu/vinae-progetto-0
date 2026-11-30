@@ -128,6 +128,16 @@ try {
     if (build.status !== 0) throw new Error("docker build fallita");
   }
 
+  // ---- barriera sui valori pubblici: la build si ferma e non ripete il valore ----
+  if (!process.env.VINEA_SMOKE_IMAGE) {
+    const scambiata = "sb_secret_sentinella_scambiata_per_publishable";
+    const rifiutata = docker(["build", "--progress=plain", "-t", `${IMMAGINE}-rifiutata`,
+      "--build-arg", `NEXT_PUBLIC_SUPABASE_ANON_KEY=${scambiata}`, app]);
+    const uscita = rifiutata.out + rifiutata.err;
+    controlla("una secret key in una variabile pubblica ferma la build",
+      !rifiutata.ok && uscita.includes("Credenziale server in una variabile pubblica: NEXT_PUBLIC_SUPABASE_ANON_KEY"), uscita.slice(-600));
+  }
+
   // ---- immagine ----
   const config = JSON.parse(docker(["image", "inspect", IMMAGINE]).out)[0];
   controlla("l'immagine gira come utente non root", config.Config.User === "node", config.Config.User);
@@ -217,6 +227,9 @@ try {
     marchio.stato === 200 && marchio.h["cross-origin-resource-policy"] === "cross-origin" && marchio.h["cache-control"] === "public, max-age=86400",
     `${marchio.stato} ${marchio.h["cross-origin-resource-policy"]} ${marchio.h["cache-control"]}`,
   );
+
+  const inesistente = await chiama(porta, "/brand/inesistente.png");
+  controlla("un percorso inesistente sotto /brand non è memorizzabile", inesistente.stato === 404 && /private|no-store/.test(String(inesistente.h["cache-control"])), `${inesistente.stato} ${inesistente.h["cache-control"]}`);
 
   for (const asset of ["/ocr/worker.min.js", "/ocr/core/tesseract-core-simd-lstm.wasm.js", "/ocr/lang/ita.traineddata.gz", "/favicon.ico", "/robots.txt"]) {
     const r = await chiama(porta, asset);
@@ -323,7 +336,7 @@ try {
   const portaSenza = avvia(`${NOME}-senza-origine`, {});
   await attendi(portaSenza);
   const senza = await chiama(portaSenza, "/auth/callback?code=x", { intestazioni: { host: "evil.example", "x-forwarded-host": "evil.example" } });
-  controlla("senza AUTH_REDIRECT_ORIGIN nessun redirect segue l'Host", !String(senza.h.location ?? "").includes("evil.example"), `${senza.stato} ${senza.h.location}`);
+  controlla("senza AUTH_REDIRECT_ORIGIN si fallisce chiusi: nessun redirect", senza.stato === 503 && senza.h.location === undefined, `${senza.stato} ${senza.h.location}`);
 } catch (errore) {
   controlla("il collaudo si è concluso", false, errore?.stack ?? errore);
 } finally {

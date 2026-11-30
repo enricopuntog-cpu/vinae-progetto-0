@@ -6,10 +6,13 @@
 //   node tools/infra/verifica-dns.mjs --solo-posta [--nameserver ...]
 //       solo i record di posta e di verifica: è il controllo da ripetere dopo il cutover del sito
 //
-// L'apice e `www` si confrontano solo con `--sito netlify` (predefinito: gli indirizzi devono coincidere con quelli
-// del bersaglio Netlify); con `--sito qualsiasi` basta che rispondano. Esce 1 se un record manca o differisce.
+// Apice e `www`: gli indirizzi si leggono dal nameserver in esame e con `--sito netlify` (predefinito) a CIASCUNO di
+// essi si apre una richiesta HTTPS, senza passare dal DNS di sistema: deve rispondere Netlify, quindi un bersaglio
+// errato o un record rimasto proxied si vedono prima della delega. Con `--sito qualsiasi` basta che esistano.
+// Esce 1 se un record manca o differisce.
 import { readFileSync } from "node:fs";
 import { Resolver } from "node:dns/promises";
+import { request as richiestaHttps } from "node:https";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -70,6 +73,40 @@ export async function confronta(attesi, leggiRecord) {
   return esiti;
 }
 
+/** Intestazione `server` di `https://nome/api/health` chiesta a QUELL'indirizzo: nome e certificato restano quelli veri. */
+export function serverAllIndirizzo(nome, indirizzo) {
+  return new Promise((risolvi) => {
+    const richiesta = richiestaHttps({
+      host: nome, servername: nome, path: "/api/health", timeout: 15_000,
+      lookup: (_host, opzioni, esito) =>
+        opzioni?.all ? esito(null, [{ address: indirizzo, family: 4 }]) : esito(null, indirizzo, 4),
+    }, (risposta) => {
+      risposta.resume();
+      risolvi(String(risposta.headers.server ?? ""));
+    });
+    richiesta.on("timeout", () => richiesta.destroy(new Error("timeout")));
+    // Un indirizzo che non risponde o non ha il certificato del dominio è una differenza, non un guasto del controllo.
+    richiesta.on("error", (errore) => risolvi(`errore: ${errore.code ?? errore.message}`));
+    richiesta.end();
+  });
+}
+
+/** Netlify risponde con indirizzi del suo bilanciatore che cambiano: si prova chi risponde, non un indirizzo fisso. */
+export async function confrontaSito(record, indirizziDi, serverDi, modo) {
+  const esiti = [];
+  for (const r of record) {
+    const indirizzi = await indirizziDi(r.nome);
+    const servitori = modo === "netlify" ? await Promise.all(indirizzi.map((ip) => serverDi(r.nome, ip))) : [];
+    const ok = indirizzi.length > 0 && servitori.every((s) => s.toLowerCase() === "netlify");
+    esiti.push({
+      nome: r.nome, tipo: "A", ok,
+      valore: modo === "netlify" ? "ogni indirizzo servito da Netlify" : "almeno un indirizzo",
+      trovati: indirizzi.map((ip, i) => (servitori.length ? `${ip} (${servitori[i] || "senza server"})` : ip)),
+    });
+  }
+  return esiti;
+}
+
 async function principale(argomenti) {
   const opzione = (nome) => {
     const i = argomenti.indexOf(nome);
@@ -86,17 +123,9 @@ async function principale(argomenti) {
   const esiti = await confronta(zona.filter((r) => !eRecordDelSito(r)), (n, t) => leggi(resolver, n, t));
 
   if (!argomenti.includes("--solo-posta")) {
-    for (const r of zona.filter(eRecordDelSito)) {
-      const indirizzi = await leggi(resolver, r.nome, "A");
-      let ok = indirizzi.length > 0;
-      if (ok && (opzione("--sito") ?? "netlify") === "netlify") {
-        // Netlify risponde con indirizzi del suo bilanciatore che cambiano: si verifica che il server del dominio sia
-        // ancora Netlify, non un indirizzo fisso.
-        const risposta = await fetch(`https://${r.nome}/api/health`, { redirect: "manual", signal: AbortSignal.timeout(15000) });
-        ok = (risposta.headers.get("server") ?? "").toLowerCase() === "netlify";
-      }
-      esiti.push({ nome: r.nome, tipo: "A", valore: "sito raggiungibile", ok, trovati: indirizzi });
-    }
+    esiti.push(...await confrontaSito(
+      zona.filter(eRecordDelSito), (nome) => leggi(resolver, nome, "A"), serverAllIndirizzo, opzione("--sito") ?? "netlify",
+    ));
   }
 
   for (const e of esiti) {

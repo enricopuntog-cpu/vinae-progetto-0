@@ -6,6 +6,7 @@
 import { describe, expect, it } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { pubblicheConSegreto } from "../../../scripts/controlla-variabili-pubbliche.mjs";
 
 const app = join(import.meta.dir, "..", "..", "..");
 const leggi = (percorso: string) => readFileSync(join(app, percorso), "utf8").replace(/\r\n/g, "\n");
@@ -55,6 +56,34 @@ describe("immagine del sito: confine dei segreti", () => {
       expect(esclusi).toContain(voce);
     }
     expect(esclusi.filter((r) => r.startsWith("!"))).toEqual([]);
+  });
+});
+
+describe("immagine del sito: valori nelle variabili pubbliche", () => {
+  const jwt = (role: string) => `e30.${Buffer.from(JSON.stringify({ role })).toString("base64url")}.firma-finta`;
+
+  it("publishable, anon legacy, URL e flag passano", () => {
+    expect(pubblicheConSegreto({
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "sb_publishable_finta",
+      NEXT_PUBLIC_SUPABASE_URL: "https://progetto.supabase.invalid",
+      NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: "pk_test_finta",
+      NEXT_PUBLIC_CLUBS_ENABLED: "false",
+      ALTRA_ANON: jwt("anon"),
+      SUPABASE_SERVICE_ROLE_KEY: "sb_secret_finta_nel_posto_giusto",
+    })).toEqual([]);
+    expect(pubblicheConSegreto({ NEXT_PUBLIC_SUPABASE_ANON_KEY: jwt("anon") })).toEqual([]);
+  });
+
+  it("secret key, service_role legacy e chiavi server di Stripe si fermano, anche fra virgolette", () => {
+    for (const valore of ["sb_secret_finta", '  "sb_secret_finta" ', jwt("service_role"), "sk_test_finta", "sk_live_finta", "rk_live_finta", "whsec_finta"]) {
+      expect(pubblicheConSegreto({ NEXT_PUBLIC_SUPABASE_ANON_KEY: valore })).toEqual(["NEXT_PUBLIC_SUPABASE_ANON_KEY"]);
+    }
+  });
+
+  it("il controllo gira prima della build che incorpora i valori", () => {
+    const controllo = dockerfile.indexOf("RUN node scripts/controlla-variabili-pubbliche.mjs");
+    expect(controllo).toBeGreaterThan(-1);
+    expect(controllo).toBeLessThan(dockerfile.indexOf("RUN bun run build"));
   });
 });
 

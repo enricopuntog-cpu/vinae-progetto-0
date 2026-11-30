@@ -4,6 +4,10 @@
 **/.env*
 *.pem
 **/*.pem
+*.key
+**/*.key
+.npmrc
+.netlify
 
 node_modules
 .next

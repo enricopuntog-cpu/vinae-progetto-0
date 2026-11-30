@@ -116,6 +116,30 @@ describe("webhook Stripe: instradamento dei domini", () => {
     expect(chiamate).toHaveLength(0);
   });
 
+  it("INFRA-01: senza Content-Length la lettura si ferma al tetto, senza accumulare il resto", async () => {
+    const BLOCCO = 256 * 1024;
+    let serviti = 0;
+    const corpo = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        // 64 blocchi = 16 MiB offerti: la route deve smettere poco oltre 1 MiB.
+        if (serviti >= 64) return controller.close();
+        serviti += 1;
+        controller.enqueue(new Uint8Array(BLOCCO).fill(97));
+      },
+    }, { highWaterMark: 0 });
+    const res = await POST(
+      new Request("http://localhost/api/public/webhooks/stripe", {
+        method: "POST",
+        headers: { "stripe-signature": "t=1,v1=00" },
+        body: corpo,
+        duplex: "half",
+      } as RequestInit),
+    );
+    expect(res.status).toBe(413);
+    expect(serviti).toBeLessThan(8);
+    expect(chiamate).toHaveLength(0);
+  });
+
   it("payload modificato dopo la firma: rifiutato", async () => {
     const payload = evento({ vinea_dominio: "accessori" });
     const t = Math.floor(Date.now() / 1000);

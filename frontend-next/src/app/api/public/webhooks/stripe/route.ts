@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
+import { riceviMediaPubblico } from "@/lib/images/ricevi-media-pubblico";
 import { traduciEventoStripe } from "@/lib/payments/payment-state";
 import {
   isStripeAccountEvent,
@@ -39,14 +40,28 @@ export const POST = async (request: Request): Promise<NextResponse> => {
   }
 
   // Il tetto precede la firma: verificarla costa, e il corpo arriva da chiunque (GAP-019).
-  const dichiarati = Number(request.headers.get("content-length") ?? "0");
-  if (dichiarati > LIMITE_CORPO_BYTE) {
+  const lunghezza = request.headers.get("content-length");
+  const dichiarati = lunghezza === null ? null : Number(lunghezza);
+  if (dichiarati !== null && dichiarati > LIMITE_CORPO_BYTE) {
     return NextResponse.json({ error: "Corpo troppo grande." }, { status: 413 });
   }
-  const payload = await request.text();
-  if (new TextEncoder().encode(payload).length > LIMITE_CORPO_BYTE) {
+  // INFRA-01: si legge a flusso e ci si ferma al tetto. Senza Content-Length il corpo non va accumulato per intero:
+  // fuori da Netlify non c'è più un limite della piattaforma a monte. La lettura limitata è quella degli upload.
+  const ricevuto = await riceviMediaPubblico(
+    request.body,
+    "application/json",
+    LIMITE_CORPO_BYTE,
+    dichiarati !== null && Number.isSafeInteger(dichiarati) && dichiarati > 0 ? dichiarati : null,
+    AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]),
+  );
+  if (ricevuto.status === 413) {
     return NextResponse.json({ error: "Corpo troppo grande." }, { status: 413 });
   }
+  if (ricevuto.status === 408) {
+    return NextResponse.json({ error: "Richiesta interrotta." }, { status: 408 });
+  }
+  // Corpo vuoto o incompleto: nessuna firma può valere, e la risposta resta quella di sempre.
+  const payload = ricevuto.file ? await ricevuto.file.text() : "";
   if (!signature || !(await verifyStripeSignature({ payload, header: signature, secret }))) {
     return NextResponse.json({ error: "Firma non valida." }, { status: 400 });
   }
