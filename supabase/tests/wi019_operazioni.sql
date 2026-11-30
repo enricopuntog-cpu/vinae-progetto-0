@@ -140,8 +140,8 @@ declare
   v_hb jsonb;
 begin
   delete from private.media_pubblici_upload;
-  insert into wi019_esiti values (7, 'sono 33 controlli con codici unici e a riposo i nuovi non segnalano',
-    (select count(*) = 33 and count(distinct code) = 33 from brain.sentinel_checks())
+  insert into wi019_esiti values (7, 'sono 36 controlli (3 di WI-020) con codici unici e a riposo i nuovi non segnalano',
+    (select count(*) = 36 and count(distinct code) = 36 from brain.sentinel_checks())
     and pg_temp.conta('media_caricamenti_sospesi') = 0 and pg_temp.conta('media_scritture_incerte') = 0
     and pg_temp.conta('media_rimozioni_esaurite') = 0 and pg_temp.conta('media_recupero_arretrato') = 0
     and pg_temp.conta('agente_senza_battito') = 0);
@@ -161,7 +161,7 @@ begin
   values ('wi019_grid', 'Fixture WI-019', 'wi019_grid_agente', true, array['fixture.wi019']);
   v_run := brain.sentinel_run('wi019-griglia');
   insert into wi019_esiti values (9, 'Sentinel esegue tutti i controlli e apre le anomalie nuove con la gravità attesa',
-    v_run ->> 'controlli' = '33' and v_run ->> 'non_eseguiti' = '0'
+    v_run ->> 'controlli' = '36' and v_run ->> 'non_eseguiti' = '0'
     and pg_temp.conta('media_caricamenti_sospesi') = 16
     and (select array_agg(code || ':' || severity order by code) from brain.anomalies
          where status = 'aperta' and code in ('media_caricamenti_sospesi', 'media_scritture_incerte',

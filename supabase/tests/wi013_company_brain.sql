@@ -210,11 +210,11 @@ insert into fx values ('s6', brain.sentinel_run('collaudo')::text);
 select pg_temp.rec(25, 'controllo non eseguito: dichiarato (solo SQLSTATE), gli altri continuano',
   (pg_temp.f('s6')::jsonb ->> 'esito') = 'parziale'
   -- WI-016D: leggono la stessa tabella le proposte vecchie e quelle in quarantena. WI-019 aggiunge quattro controlli
-  -- sui media pubblici e il battito dei worker: i controlli totali sono 33
+  -- sui media pubblici e il battito dei worker: con i 3 di WI-020 i controlli totali sono 36
   and (pg_temp.f('s6')::jsonb ->> 'non_eseguiti') = '2'
   and (select count(*) = 2 and bool_and(category = 'sentinel' and evidence ->> 'sqlstate' = '42P01') from brain.anomalies
         where fingerprint in ('controllo_non_eseguito:proposte_catalogo_vecchie', 'controllo_non_eseguito:proposte_in_quarantena'))
-  and (select checks_run = 33 from brain.sentinel_runs order by id desc limit 1), pg_temp.f('s6'));
+  and (select checks_run = 36 from brain.sentinel_runs order by id desc limit 1), pg_temp.f('s6'));
 alter table catalog.contributions_nascoste_wi013 rename to contributions;
 select brain.sentinel_run('collaudo') into temp table s7;
 select pg_temp.rec(26, 'tornato eseguibile, l''anomalia del controllo si chiude',
