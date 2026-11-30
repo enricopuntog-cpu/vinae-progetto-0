@@ -44,7 +44,8 @@ export function EsitoStima({ esito }: { esito: EsitoStimaUtente }) {
         </p>
       )}
       <p className="mt-1 text-muted-foreground">
-        I prezzi richiesti negli annunci non sono vendite e non entrano nel calcolo. Non è una perizia né un&apos;offerta.
+        I prezzi richiesti negli annunci non sono vendite e non entrano nel calcolo. Non tiene conto delle condizioni di questa bottiglia. Non è una perizia né
+        un&apos;offerta.
       </p>
     </div>
   );
