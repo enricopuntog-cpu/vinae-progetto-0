@@ -226,6 +226,28 @@ describe("tentativi, riserva e contabilità", () => {
     expect(di(s, "ai_porta_chiudi")).toHaveLength(1);
   });
 
+  it("WI-020: annullata fra prenotazione e invio, la chiamata mai partita si consuntiva a zero token", async () => {
+    const chiamante = new AbortController();
+    s.segnaleClient = chiamante.signal;
+    s.allaLetturaDellaPrenotazione = () => chiamante.abort();
+    expect((await catalogo.chiama({ hint: "barolo" })).status).toBe(503);
+    expect(s.chiamate).toHaveLength(0);
+    expect(di(s, "ai_budget_consuntivo")).toEqual([{
+      p_richiesta: "richiesta-1", p_esito: "interrotta_client", p_token_input: 0, p_token_output: 0,
+    }]);
+    expect(di(s, "ai_budget_esito")).toHaveLength(0);
+  });
+
+  it("WI-020: dopo l'invio il consumo ignoto resta ignoto e conta il massimo prenotato", async () => {
+    s.ambiente.AI_TIMEOUT_SECONDS = "0.05";
+    s.fornitore = [{ attesa: "header" }];
+    expect((await catalogo.chiama({ hint: "barolo" })).status).toBe(503);
+    expect(s.chiamate).toHaveLength(1);
+    expect(di(s, "ai_budget_consuntivo")).toEqual([{
+      p_richiesta: "richiesta-1", p_esito: "guasto_fornitore", p_token_input: null, p_token_output: null,
+    }]);
+  });
+
   it("WI-017: un modello inatteso non sblocca la prenotazione con token attribuiti alla tariffa sbagliata", async () => {
     s.fornitore = [{ contenuto: PICKS, modello: "modello-discordante" }];
     expect((await pairing.chiama({ query: "brasato" })).status).toBe(502);

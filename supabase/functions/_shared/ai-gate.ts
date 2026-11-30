@@ -267,7 +267,7 @@ export type EsitoChiamata =
   | "formato_non_valido"
   | "errore_applicativo";
 
-/** Chiude la prenotazione una volta sola. Senza i token del fornitore resta contato il massimo prenotato. */
+/** Chiude la prenotazione una volta sola. Senza un consumo certo resta contato il massimo prenotato. */
 export const registraConsuntivo = async (
   supabase: SupabaseClient,
   richiestaId: string,
@@ -526,12 +526,14 @@ export const chiamataGovernata = async <T>(o: OpzioniGovernata<T>): Promise<Gove
         trasferita = true;
         return { ok: true, valore, richiestaId, uso: () => uso, segnale, termina };
       } catch (errore) {
+        // Fra prenotazione e invio c'è solo il controllo di annullamento: se la chiamata non è partita il consumo è
+        // zero con certezza. Dopo l'invio un consumo non dichiarato resta ignoto e conta il massimo prenotato.
         if (o.segnaleClient.aborted) {
-          await registraConsuntivo(o.supabase, richiestaId, "interrotta_client", uso);
+          await registraConsuntivo(o.supabase, richiestaId, "interrotta_client", inoltrata ? uso : { input: 0, output: 0 });
           return nonDisponibile();
         }
         if (!inoltrata) {
-          await registraConsuntivo(o.supabase, richiestaId, "errore_applicativo", uso);
+          await registraConsuntivo(o.supabase, richiestaId, "errore_applicativo", { input: 0, output: 0 });
           return nonDisponibile();
         }
         if (segnale.aborted) {
