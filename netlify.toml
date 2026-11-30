@@ -2,6 +2,8 @@
   base = "frontend-next"
   command = "bun run build"
   publish = ".next"
+  # Fuori da Production il build è chiuso per difetto (dati reali e chiave di servizio): vedi lo script.
+  ignore = "bash scripts/netlify-ignore.sh"
 
 [build.environment]
   BUN_VERSION = "1.3.14"
