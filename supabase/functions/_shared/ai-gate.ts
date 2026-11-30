@@ -13,6 +13,7 @@
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { aiCorsHeadersFor } from "./ai-cors.ts";
+import { chiaveServizio } from "./chiave-servizio.ts";
 import { AiFormatError, AiProviderError, attendiAi, timeoutMs, creaAiProvider, requestIdOpaco, type AiCall, type AiProvider, type AiUso } from "./ai-provider.ts";
 import { impronta, rilevaDatiSensibili, rilevaIstruzioniSospette } from "./ai-sicurezza.ts";
 
@@ -126,7 +127,7 @@ export const apriPorta = async (
 
   let supabase: SupabaseClient;
   try {
-    supabase = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), {
+    supabase = createClient(env("SUPABASE_URL"), chiaveServizio((nome) => Deno.env.get(nome)), {
       auth: { persistSession: false, autoRefreshToken: false },
     });
   } catch {

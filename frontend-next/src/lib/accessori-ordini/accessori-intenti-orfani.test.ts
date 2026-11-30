@@ -163,6 +163,7 @@ beforeAll(async () => {
   const sorgente = leggiRepo("supabase/functions/payments-checkout/index.ts")
     .replace('"@supabase/supabase-js"', JSON.stringify(slash(stub)))
     .replace('"../_shared/cors.ts"', JSON.stringify(fn("_shared/cors.ts")))
+    .replace('"../_shared/chiave-servizio.ts"', JSON.stringify(fn("_shared/chiave-servizio.ts")))
     .replace('"./providers/stripe.ts"', JSON.stringify(fn("payments-checkout/providers/stripe.ts")));
   expect(sorgente).not.toContain("@supabase/supabase-js");
   const copia = join(dir, "index.ts");

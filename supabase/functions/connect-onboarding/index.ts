@@ -16,6 +16,7 @@
 
 import { createClient } from "@supabase/supabase-js";
 import { corsHeadersFor } from "../_shared/cors.ts";
+import { chiaveServizio } from "../_shared/chiave-servizio.ts";
 import type { ConnectProvider } from "../_shared/payment-provider.ts";
 import { creaStripeConnectProvider } from "./providers/stripe.ts";
 
@@ -71,9 +72,15 @@ Deno.serve(async (request) => {
   const accessToken = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
   if (!accessToken) return json({ error: "Autenticazione richiesta." }, 401, corsHeaders);
 
-  const supabase = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
+  let supabase: ReturnType<typeof createClient>;
+  try {
+    supabase = createClient(env("SUPABASE_URL"), chiaveServizio((nome) => Deno.env.get(nome)), {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+  } catch {
+    // Configurazione della chiave incompleta: chiuso, con una risposta che il browser può leggere.
+    return json({ error: "Configurazione server incompleta." }, 503, corsHeaders);
+  }
   const { data: authData, error: authError } = await supabase.auth.getUser(accessToken);
   if (authError || !authData.user) return json({ error: "Sessione non valida." }, 401, corsHeaders);
   const sellerId = authData.user.id;

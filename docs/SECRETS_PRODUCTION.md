@@ -23,8 +23,8 @@ locale effimero. `frontend/` e `backend/` non nominano chiavi Supabase. Nessun c
 il formato (l'unica decodifica JWT riguarda il token dell'utente). `pg_net` compare solo in un esempio commentato.
 
 **Chiave `anon` legacy** (conta quando si disattivano le legacy, perché cadono insieme): `NEXT_PUBLIC_SUPABASE_ANON_KEY`
-del sito, e il secret `SUPABASE_ANON_KEY` di `production-payouts`, che `payouts-release-job.mjs` invia anche come
-`Bearer` a una funzione con `verify_jwt = true`.
+del sito, e il secret `SUPABASE_ANON_KEY` di `production-payouts`: `payouts-release-job.mjs` invia come `Bearer` solo
+una chiave legacy. Con il ramo Edge di INFRA-01, `payouts-release` ha `verify_jwt = false`.
 
 ## 2. Automatismi verificati
 

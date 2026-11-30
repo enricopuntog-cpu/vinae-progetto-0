@@ -453,11 +453,13 @@ verify_jwt = true
 verify_jwt = true
 
 # Non è un endpoint del browser: il chiamante è uno scheduler, non una sessione
-# utente. `verify_jwt` resta attivo e il workflow usa la legacy anon key come JWT
-# di gateway; sopra c'è il secondo fattore `x-vinea-job-token`. La service role
-# resta soltanto nell'ambiente della function e non raggiunge GitHub Actions.
+# utente. INFRA-01: `verify_jwt` è spento per QUESTA SOLA function, perché il
+# controllo del gateway capisce soltanto le chiavi JWT legacy e la publishable key
+# non lo è. L'autorizzazione è `x-vinea-job-token`, confrontato prima di leggere
+# chiavi, corpo e database. La chiave privilegiata resta nell'ambiente della
+# function e non raggiunge GitHub Actions.
 [functions.payouts-release]
-verify_jwt = true
+verify_jwt = false
 
 # Fase 10a — la porta AI senza stato. `verify_jwt` resta attivo come per le
 # altre: il JWT del chiamante attraversa il gateway e non porta nessuna autorità
