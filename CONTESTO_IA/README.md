@@ -20,6 +20,12 @@ Non contiene una seconda costituzione.
 
 Aprire soltanto ciò che serve al task:
 
+- **Hosting (INFRA-01)**: migrazione da Netlify a Railway + Cloudflare, preparata e non eseguita al 30 novembre 2026
+  (il dominio è ancora su Netlify): architettura, variabili, zona DNS e posta, cutover, ritorno, costi e dismissione in
+  [`../docs/RAILWAY_CLOUDFLARE.md`](../docs/RAILWAY_CLOUDFLARE.md); chiavi in
+  [`../docs/SECRETS_PRODUCTION.md`](../docs/SECRETS_PRODUCTION.md). Lezioni durevoli: una regola che vive solo nella
+  configurazione dell'host (`/brand/*`) si perde cambiando host, e un limite garantito dalla piattaforma (corpo delle
+  richieste) va rimesso nel codice.
 - Catalogo vini (WI-001A, fonti, licenza LWIN, handoff WI-001B):
   [`../docs/wine-intelligence/HANDOFF_WI_001B.md`](../docs/wine-intelligence/HANDOFF_WI_001B.md),
   [`SOURCE_REGISTRY.md`](../docs/wine-intelligence/SOURCE_REGISTRY.md) e
