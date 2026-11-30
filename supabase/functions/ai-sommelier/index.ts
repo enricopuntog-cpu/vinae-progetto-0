@@ -285,7 +285,20 @@ const leggiContesto = async (supabase: any, userId: string, richiesta: Richiesta
       return { ok: false, status: 404, corpo: { error: "Questo vino non è disponibile per il Sommelier." } };
     }
     const riga = { ...(vino as RigaVino), formato: annuncio.formato ?? (vino as RigaVino).formato };
-    return { ok: true, blocco: serializzaContesto(costruisciContestoVino(riga, { annoCorrente })).testo };
+    let blocco = serializzaContesto(costruisciContestoVino(riga, { annoCorrente })).testo;
+    // WI-020: dati documentati dal catalogo, SOLO tramite un collegamento rivisto da un curatore. Stessa forma chiusa
+    // della scheda per codice (il codice canonico non entra nel prompt). Se la porta non risponde, nulla cambia.
+    const collegata = await supabase.rpc("vino_scheda_collegata_servizio", { p_wine_id: annuncio.wine_id });
+    if (collegata.error) console.error("[ai-sommelier] vino collegato non disponibile", { code: collegata.error.code });
+    else {
+      const testoDati = serializzaSchedaDocumentata(
+        costruisciSchedaDocumentata({ dati_documentati: collegata.data?.dati_documentati }),
+      );
+      if (testoDati) blocco += `
+Dati documentati dal catalogo per questo vino (collegamento verificato):
+${testoDati}`;
+    }
+    return { ok: true, blocco };
   }
 
   // Cantina: il proprietario è `userId` e basta.

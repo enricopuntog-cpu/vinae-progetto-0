@@ -44,6 +44,9 @@ let righeCanoniche: Riga[];
 let canonicoKo: boolean;
 let schedaCanonica: unknown;
 let schedaKo: boolean;
+/** WI-020: risposta di `vino_scheda_collegata_servizio`; `null` = nessun collegamento rivisto. */
+let vinoCollegato: unknown;
+let vinoCollegatoKo: boolean;
 
 const applica = (righe: Riga[], q: Interrogazione): Riga[] =>
   righe.filter((r) =>
@@ -104,6 +107,9 @@ const fakeSupabase = {
     if (name === "rate_limit_consume") return rateLimitKo ? { data: null, error: { code: "P0001", message: "x" } } : { data: null, error: null };
     if (name === "vini_canonici_scheda_servizio") {
       return schedaKo ? { data: null, error: { code: "XX000", message: "SEGRETO-DI-DB" } } : { data: schedaCanonica, error: null };
+    }
+    if (name === "vino_scheda_collegata_servizio") {
+      return vinoCollegatoKo ? { data: null, error: { code: "PGRST202", message: "SEGRETO-DI-DB" } } : { data: vinoCollegato, error: null };
     }
     if (name === "vini_canonici_cerca_servizio") {
       return canonicoKo ? { data: null, error: { code: "PGRST", message: "SEGRETO-DI-DB" } } : { data: righeCanoniche, error: null };
@@ -328,6 +334,8 @@ const bottigliaRiga = (owner: string, slug: string, extra: Riga = {}, vino: Riga
 
 beforeEach(() => {
   righeLog = [];
+  vinoCollegato = null;
+  vinoCollegatoKo = false;
   const cattura = (...a: unknown[]) => void righeLog.push(a.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(" "));
   console.error = cattura;
   console.log = cattura;
@@ -460,6 +468,31 @@ describe("Sommelier del vino", () => {
     expect(prompt).toContain("Monfortino");
     expect(prompt.indexOf("Quando lo bevo?")).toBeGreaterThan(prompt.indexOf("DATI_VINEA>>>"));
     expect(system).not.toContain("Monfortino");
+  });
+
+  it("WI-020: con un collegamento rivisto aggiunge i dati documentati, con la fonte, nel blocco dati", async () => {
+    vinoCollegato = { codice: "40000000-0000-4000-8000-000000000002", annata: 2019, produttore: "P", nome: "N",
+      dati_documentati: [{ attributo: "grapes", valore: ["Nebbiolo documentato"], fonte: "Consorzio di prova", annata: null }] };
+    await (await chiama({ message: "Che vitigno è?", contesto: { tipo: "vino", annuncio_id: ANNUNCIO } })).text();
+    expect(rpcLog.filter((r) => r.name === "vino_scheda_collegata_servizio").map((r) => r.args)).toEqual([{ p_wine_id: "wine-1" }]);
+    const { system, prompt } = chiamateProvider[0];
+    const blocco = prompt.slice(prompt.indexOf("<<<DATI_VINEA"), prompt.indexOf("DATI_VINEA>>>"));
+    for (const t of ["Dati documentati dal catalogo", "Nebbiolo documentato", "Consorzio di prova"]) expect(blocco).toContain(t);
+    expect(system).not.toContain("Nebbiolo documentato");
+    expect(prompt).not.toContain("40000000-0000-4000-8000-000000000002");
+  });
+
+  it("WI-020: senza collegamento, o se la porta non risponde, il contesto resta quello di prima e nulla trapela", async () => {
+    for (const ko of [false, true]) {
+      vinoCollegatoKo = ko;
+      const prima = chiamateProvider.length;
+      const r = await chiama({ contesto: { tipo: "vino", annuncio_id: ANNUNCIO } });
+      expect(r.status).toBe(200);
+      await r.text();
+      expect(chiamateProvider[prima]!.prompt).not.toContain("Dati documentati dal catalogo");
+      expect(chiamateProvider[prima]!.prompt).not.toContain("SEGRETO-DI-DB");
+    }
+    expect(righeLog.join(" ")).not.toContain("SEGRETO-DI-DB");
   });
 
   it("non porta prezzo, venditore né dati dell'annuncio", async () => {

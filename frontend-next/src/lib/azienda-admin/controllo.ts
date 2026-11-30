@@ -187,7 +187,28 @@ export async function valutaVinoDaPorta(porta: PortaPrezzi, adesso: Date): Promi
   };
 }
 
+/** WI-020: la foto consensata di una pratica e l'ultima evidenza registrata, finché il consenso è vivo. */
+export type FotoPratica = {
+  consenso_il: string;
+  integra: boolean;
+  evidenza: {
+    sha256: string;
+    motore: string;
+    registrata_il: string;
+    esito: {
+      autenticita: "non_determinabile";
+      qualita: { sufficiente: boolean; motivi: string[] };
+      lettura: { confidenza: number; produttore: string; annata_letta: number | null };
+      annuncio: string;
+      segnali: string[];
+      mancanti: string[];
+      revisione_specialistica: boolean;
+    };
+  } | null;
+};
+
 export type RichiestaAutenticita = {
+  foto?: FotoPratica | null;
   id: string;
   anomalie: string[];
   stato: string;

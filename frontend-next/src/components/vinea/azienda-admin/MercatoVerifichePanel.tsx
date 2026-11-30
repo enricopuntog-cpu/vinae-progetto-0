@@ -3,6 +3,7 @@
 // WI-016 — Marketplace Monitor (sole revisioni: nessuna sospensione, rimozione, rimborso o pagamento parte da qui),
 // richieste di verifica delle bottiglie (nessun esito di autenticità) e anteprima della valutazione economica.
 
+import { EvidenzaFoto } from "@/components/vinea/azienda-admin/EvidenzaFoto";
 import Link from "next/link";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -194,6 +195,7 @@ export function VerifichePanel({ servizi }: { servizi: ServiziControllo }) {
                   {r.stato} · dal {data(r.creata)}
                   {r.nota ? ` · ${r.nota}` : ""}
                 </p>
+                <EvidenzaFoto richiestaId={r.id} chiusa={r.stato === "chiusa"} foto={r.foto} onAnalizzata={ricarica} />
                 {r.stato !== "chiusa" ? (
                   <div className="mt-1 flex flex-wrap gap-2">
                     {r.stato !== "in_verifica" ? (
