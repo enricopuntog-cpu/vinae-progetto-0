@@ -23,6 +23,7 @@ const senzaTesto = readFileSync(join(cartella, "immagine-senza-testo.png"));
 const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 
 const pratica = (byte: number, extra: Partial<FotoDaAnalizzare> = {}): FotoDaAnalizzare => ({
+  sha256_consenso: sha(etichetta),
   foto_id: "f0000000-0000-4000-8000-000000000001",
   percorso: "a0000000-0000-4000-8000-000000000001/etichetta.png",
   byte,
@@ -98,7 +99,7 @@ describe("analisi della foto di una pratica", () => {
 
   it("foto senza testo: informazioni mancanti, nessun segnale inventato", async () => {
     const b = banco(senzaTesto);
-    await analizzaFotoPratica(pratica(senzaTesto.length), b.deps);
+    await analizzaFotoPratica(pratica(senzaTesto.length, { sha256_consenso: sha(senzaTesto) }), b.deps);
     expect(b.registrate[0]!.esito.mancanti).toEqual(["produttore_non_letto", "annata_non_letta"]);
     expect(b.registrate[0]!.esito.lettura).toEqual(expect.objectContaining({ produttore: "non_letto", annata_letta: null }));
     expect(b.registrate[0]!.esito.segnali).not.toContain("produttore_non_coerente");
@@ -109,7 +110,7 @@ describe("analisi della foto di una pratica", () => {
     // stessa etichetta ricodificata: immagine valida, byte diversi
     const altra = await sharp(etichetta).jpeg({ quality: 90 }).toBuffer();
     const b = banco(altra);
-    const r = await analizzaFotoPratica(pratica(altra.length, { mime: "image/jpeg" }), b.deps);
+    const r = await analizzaFotoPratica(pratica(altra.length, { mime: "image/jpeg", sha256_consenso: sha(altra) }), b.deps);
     expect(r).toEqual({ stato: "acquisizione_disattivata" });
     expect(b.letture()).toBe(0);
     expect(b.registrate).toHaveLength(0);
@@ -121,6 +122,14 @@ describe("analisi della foto di una pratica", () => {
       expect(await analizzaFotoPratica(pratica(etichetta.length), b.deps)).toEqual({ stato: "non_piu_valida" });
       expect(b.registrate).toHaveLength(0);
     }
+  });
+
+  it("byte diversi dall'impronta consensata: non più valida, prima di OCR e registrazione", async () => {
+    const b = banco(etichetta);
+    expect(await analizzaFotoPratica(pratica(etichetta.length, { sha256_consenso: sha(senzaTesto) }), b.deps))
+      .toEqual({ stato: "non_piu_valida" });
+    expect(b.letture()).toBe(0);
+    expect(b.registrate).toHaveLength(0);
   });
 
   it("tipo dichiarato diverso dal contenuto: rifiutato prima dell'OCR", async () => {

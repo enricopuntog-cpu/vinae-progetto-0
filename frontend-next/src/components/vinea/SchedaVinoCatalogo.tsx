@@ -8,7 +8,7 @@ import { ChiediAlSommelier } from "@/components/vinea/ChiediAlSommelier";
 import { DatiDocumentatiElenco } from "@/components/vinea/DatiDocumentati";
 import { formatEUR } from "@/lib/format";
 import { contestoRicercaDaCandidato } from "@/lib/phase10/sommelier-contesto-ui";
-import type { SchedaCanonica } from "@/lib/wine-intelligence/scheda-canonica";
+import { ANNUNCI_IN_SCHEDA, type SchedaCanonica } from "@/lib/wine-intelligence/scheda-canonica";
 
 const ETICHETTA_TERRITORIO: Record<string, string> = {
   region: "Regione",
@@ -93,7 +93,7 @@ export function SchedaVinoCatalogo({ scheda, codiceRichiesto }: { scheda: Scheda
         {scheda.annunci.length ? (
           <>
             <ul className="mt-1 space-y-1 text-sm text-antracite">
-              {scheda.annunci.map((a) => (
+              {scheda.annunci.slice(0, ANNUNCI_IN_SCHEDA).map((a) => (
                 <li key={a.slug}>
                   <Link href={`/annuncio/${a.slug}`} className="underline">
                     {[a.annata ?? "senza annata", a.formato].filter(Boolean).join(" · ")} — prezzo richiesto{" "}
@@ -103,6 +103,11 @@ export function SchedaVinoCatalogo({ scheda, codiceRichiesto }: { scheda: Scheda
               ))}
             </ul>
             <p>È il prezzo chiesto dal venditore, non una valutazione del vino.</p>
+            <p>
+              <Link href={`/esplora?vino=${scheda.codice}`} className="underline">
+                Vedi nel mercato gli annunci collegati a questa scheda ({scheda.annunci.length})
+              </Link>
+            </p>
           </>
         ) : (
           <p>

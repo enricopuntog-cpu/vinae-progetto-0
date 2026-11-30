@@ -96,13 +96,28 @@ export async function fotoDellaBottiglia(client: SupabaseClient, bottleUnitId: s
   }
 }
 
+/** SHA-256 in esadecimale dei byte che il proprietario sta consensando; `null` se il file non si legge. */
+async function improntaFotoPrivata(client: SupabaseClient, percorso: string): Promise<string | null> {
+  try {
+    const { data, error } = await client.storage.from("cantina").download(percorso);
+    if (error || !data) return null;
+    const digest = await crypto.subtle.digest("SHA-256", await data.arrayBuffer());
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+  } catch (errore) {
+    console.error("[verifica-bottiglia] impronta non calcolata:", codiceErrore(errore));
+    return null;
+  }
+}
+
 export async function allegaFoto(client: SupabaseClient, richiesta: string, percorso: string): Promise<Esito> {
+  const fallita: Esito = { ok: false, error: "Non è stato possibile allegare la foto. Riprova più tardi." };
+  // il consenso vale per questi byte: senza impronta non si invia nulla
+  const impronta = await improntaFotoPrivata(client, percorso);
+  if (!impronta) return fallita;
   const { data, error } = await client.rpc("cellar_verifica_autenticita_foto_allega", {
-    p_richiesta: richiesta, p_percorso: percorso, p_consenso: true,
+    p_richiesta: richiesta, p_percorso: percorso, p_consenso: true, p_sha256: impronta,
   });
-  return !error && (data === "allegata" || data === "gia_allegata")
-    ? { ok: true }
-    : { ok: false, error: "Non è stato possibile allegare la foto. Riprova più tardi." };
+  return !error && (data === "allegata" || data === "gia_allegata") ? { ok: true } : fallita;
 }
 
 export async function ritiraPratica(client: SupabaseClient, richiesta: string): Promise<Esito> {

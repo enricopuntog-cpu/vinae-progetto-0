@@ -6,6 +6,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { EsitoConsensoCatalogo, Result } from "@/services/types";
 import { codiceErrore } from "@/lib/errore-per-log";
+import { UUID_SCHEDA } from "@/lib/wine-intelligence/codice-scheda";
 
 export type VinoPerProposta = {
   produttore: string;
@@ -196,6 +197,39 @@ export async function leggiProposteMie(
   } catch (errore) {
     console.error("[catalogo-proposte] elenco non letto:", codiceErrore(errore));
     return { ok: false, error: ERRORE_LETTURA };
+  }
+}
+
+export type EsitoProposta = {
+  /** UUID della scheda risultante, solo se è visibile a tutti con le regole della ricerca. */
+  codice: string | null;
+  /** Il collegamento del PROPRIO vino con il catalogo: nasce solo dalla revisione di un curatore. */
+  collegamento: "verificato" | "in_revisione" | "assente";
+};
+
+const ACCOLTE = new Set(["accolta", "gia_presente"]);
+const COLLEGAMENTI = new Set(["verificato", "in_revisione", "assente"]);
+
+/** WI-020: dove è arrivata una proposta accolta. Un errore non toglie nulla all'elenco: l'esito resta assente. */
+export async function leggiEsitiProposte(client: SupabaseClient, proposte: PropostaMia[]): Promise<Record<number, EsitoProposta>> {
+  const ids = proposte.filter((p) => p.id > 0 && ACCOLTE.has(p.stato)).map((p) => p.id).slice(0, PROPOSTE_PER_PAGINA);
+  if (ids.length === 0) return {};
+  try {
+    const { data, error } = await client.rpc("catalogo_proposte_esiti", { p_ids: ids });
+    if (error || !data || typeof data !== "object") return {};
+    const esiti: Record<number, EsitoProposta> = {};
+    for (const id of ids) {
+      const e = (data as Record<string, { codice?: unknown; collegamento?: unknown } | undefined>)[String(id)];
+      if (!e || typeof e.collegamento !== "string" || !COLLEGAMENTI.has(e.collegamento)) continue;
+      esiti[id] = {
+        codice: typeof e.codice === "string" && UUID_SCHEDA.test(e.codice) ? e.codice : null,
+        collegamento: e.collegamento as EsitoProposta["collegamento"],
+      };
+    }
+    return esiti;
+  } catch (errore) {
+    console.error("[catalogo-proposte] esiti non letti:", codiceErrore(errore));
+    return {};
   }
 }
 

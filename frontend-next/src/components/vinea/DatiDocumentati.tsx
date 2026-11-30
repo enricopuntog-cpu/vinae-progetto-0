@@ -1,6 +1,17 @@
-// WI-020 — l'elenco dei dati documentati, uguale in scheda vino, annuncio e Cantina. Ogni voce porta la sua fonte.
+// WI-020 — l'elenco dei dati documentati, uguale in scheda vino, annuncio e Cantina. Ogni voce porta la sua fonte, con
+// la licenza e l'attribuzione registrate su quella fonte.
 
 import type { DatoDocumentato } from "@/lib/wine-intelligence/dati-documentati";
+
+function Collegamento({ url, children }: { url: string | null; children: string }) {
+  return url ? (
+    <a href={url} target="_blank" rel="noopener noreferrer nofollow" className="underline">
+      {children}
+    </a>
+  ) : (
+    <>{children}</>
+  );
+}
 
 export function DatiDocumentatiElenco({ dati, titolo = "Dati documentati" }: { dati: DatoDocumentato[]; titolo?: string }) {
   if (!dati.length) return null;
@@ -15,7 +26,20 @@ export function DatiDocumentatiElenco({ dati, titolo = "Dati documentati" }: { d
               {d.annata ? ` · annata ${d.annata}` : ""}
             </dt>
             <dd>
-              {d.valore} <span className="text-[11px] text-muted-foreground">(fonte: {d.fonte})</span>
+              {d.valore}{" "}
+              <span className="text-[11px] text-muted-foreground">
+                (fonte: <Collegamento url={d.fonteUrl}>{d.fonte}</Collegamento>)
+              </span>
+              <span className="block break-words text-[11px] text-muted-foreground" data-testid="attribuzione-dato">
+                {d.licenza ? (
+                  <>
+                    Licenza: <Collegamento url={d.licenzaUrl}>{d.licenza}</Collegamento>
+                  </>
+                ) : (
+                  "Licenza non indicata"
+                )}
+                {d.attribuzione ? ` · ${d.attribuzione}` : ""}
+              </span>
             </dd>
           </div>
         ))}

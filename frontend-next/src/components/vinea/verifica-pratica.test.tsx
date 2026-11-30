@@ -15,7 +15,7 @@ afterAll(chiudiDom);
 const BOTTIGLIA = "50000000-0000-4000-8000-000000000001";
 const PRATICA = { id: "50000000-0000-4000-8000-000000000002", stato: "aperta", segnali: ["etichetta_non_coerente"], foto: null };
 
-function proprietario(opzioni: { pratica?: unknown; fotoAttive?: boolean; erroreRitiro?: boolean } = {}) {
+function proprietario(opzioni: { pratica?: unknown; fotoAttive?: boolean; erroreRitiro?: boolean; fileAssente?: boolean } = {}) {
   let pratica: unknown = opzioni.pratica === undefined ? PRATICA : opzioni.pratica;
   const chiamate: [string, Record<string, unknown> | undefined][] = [];
   const client = {
@@ -35,7 +35,10 @@ function proprietario(opzioni: { pratica?: unknown; fotoAttive?: boolean; errore
       return { data: null, error: null };
     },
     from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { immagini: ["u/a.jpg", "u/b.jpg"] }, error: null }) }) }) }),
-    storage: { from: () => ({ createSignedUrl: async (p: string) => ({ data: { signedUrl: `https://vinea.test/firmata/${p}` } }) }) },
+    storage: { from: () => ({
+      createSignedUrl: async (p: string) => ({ data: { signedUrl: `https://vinea.test/firmata/${p}` } }),
+      download: async () => opzioni.fileAssente ? { data: null, error: {} } : { data: new Blob(["abc"]), error: null },
+    }) },
   };
   return { client: client as unknown as SupabaseClient, chiamate, nomi: () => chiamate.map(([n]) => n) };
 }
@@ -76,7 +79,20 @@ describe("pratica del proprietario", () => {
     fireEvent.click(allega);
     await waitFor(() => expect(screen.getByTestId("verifica-foto-allegata")).toBeDefined());
     expect(b.chiamate.find(([n]) => n === "cellar_verifica_autenticita_foto_allega")?.[1])
-      .toEqual({ p_richiesta: PRATICA.id, p_percorso: "u/b.jpg", p_consenso: true });
+      .toEqual({ p_richiesta: PRATICA.id, p_percorso: "u/b.jpg", p_consenso: true,
+        // SHA-256 di "abc": il consenso vale per i byte scaricati in quel momento
+        p_sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" });
+  });
+
+  it("se il file non si legge non si invia alcun consenso", async () => {
+    const b = proprietario({ fotoAttive: true, fileAssente: true });
+    await apri(b.client);
+    await waitFor(() => expect(screen.getByTestId("verifica-foto-scelta")).toBeDefined());
+    fireEvent.click(screen.getAllByRole("radio")[0]!);
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: "Allega la foto" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Non è stato possibile allegare"));
+    expect(b.nomi()).not.toContain("cellar_verifica_autenticita_foto_allega");
   });
 
   it("il ritiro riporta al modulo dichiarando chiusa la richiesta precedente", async () => {
@@ -177,6 +193,39 @@ describe("EvidenzaFoto (revisore)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Leggi la foto" }));
     await waitFor(() => expect(ricariche).toBe(1));
     expect(corpi).toEqual(['{"richiestaId":"r-1"}', '{"richiestaId":"r-1"}']);
+  });
+
+  it("la foto si apre dalla route autorizzata e dice se è la versione delle evidenze; chiusa, sparisce", async () => {
+    for (const [sha, frase] of [["ab".repeat(32), "stessa versione delle evidenze"], ["cd".repeat(32), "versione diversa"]]) {
+      const chiamate: [string, string, RequestCache | undefined][] = [];
+      const invia = (async (u: unknown, i?: RequestInit) => {
+        chiamate.push([String(u), String(i?.body), i?.cache]);
+        return new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "image/jpeg", "x-vinea-sha256": sha! } });
+      }) as typeof fetch;
+      const { unmount } = render(<EvidenzaFoto richiestaId="r-1" chiusa={false} foto={FOTO} onAnalizzata={() => {}} invia={invia} />);
+      fireEvent.click(screen.getByRole("button", { name: "Mostra la foto" }));
+      const immagine = await screen.findByRole("img", { name: "Foto consensata della bottiglia" });
+      expect(immagine.getAttribute("src")).toStartWith("blob:");
+      expect(screen.getByTestId("evidenza-foto").textContent).toContain(frase!);
+      expect(chiamate).toEqual([["/api/admin/autenticita/foto", '{"richiestaId":"r-1"}', "no-store"]]);
+      fireEvent.click(screen.getByRole("button", { name: "Chiudi la foto" }));
+      expect(screen.queryByRole("img")).toBeNull();
+      unmount();
+    }
+  });
+
+  it("un rifiuto della visione è spiegato e non mostra immagini; una risposta inattesa non diventa una foto", async () => {
+    const risposte = [
+      new Response(JSON.stringify({ stato: "non_piu_valida" }), { status: 409 }),
+      new Response("<html>", { status: 200, headers: { "content-type": "text/html" } }),
+    ];
+    render(<EvidenzaFoto richiestaId="r" chiusa={false} foto={FOTO} onAnalizzata={() => {}}
+      invia={(async () => risposte.shift()!) as unknown as typeof fetch} />);
+    fireEvent.click(screen.getByRole("button", { name: "Mostra la foto" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(MESSAGGI_ANALISI.non_piu_valida));
+    fireEvent.click(screen.getByRole("button", { name: "Mostra la foto" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Non è stato possibile mostrare"));
+    expect(screen.queryByRole("img")).toBeNull();
   });
 
   it("pratica chiusa o file cambiato: nessun comando di lettura; senza foto nulla", () => {

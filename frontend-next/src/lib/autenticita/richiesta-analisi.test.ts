@@ -39,7 +39,8 @@ function banco(opzioni: {
     servizio: () => ({
       rpc: async (nome: string, args: { p_foto: string }) => {
         chiamate.push(`servizio:${nome}:${args.p_foto}`);
-        return { data: opzioni.percorso === undefined ? PERCORSO : opzioni.percorso, error: null };
+        const percorso = opzioni.percorso === undefined ? PERCORSO : opzioni.percorso;
+        return { data: percorso === null ? null : { percorso, sha256: "b".repeat(64) }, error: null };
       },
     }) as unknown as SupabaseClient,
     analizza: async (foto) => {
@@ -90,7 +91,7 @@ describe("richiesta di analisi della foto (solo revisore)", () => {
     const b = banco();
     await gestisciRichiestaAnalisi(richiesta(), b.deps);
     expect(b.chiamate).toEqual([
-      "sessione:azienda_admin_autenticita_foto", `servizio:autenticita_foto_percorso:${FOTO.foto_id}`, "analizza",
+      "sessione:azienda_admin_autenticita_foto", `servizio:autenticita_foto_riferimento:${FOTO.foto_id}`, "analizza",
     ]);
     expect(b.analizzate).toEqual([{ percorso: PERCORSO }]);
     const sparita = banco({ percorso: null });

@@ -13,14 +13,28 @@ export type DatiVinoCollegato = {
   dati: DatoDocumentato[];
 };
 
+/**
+ * L'identificativo del vino dal suo slug, senza allargare nulla: `wines` lascia leggere solo i vini dello staff e i
+ * propri (Cantina); per l'annuncio di un altro il vino si ricava dalla vista pubblica degli annunci, già leggibile da
+ * chiunque. Un vino che non è né proprio né in un annuncio pubblico non si risolve.
+ */
+async function idDelVino(client: SupabaseClient, wineSlug: string): Promise<string | null> {
+  const proprio = await client.from("wines").select("id").eq("slug", wineSlug).maybeSingle();
+  if (proprio.error) return null;
+  const mio = (proprio.data as { id?: unknown } | null)?.id;
+  if (typeof mio === "string") return mio;
+  const pubblico = await client.from("public_listings").select("wine_id").eq("wine_slug", wineSlug).limit(1).maybeSingle();
+  const altrui = (pubblico.data as { wine_id?: unknown } | null)?.wine_id;
+  return !pubblico.error && typeof altrui === "string" ? altrui : null;
+}
+
 export async function leggiVinoCollegato(client: SupabaseClient | null, wineSlug: string): Promise<DatiVinoCollegato | null> {
   if (!client || !wineSlug) return null;
   try {
     const { data: sessione } = await client.auth.getSession();
     if (!sessione.session) return null;
-    const vino = await client.from("wines").select("id").eq("slug", wineSlug).maybeSingle();
-    const id = (vino.data as { id?: unknown } | null)?.id;
-    if (vino.error || typeof id !== "string") return null;
+    const id = await idDelVino(client, wineSlug);
+    if (!id) return null;
     const { data, error } = await client.rpc("vino_scheda_collegata", { p_wine_id: id });
     if (error || !data || typeof data !== "object") return null;
     const r = data as Record<string, unknown>;

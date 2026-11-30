@@ -21,6 +21,11 @@ export type DatoDocumentato = {
   valore: string;
   fonte: string;
   annata: number | null;
+  /** Come registrati sulla fonte di QUESTO dato. Assente = non registrato: nessun diritto di riuso è presunto. */
+  licenza: string | null;
+  licenzaUrl: string | null;
+  attribuzione: string | null;
+  fonteUrl: string | null;
 };
 
 const MAX_DATI = 20;
@@ -43,6 +48,19 @@ function leggibile(v: unknown): string {
   return "";
 }
 
+const testo = (v: unknown): string | null => (typeof v === "string" && pulito(v) ? pulito(v) : null);
+
+/** Solo indirizzi `https` senza credenziali: ciò che diventa un collegamento nella pagina. */
+function indirizzo(v: unknown): string | null {
+  if (typeof v !== "string" || v.length > 500) return null;
+  try {
+    const u = new URL(v);
+    return u.protocol === "https:" && !u.username && !u.password ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
 export function leggiDatiDocumentati(grezzo: unknown): DatoDocumentato[] {
   if (!Array.isArray(grezzo)) return [];
   const dati: DatoDocumentato[] = [];
@@ -60,6 +78,10 @@ export function leggiDatiDocumentati(grezzo: unknown): DatoDocumentato[] {
       valore,
       fonte,
       annata: Number.isInteger(d!.annata) ? (d!.annata as number) : null,
+      licenza: testo(d!.licenza),
+      licenzaUrl: indirizzo(d!.licenza_url),
+      attribuzione: testo(d!.attribuzione),
+      fonteUrl: indirizzo(d!.fonte_url),
     });
   }
   return dati;

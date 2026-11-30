@@ -18,18 +18,30 @@ const COLLEGATO = {
   dati_documentati: [{ attributo: "grapes", valore: ["Nebbiolo"], fonte: "Consorzio di prova", annata: null }],
 };
 
-function finto(opzioni: { sessione?: boolean; vino?: { id: string } | null; rpc?: { data?: unknown; error?: unknown } } = {}) {
+function finto(opzioni: {
+  sessione?: boolean;
+  /** La riga di `wines` che la RLS lascia leggere a questo utente. */
+  vino?: { id: string } | null;
+  /** La riga della vista pubblica degli annunci per quello slug di vino. */
+  annuncio?: { wine_id: string } | null;
+  rpc?: { data?: unknown; error?: unknown };
+} = {}) {
   const chiamate: string[] = [];
   const client = {
     auth: { getSession: async () => ({ data: { session: opzioni.sessione === false ? null : {} } }) },
     from: (tabella: string) => ({
       select: () => ({
-        eq: (_c: string, slug: string) => ({
-          maybeSingle: async () => {
+        eq: (colonna: string, slug: string) => {
+          const maybeSingle = async () => {
             chiamate.push(`${tabella}:${slug}`);
+            if (tabella === "public_listings") {
+              expect(colonna).toBe("wine_slug");
+              return { data: opzioni.annuncio ?? null, error: null };
+            }
             return { data: opzioni.vino === undefined ? { id: ID } : opzioni.vino, error: null };
-          },
-        }),
+          };
+          return { maybeSingle, limit: () => ({ maybeSingle }) };
+        },
       }),
     }),
     rpc: async (nome: string, args: Record<string, unknown>) => {
@@ -47,6 +59,14 @@ describe("leggiVinoCollegato", () => {
       codice: CODICE, annata: 2019, dati: [{ attributo: "grapes", valore: "Nebbiolo", fonte: "Consorzio di prova" }],
     });
     expect(b.chiamate).toEqual(["wines:rosso-2019", `vino_scheda_collegata:${ID}`]);
+  });
+
+  it("per chi compra il vino non è leggibile in `wines` (RLS): lo si risolve dalla vista pubblica degli annunci", async () => {
+    const acquirente = finto({ vino: null, annuncio: { wine_id: ID } });
+    expect(await leggiVinoCollegato(acquirente.client, "vino-di-un-venditore")).toMatchObject({ codice: CODICE });
+    expect(acquirente.chiamate).toEqual([
+      "wines:vino-di-un-venditore", "public_listings:vino-di-un-venditore", `vino_scheda_collegata:${ID}`,
+    ]);
   });
 
   it("visitatore, vino ignoto, nessun collegamento, errore o codice anomalo: nulla da mostrare", async () => {

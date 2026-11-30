@@ -14,6 +14,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { VinoCollegato } from "@/components/vinea/VinoCollegato";
+import { SchedaSceltaNota } from "@/components/vinea/SchedaSceltaNota";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -165,6 +167,10 @@ function WizardVendi() {
     sorgenteEtichetta,
     applicaEtichetta,
     applicaRicercaManuale,
+    schedaScelta,
+    condizioneDichiarata,
+    dichiaraCondizione,
+    supabase,
     assistenzaAiEtichetta,
     proposteAttive,
     consensoCatalogo,
@@ -403,6 +409,10 @@ function WizardVendi() {
                 </p>
               </div>
             </div>
+            {/* WI-020: l'identità verificata che l'annuncio erediterà; senza un collegamento rivisto non compare nulla */}
+            {vinoBottiglia?.wineSlug ? (
+              <VinoCollegato client={supabase} wineSlug={vinoBottiglia.wineSlug} automatico />
+            ) : null}
 
             <Button asChild variant="outline" size="sm">
               <Link href="/cantina">Cambia bottiglia</Link>
@@ -541,6 +551,8 @@ function WizardVendi() {
               applica={applicaRicercaManuale}
             />
 
+            {schedaScelta ? <SchedaSceltaNota scheda={schedaScelta} proposta={proposteAttive} /> : null}
+
             <div className="grid gap-3 md:grid-cols-2">
               <Field label="Produttore" htmlFor={CAMPO_ID.produttore}>
                 <Input
@@ -665,13 +677,18 @@ function WizardVendi() {
                   key={c}
                   type="button"
                   aria-pressed={d.condizione === c}
-                  onClick={() => set("condizione")(c)}
+                  onClick={() => dichiaraCondizione(c)}
                   className={`rounded-xl border p-3 text-sm ${d.condizione === c ? "border-bordeaux bg-bordeaux/5" : "border-border"}`}
                 >
                   <span className="block font-serif text-base">{c}</span>
                 </button>
               ))}
             </div>
+            <p className="text-xs text-muted-foreground" role="status" data-testid="condizione-dichiarata">
+              {condizioneDichiarata
+                ? "Hai scelto tu questa condizione: la dichiari per questa bottiglia."
+                : "È la condizione proposta: sceglila, anche confermandola, per dichiararla tu."}
+            </p>
           </div>
         )}
 

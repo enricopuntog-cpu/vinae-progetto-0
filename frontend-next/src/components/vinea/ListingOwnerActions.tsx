@@ -71,6 +71,7 @@ export function ListingOwnerActions({ annuncio }: { annuncio: AnnuncioProprietar
   const service = useMemo(() => createListingService(client), [client]);
   const listingId = annuncio.wine.listingId ?? annuncio.wine.id;
 
+  const condizioneScelta = useRef(false);
   const [sospensioneAperta, setSospensioneAperta] = useState(false);
   const [modificaAperta, setModificaAperta] = useState(false);
   const [sospensioneInCorso, setSospensioneInCorso] = useState(false);
@@ -109,6 +110,7 @@ export function ListingOwnerActions({ annuncio }: { annuncio: AnnuncioProprietar
     chiusuraRichiestaRef.current = false;
     setPrezzo(String(annuncio.wine.prezzo));
     setCondizione(annuncio.wine.condizione);
+    condizioneScelta.current = false;
     setConservazione(annuncio.wine.conservazione);
     setStoria(annuncio.wine.storia);
     setErroreUpload(null);
@@ -321,6 +323,10 @@ export function ListingOwnerActions({ annuncio }: { annuncio: AnnuncioProprietar
         toast.error(esito.error);
         return;
       }
+      // WI-020: solo una condizione toccata in questa modifica è una dichiarazione; non blocca il salvataggio
+      if (condizioneScelta.current && !(await service.dichiaraCondizione(listingId, condizione)).ok) {
+        console.error("[annuncio] dichiarazione della condizione non registrata");
+      }
     } catch (error) {
       const messaggio = "Non è stato possibile salvare le modifiche. Riprova.";
       console.error("[annuncio] eccezione durante il salvataggio:", codiceErrore(error));
@@ -476,7 +482,10 @@ export function ListingOwnerActions({ annuncio }: { annuncio: AnnuncioProprietar
               <Label htmlFor="condizione-modifica">Condizione</Label>
               <Select
                 value={condizione}
-                onValueChange={(v) => setCondizione(v as Wine["condizione"])}
+                onValueChange={(v) => {
+                  setCondizione(v as Wine["condizione"]);
+                  condizioneScelta.current = true;
+                }}
                 disabled={modificaInCorso}
               >
                 <SelectTrigger id="condizione-modifica">

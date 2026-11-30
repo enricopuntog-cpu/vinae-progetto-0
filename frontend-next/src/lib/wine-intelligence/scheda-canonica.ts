@@ -49,8 +49,12 @@ const elenco = (v: unknown): Record<string, unknown>[] =>
 const leggiAnnate = (v: unknown): (number | null)[] =>
   elenco(v).flatMap((a) => (Number.isInteger(a.anno) ? [a.anno as number] : a.non_millesimato === true ? [null] : []));
 
+/** La scheda ne mostra i primi; il filtro del mercato usa l'elenco intero, che la porta limita a 60. */
+export const ANNUNCI_IN_SCHEDA = 12;
+const MAX_ANNUNCI = 60;
+
 const leggiAnnunci = (v: unknown): AnnuncioCollegato[] =>
-  elenco(v).slice(0, 12).flatMap((a) => {
+  elenco(v).slice(0, MAX_ANNUNCI).flatMap((a) => {
     const slug = testo(a.slug);
     if (!slug || !/^[a-z0-9][a-z0-9-]{0,150}$/i.test(slug) || !Number.isInteger(a.prezzo_cents) || (a.prezzo_cents as number) < 0) {
       return [];

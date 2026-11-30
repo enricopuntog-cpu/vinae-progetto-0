@@ -2,6 +2,13 @@
 
 import { codiceErrore } from "@/lib/errore-per-log";
 import { messaggioEsitoProposta, origineConsenso, proposteDisponibiliPerNuovoVino } from "@/lib/cantina/proposta-catalogo";
+import {
+  lwinDellaScheda,
+  salvaSchedaDellaBottiglia,
+  schedaAncoraValida,
+  schedaDaCandidato,
+  type SchedaScelta,
+} from "@/lib/vendi/scheda-scelta";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { firmaUploadFoto, riusaFotoDellaBottiglia } from "@/app/vendi/actions";
@@ -195,6 +202,12 @@ export function useSellWizard({
     dataAcquisto: "",
   });
   const set = (k: keyof typeof d) => (v: string) => setD((s) => ({ ...s, [k]: v }));
+  // WI-020: la condizione proposta non è una dichiarazione. Lo diventa solo quando il venditore la sceglie.
+  const [condizioneDichiarata, setCondizioneDichiarata] = useState(false);
+  const dichiaraCondizione = (v: string) => {
+    set("condizione")(v);
+    setCondizioneDichiarata(true);
+  };
 
   // Una chiave per gesto: un nuovo tentativo dopo una risposta persa riusa la
   // stessa e il database restituisce le stesse bottiglie invece di crearne
@@ -436,9 +449,14 @@ export function useSellWizard({
     };
   }, [supabase, autenticato, bottleUnitId]);
 
+  // WI-020: la scheda del catalogo scelta sopravvive finché produttore e nome restano i suoi
+  const [schedaScelta, setSchedaScelta] = useState<SchedaScelta | null>(null);
+  const schedaValida = schedaAncoraValida(schedaScelta, d);
+
   const applicaEtichetta = useCallback(
     (confermati: CampiConfermati, candidato: CandidatoVino | null) => {
       daEtichettaConfermata.current = true;
+      setSchedaScelta(schedaDaCandidato(candidato));
       setD((s) => ({ ...s, ...campiWizardDaConferma(confermati, candidato, s, regioniCanoniche) }));
       toast.success("Dati dell'etichetta applicati ai campi");
     },
@@ -448,6 +466,7 @@ export function useSellWizard({
   // Ricerca manuale (WI-006A): stessi dati confermati, stesso adattamento ai campi.
   const applicaRicercaManuale = useCallback(
     (confermati: CampiConfermati, candidato: CandidatoVino) => {
+      setSchedaScelta(schedaDaCandidato(candidato));
       setD((s) => ({ ...s, ...campiWizardDaConferma(confermati, candidato, s, regioniCanoniche) }));
       toast.success("Dati del vino applicati ai campi");
     },
@@ -828,11 +847,16 @@ export function useSellWizard({
       return null;
     }
     setBozzaId(esito.data.id);
+    if (condizioneDichiarata) {
+      const dichiarata = await listingService.dichiaraCondizione(esito.data.id, dati.condizione);
+      // non blocca la pubblicazione: senza dichiarazione la condizione resta sull'annuncio, non nello storico prezzi
+      if (!dichiarata.ok) console.error("[vendi] dichiarazione della condizione non registrata");
+    }
     // La cantina è appena cambiata: o è nata una bottiglia, o una che c'era ha
     // ora un annuncio.
     await onCantinaCambiata?.();
     return { id: esito.data.id, slug: esito.data.slug as string | null };
-  }, [bozzaId, datiVendita, listingService, onCantinaCambiata, d.disponibili, maxInVendita, vendibili]);
+  }, [bozzaId, datiVendita, listingService, onCantinaCambiata, d.disponibili, maxInVendita, vendibili, condizioneDichiarata]);
 
   const aggiungiInCantina = useCallback(async () => {
     const quantita = quantitaDaTesto(d.quantita, MAX_BOTTIGLIE_PER_AGGIUNTA);
@@ -850,10 +874,15 @@ export function useSellWizard({
       idempotencyKey: chiaveAggiunta.current,
       // WI-016: il consenso entra nella stessa transazione che crea le bottiglie; il server non le condiziona mai.
       ...(consensoDato ? { propostaCatalogo: origineConsenso(daEtichettaConfermata.current) } : {}),
+      ...(consensoDato && lwinDellaScheda(schedaValida) ? { catalogoLwin7: lwinDellaScheda(schedaValida)! } : {}),
     });
     if (!esito.ok) {
       toast.error(esito.error);
       return false;
+    }
+    // la bottiglia è già salva: la scelta della scheda è un passo a parte, personale e reversibile
+    if (schedaValida && supabase && !(await salvaSchedaDellaBottiglia(supabase, esito.data.wineId, schedaValida.codice))) {
+      toast.info("La bottiglia è in Cantina. La scheda scelta non è stata salvata: puoi sceglierla dalla Cantina.");
     }
     chiaveAggiunta.current = nuovaChiaveIdempotenza("cantina");
     const avvisoCatalogo = messaggioEsitoProposta(esito.data.catalogo, {
@@ -870,7 +899,7 @@ export function useSellWizard({
     );
     onNavigate("/cantina");
     return true;
-  }, [cellarService, datiBottiglia, modalita, onCantinaCambiata, onNavigate, d.quantita, d.formato, proposteAttive, consensoCatalogo]);
+  }, [cellarService, datiBottiglia, modalita, onCantinaCambiata, onNavigate, d.quantita, d.formato, proposteAttive, consensoCatalogo, schedaValida, supabase]);
 
   const pubblica = useCallback(async () => {
     if (riusoInCorso) return;
@@ -1056,6 +1085,10 @@ export function useSellWizard({
     sorgenteEtichetta,
     applicaEtichetta,
     applicaRicercaManuale,
+    schedaScelta: schedaValida,
+    condizioneDichiarata,
+    dichiaraCondizione,
+    supabase,
     proposteAttive,
     consensoCatalogo,
     setConsensoCatalogo,

@@ -707,6 +707,13 @@ export function createListingService(client: SupabaseClient | null): ListingServ
      * Va chiamata PRIMA di `pubblica()`: entrambe le porte di pubblicazione
      * rifiutano un annuncio privo delle due dichiarazioni.
      */
+    async dichiaraCondizione(listingId: string, condizione: Wine["condizione"]): Promise<Result<void>> {
+      if (!client) return NESSUN_CLIENT;
+      return scrittura("dichiaraCondizione", async () =>
+        client.rpc("listing_condizione_dichiara", { p_listing_id: listingId, p_condizione: condizione }),
+      );
+    },
+
     async dichiaraLogistica(
       listingId: string,
       dichiarazione: {

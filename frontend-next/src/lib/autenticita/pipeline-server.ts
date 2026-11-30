@@ -39,6 +39,8 @@ export type VinoDichiarato = { produttore: string; nome: string; annata: number 
 export type FotoDaAnalizzare = {
   foto_id: string;
   percorso: string;
+  /** Impronta dei byte che il proprietario ha consensato: senza coincidenza non si legge e non si mostra nulla. */
+  sha256_consenso: string;
   byte: number;
   mime: string;
   revisore: string;
@@ -121,19 +123,62 @@ function confronta(dichiarato: VinoDichiarato, letto: { produttore: string; anna
   });
 }
 
-export async function analizzaFotoPratica(foto: FotoDaAnalizzare, deps: DipendenzeAnalisi): Promise<RisultatoAnalisi> {
-  const scaricati = await deps.scarica(foto.percorso);
+export type FotoVerificata =
+  | { stato: "ok"; byte: Buffer; sha256: string; formato: FormatoImmagine }
+  | { stato: "non_piu_valida" | "acquisizione_disattivata" }
+  | { stato: "file_rifiutato"; motivo: MotivoRifiuto };
+
+/**
+ * L'unica porta dai byte dell'oggetto consensato al resto del server: dimensione, impronta consensata, elenco chiuso
+ * delle fixture finché l'acquisizione reale è spenta e controllo strutturale. La usano la lettura e la visione.
+ */
+export async function scaricaFotoVerificata(
+  foto: Pick<FotoDaAnalizzare, "percorso" | "byte" | "mime" | "sha256_consenso">,
+  scarica: DipendenzeAnalisi["scarica"],
+): Promise<FotoVerificata> {
+  const scaricati = await scarica(foto.percorso);
   if (!scaricati || scaricati.length !== foto.byte) return { stato: "non_piu_valida" };
   const byte = Buffer.from(scaricati);
   const sha256 = createHash("sha256").update(byte).digest("hex");
+  if (sha256 !== foto.sha256_consenso) return { stato: "non_piu_valida" };
   if (!ACQUISIZIONE_IMMAGINI_REALI && !IMPRONTE_FIXTURE_AUTORIZZATE.has(sha256)) {
     return { stato: "acquisizione_disattivata" };
   }
   const struttura = ispezionaStrutturaImmagine(byte, foto.mime);
   if (!struttura.ok) return { stato: "file_rifiutato", motivo: struttura.motivo };
+  return { stato: "ok", byte, sha256, formato: struttura.formato };
+}
+
+const LATO_VISIONE = 1600;
+
+/**
+ * La copia che il revisore guarda: ridisegnata dai pixel, ridotta e senza metadati (EXIF, posizione, profili). Non è
+ * il file originale e non lo sostituisce: l'impronta mostrata resta quella dell'originale consensato.
+ */
+export async function copiaPerRevisore(byte: Buffer, formato: FormatoImmagine): Promise<Buffer | null> {
+  try {
+    const decoder = sharp(byte, { failOn: "warning", limitInputPixels: MAX_PIXEL });
+    const info = await decoder.metadata();
+    if (info.format !== formato || (info.pages ?? 1) !== 1) return null;
+    return await decoder
+      .autoOrient()
+      .resize({ width: LATO_VISIONE, height: LATO_VISIONE, fit: "inside", withoutEnlargement: true })
+      .flatten({ background: "#ffffff" })
+      .jpeg({ quality: 82 })
+      .timeout({ seconds: 5 })
+      .toBuffer();
+  } catch {
+    return null;
+  }
+}
+
+export async function analizzaFotoPratica(foto: FotoDaAnalizzare, deps: DipendenzeAnalisi): Promise<RisultatoAnalisi> {
+  const verificata = await scaricaFotoVerificata(foto, deps.scarica);
+  if (verificata.stato !== "ok") return verificata;
+  const { byte, sha256, formato } = verificata;
   let immagine: Awaited<ReturnType<typeof decodifica>>;
   try {
-    immagine = await decodifica(byte, struttura.formato);
+    immagine = await decodifica(byte, formato);
   } catch {
     immagine = null;
   }
@@ -164,7 +209,7 @@ export async function analizzaFotoPratica(foto: FotoDaAnalizzare, deps: Dipenden
 
   const esito: EsitoEvidenza = {
     autenticita: "non_determinabile",
-    immagine: { formato: struttura.formato, larghezza: immagine.larghezza, altezza: immagine.altezza },
+    immagine: { formato, larghezza: immagine.larghezza, altezza: immagine.altezza },
     qualita: { sufficiente: motivi.length === 0, motivi },
     lettura: {
       confidenza: Math.round(Math.min(100, Math.max(0, confidenza))),
