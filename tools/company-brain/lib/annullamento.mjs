@@ -90,7 +90,11 @@ export function arrestoControllato({ graziaMs, duroMs, tagliaDuro }) {
 
 /** Esegue `lavoro(segnale)` con una scadenza; l'abbandono (scadenza o `esterno`) ha `duroMs` per concludersi. */
 export async function conScadenza(lavoro, { scadenzaMs, duroMs, esterno, tagliaDuro }) {
-  const segnale = AbortSignal.any([esterno, AbortSignal.timeout(scadenzaMs)]);
+  // Un timer proprio, non `AbortSignal.timeout`: quello non tiene vivo il processo, che potrebbe uscire prima della
+  // scadenza lasciando il lavoro a meta senza annullarlo.
+  const lotto = new AbortController();
+  const scadenza = setTimeout(() => lotto.abort(new DOMException("Scadenza del lotto", "TimeoutError")), scadenzaMs);
+  const segnale = AbortSignal.any([esterno, lotto.signal]);
   let taglio;
   const arma = () => {
     taglio = setTimeout(tagliaDuro, duroMs);
@@ -100,6 +104,7 @@ export async function conScadenza(lavoro, { scadenzaMs, duroMs, esterno, tagliaD
   try {
     return await lavoro(segnale);
   } finally {
+    clearTimeout(scadenza);
     segnale.removeEventListener("abort", arma);
     clearTimeout(taglio);
   }

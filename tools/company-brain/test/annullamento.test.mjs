@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 // WI-019 — cancellazione reale, arresto controllato e taglio forzato: regole pure, senza database e senza rete.
 // La prova con processi, segnali e PostgreSQL veri sta in supabase/tests/wi019_runtime.sh.
 import test from "node:test";
@@ -164,4 +165,18 @@ test("la scadenza del lotto annulla; un lavoro sordo all'annullamento viene tagl
     pausa(80),
   ]);
   assert.deepEqual(tagli, ["duro"]);
+});
+
+// La scadenza deve scattare anche se nulla altro tiene vivo il processo. Si prova in un processo separato: dentro il
+// test runner altri handle possono nascondere il difetto, che in CI si e visto come test "cancellato".
+test("la scadenza scatta anche quando e l'unica cosa in attesa nel processo", () => {
+  const modulo = new URL("../lib/annullamento.mjs", import.meta.url).href;
+  const codice = `
+    const { conScadenza } = await import(${JSON.stringify(modulo)});
+    const esito = await conScadenza(
+      (segnale) => new Promise((risolvi) => segnale.addEventListener("abort", () => risolvi(segnale.reason.name))),
+      { scadenzaMs: 20, duroMs: 200, esterno: new AbortController().signal, tagliaDuro: () => {} });
+    process.stdout.write(esito);`;
+  const figlio = spawnSync(process.execPath, ["--input-type=module", "-e", codice], { encoding: "utf8", timeout: 10_000 });
+  assert.deepEqual([figlio.status, figlio.stdout], [0, "TimeoutError"], figlio.stderr);
 });
