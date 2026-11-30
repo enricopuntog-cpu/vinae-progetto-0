@@ -201,7 +201,14 @@ try {
   const nonce = /'nonce-([^']+)'/.exec(csp)?.[1];
   controlla("home 200 resa dal server", home.stato === 200 && home.testo.includes("<html"), home.stato);
   controlla("CSP delle pagine con nonce, usato dagli script", Boolean(nonce) && home.testo.includes(`nonce="${nonce}"`), csp);
-  controlla("la CSP delle pagine ammette il solo progetto Supabase configurato", csp.includes(SUPABASE_SINTETICO), csp);
+  // L'elenco intero e per uguaglianza: una ricerca di sottostringa accetterebbe un host che contiene quello atteso.
+  const connessioni = csp.split(";").map((d) => d.trim().split(/\s+/)).find(([nome]) => nome === "connect-src")?.slice(1) ?? [];
+  const attese = ["'self'", SUPABASE_SINTETICO, SUPABASE_SINTETICO.replace("https://", "wss://"), "https://api.stripe.com"];
+  controlla(
+    "la CSP delle pagine ammette il solo progetto Supabase configurato",
+    JSON.stringify(connessioni) === JSON.stringify(attese),
+    connessioni.join(" "),
+  );
   const attesi = {
     "x-frame-options": "DENY",
     "x-content-type-options": "nosniff",
