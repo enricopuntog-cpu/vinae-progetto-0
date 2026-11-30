@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import { accedi, passwordFixture, rpc } from "./support/api";
 import { contestoAutenticato, opzioniDelProgetto } from "./support/browser";
 import { LWIN_SINGOLO, PRODUTTORE_CANONICO, creaCanonico, impostaProiezione } from "./support/canonico";
@@ -37,6 +38,17 @@ import type { Browser, Page, TestInfo } from "@playwright/test";
  * database, build di produzione e OCR sono quelli veri dello stack E2E dedicato. Dati e fonte sono SINTETICI.
  * Il Sommelier ha una suite sua (`*.sommelier.ts`): richiede l'interfaccia AI accesa in una build separata.
  */
+
+/** Pixel del colore dell'anello di selezione (#B59A63, materiale senza luci): assenti se la scena resta sospesa. */
+const pixelDellaScena = async (png: Buffer): Promise<number> => {
+  const { data, info } = await sharp(png).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  let n = 0;
+  for (let i = 0; i < data.length; i += info.channels) {
+    const [r, g, b] = [data[i]!, data[i + 1]!, data[i + 2]!];
+    if (r > 135 && g > 110 && b < 125 && r - b > 45) n += 1;
+  }
+  return n;
+};
 
 test.describe.serial("WI-020 · Wine Intelligence collegata @smoke @cross", () => {
   const corsa = etichettaCorsa();
@@ -201,20 +213,14 @@ test.describe.serial("WI-020 · Wine Intelligence collegata @smoke @cross", () =
     await page.waitForLoadState("networkidle");
     await page.reload();
     await attendiCaricamento(page);
-    // Difetto PREESISTENTE della scena (non di WI-020): il testo 3D di drei, senza un font locale, prova a scaricarlo da
-    // un CDN che la CSP di Vinea blocca. Si ammette solo questo, e sotto si prova che ogni errore di pagina viene da lì.
-    const erroriDiPagina: string[] = [];
-    page.on("pageerror", (e) => erroriDiPagina.push(e.stack ?? e.message));
-    // l'ammissione di WebKit vale solo per ciò che nasce in un worker `blob:`: l'origine si controlla sotto
-    const caricamentiFalliti: string[] = [];
-    page.on("console", (m) => {
-      if (m.type() === "error" && m.text().includes("Load failed")) caricamentiFalliti.push(m.location().url);
+    // La scena non deve chiedere nulla fuori da Vinea: il testo 3D di drei scaricava i caratteri da un CDN che la CSP
+    // blocca, e la sospensione senza fine lasciava il canvas nero (nessuno scaffale, nessuna bottiglia).
+    const richiesteEsterne: string[] = [];
+    contesto.on("request", (r) => {
+      if (r.url().includes("cdn.jsdelivr.net")) richiesteEsterne.push(r.url());
     });
-    // lo stesso errore, come lo scrive ciascun motore: Chromium come errore di pagina, WebKit in console dal worker `blob:`
-    diagnostica.ammetti("WebGL", "THREE.", "[venditore] Failed to fetch", "cdn.jsdelivr.net", "unicode-font-resolver",
-      "[venditore] Unhandled Promise Rejection: TypeError: Load failed",
-      // solo Report-Only (non blocca nulla): i worker `blob:` della stessa libreria del testo 3D
-      "[venditore] [Report Only] Refused to load blob:");
+    // il solo avviso di WebGL della macchina di prova resta ammesso: nessun errore di pagina
+    diagnostica.ammetti("GL Driver Message");
     await page.getByTestId("cantina-view-3d").click();
     await page.getByPlaceholder("Produttore, vino, annata…").fill(NOME_COLLEGATO);
     await page.getByRole("button").filter({ hasText: NOME_COLLEGATO }).first().click();
@@ -224,9 +230,16 @@ test.describe.serial("WI-020 · Wine Intelligence collegata @smoke @cross", () =
       .toHaveAttribute("href", `/annuncio/${annuncioCollegato.slug}`);
     await pannello.getByRole("button", { name: "Dati dal catalogo" }).click();
     await expect(pannello.getByTestId("vino-collegato")).toContainText(DATO);
+    // WebGL effettivo: canvas dimensionato e pixel dorati dell'anello di selezione, disegnato SOLO insieme allo scaffale
+    const tela = page.locator("canvas").first();
+    await tela.scrollIntoViewIfNeeded();
+    const riquadro = (await tela.boundingBox())!;
+    expect(Math.min(riquadro.width, riquadro.height), "canvas dimensionato").toBeGreaterThan(250);
+    await expect.poll(async () => pixelDellaScena(await tela.screenshot()), { message: "scaffale e selezione disegnati" })
+      .toBeGreaterThan(40);
+    await expect(page.getByTestId("cantina-3d-modulo")).toContainText("modulo principale");
     await istantanea(page, info, "07-cantina-3d-bottiglia-selezionata");
-    expect(erroriDiPagina.filter((e) => !e.includes("getFontsForString")), "errori di pagina oltre al font della scena").toEqual([]);
-    expect(caricamentiFalliti.filter((u) => !u.startsWith("blob:")), "caricamenti falliti fuori dal worker del font").toEqual([]);
+    expect(richiesteEsterne, "richieste della scena verso un CDN").toEqual([]);
     await contesto.close();
   });
 
