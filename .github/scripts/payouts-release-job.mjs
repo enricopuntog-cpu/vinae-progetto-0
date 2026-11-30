@@ -101,13 +101,22 @@ export const runPayoutsRelease = async ({ env = process.env, fetchImpl = fetch }
     throw new Error("Configurazione non valida: SUPABASE_URL");
   }
 
+  // Il secret `SUPABASE_ANON_KEY` ammette la anon legacy (un JWT) o la publishable key nuova. La publishable non è un
+  // JWT: come Bearer il gateway la rifiuta, quindi viaggia nel solo `apikey` (e la function deve avere
+  // `verify_jwt = false`; l'autorizzazione resta il job token). Una secret key qui è un errore di configurazione.
+  if (anonKey.startsWith("sb_secret_")) {
+    throw new Error("Configurazione non valida: SUPABASE_ANON_KEY");
+  }
+  const gateway = anonKey.startsWith("sb_publishable_")
+    ? { apikey: anonKey }
+    : { apikey: anonKey, Authorization: `Bearer ${anonKey}` };
+
   let response;
   try {
     response = await fetchImpl(url, {
       method: "POST",
       headers: {
-        apikey: anonKey,
-        Authorization: `Bearer ${anonKey}`,
+        ...gateway,
         "Content-Type": "application/json",
         "x-vinea-job-token": jobToken,
       },

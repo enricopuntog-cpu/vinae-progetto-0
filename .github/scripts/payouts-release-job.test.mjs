@@ -62,6 +62,31 @@ test("invia soltanto anon key, job token e batch attesi", async () => {
   assert.equal(JSON.stringify(captured.options.headers).includes(ENV.SUPABASE_SERVICE_ROLE_KEY), false);
 });
 
+test("INFRA-01: la publishable key viaggia nel solo apikey, mai come Bearer", async () => {
+  let captured;
+  const env = { ...ENV, SUPABASE_ANON_KEY: "sb_publishable_sintetica_del_test" };
+  await runPayoutsRelease({
+    env,
+    fetchImpl: async (url, options) => {
+      captured = options;
+      return Response.json(payload());
+    },
+  });
+  assert.equal(captured.headers.apikey, env.SUPABASE_ANON_KEY);
+  assert.equal("Authorization" in captured.headers, false);
+  assert.equal(captured.headers["x-vinea-job-token"], env.PAYOUTS_JOB_TOKEN);
+});
+
+test("INFRA-01: una secret key al posto di quella pubblica ferma il job prima di ogni richiesta", async () => {
+  const env = { ...ENV, SUPABASE_ANON_KEY: "sb_secret_sintetica_del_test" };
+  const errore = await conLogCatturati({ env, fetchImpl: vietaFetch }).then(
+    () => null,
+    (e) => e,
+  );
+  assert.match(String(errore?.message), /Configurazione non valida: SUPABASE_ANON_KEY/);
+  assert.equal(String(errore?.message).includes(env.SUPABASE_ANON_KEY), false);
+});
+
 test("accetta il controllo sicuro con PAYMENTS_ENABLED disattivato", async () => {
   const result = await runPayoutsRelease({
     env: ENV,
