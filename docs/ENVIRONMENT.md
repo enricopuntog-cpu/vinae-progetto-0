@@ -16,6 +16,12 @@ retention e interventi in [VPM_022C_OBS_01.md](VPM_022C_OBS_01.md).
 - In produzione usare solo HTTPS e origini esplicite.
 - Dopo l’aggiunta di una variabile aggiornare anche questo documento.
 
+## Hosting del sito: Netlify oggi, Railway in preparazione
+
+Il dominio è ancora servito da Netlify. Le variabili del servizio Railway (quali servono in build, quali sono segrete e
+Sealed) sono in [`RAILWAY_CLOUDFLARE.md`](RAILWAY_CLOUDFLARE.md) §3. Fuori da Netlify `AUTH_REDIRECT_ORIGIN` è
+obbligatoria e fa anche da base delle anteprime social quando `URL` manca.
+
 ## Frontend
 
 File di esempio: `frontend/.env.example`.
@@ -109,6 +115,7 @@ configurazione Stripe di test non sono stati verificati nell'ambiente scelto.
 | `URL` | solo server | **Riservata Netlify, non si imposta a mano.** Dominio pubblico stabile del sito, dal 14 settembre 2026 `https://vineawineclub.com`; è l'origine dei redirect Auth in produzione ed è già la base canonica di `metadataBase`. Dopo un cambio del dominio principale serve una build nuova: una funzione già distribuita può conservare il valore precedente. |
 | `DEPLOY_PRIME_URL` | solo server | **Riservata Netlify, non si imposta a mano.** Dominio della Deploy Preview o del branch deploy corrente. |
 | `CONTEXT` | solo server | **Riservata Netlify, non si imposta a mano.** `production`, `deploy-preview`, `branch-deploy` o `dev`; sceglie fra le due precedenti. |
+| `VINEA_BUILD_STANDALONE` | sola build dell'immagine Docker (INFRA-01) | La imposta il `Dockerfile`; solo il valore esatto `true` produce il server autonomo di Next. Non si imposta nelle piattaforme, in CI o in Netlify. |
 | `VINEA_NETLIFY_ANTEPRIME` | build Netlify, solo contesti **non** Production (WI-020) | **Fallisce chiusa**: fuori da Production il comando `ignore` (`frontend-next/scripts/netlify-ignore.sh`) annulla il build, salvo il valore esatto `consentite`; anche allora lo annulla se `SUPABASE_SERVICE_ROLE_KEY` è visibile al build. Un'anteprima usa l'URL Supabase di Production: impostarla solo dopo aver ristretto la chiave a Production e puntato le anteprime a dati non reali. È difesa in profondità, non il confine: un ramo che non contiene il comando, o una chiave limitata alle sole funzioni, lo aggira; il confine resta la configurazione delle variabili e delle Deploy Preview nel pannello Netlify. |
 
 I segreti della Edge Function vanno impostati nell'ambiente Supabase; quelli del
@@ -617,6 +624,7 @@ Procedura in [`E2E_BROWSER.md`](E2E_BROWSER.md).
 | `E2E_SKIP_BUILD` | iterazione locale | solo il valore `1`; mai in CI. Riusa `.next` solo se l'impronta `.next/e2e-bersaglio.json` (BUILD_ID + URL Supabase) coincide, altrimenti ricostruisce. `E2E_REUSE_SERVER` è stato rimosso (un server riusato può puntare a un altro stack) |
 | `E2E_PASSWORD` | password degli utenti di fixture | **generata dalla corsa**, in memoria; non impostarla |
 | `E2E_CORSA` | token di possesso della corsa | **generato dal setup**, che scarta un valore ereditato dalla shell; non impostarlo |
+| `E2E_CONTENITORE` | serve l'app dall'immagine Docker (INFRA-01) | solo il valore `1`: la suite usa `scripts/e2e-serve-container.mjs` invece di `next start`, con le stesse guardie sullo stack dedicato. A fine corsa `docker rm -f vinea-e2e-app vinea-e2e-rete` se restano |
 | `VITE_BASELINE` | sola acquisizione visuale E2E | `1` nelle spec `design-vite` e `ux-final` disattiva le sole asserzioni della correzione per raccogliere il prima; non è una verifica di conformità e non ha effetto nell'app. Il workflow lo imposta soltanto con `suite=ux-prima` |
 
 L'identità dello stack dedicato non è una variabile: è il file
