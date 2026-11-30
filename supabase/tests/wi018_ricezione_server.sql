@@ -362,6 +362,44 @@ begin
     not v_confermabile);
 end;
 $test$;
+
+-- Forme degeneri indicate dalla review mirata: size nulla in JSON con
+-- contentLength coerente supera la guardia e deve cadere al commit; size vuota
+-- e metadata assenti cadono già nella guardia.
+do $test$
+declare
+  v_uid uuid := gen_random_uuid();
+  v_key text;
+  v_esiti text[] := '{}';
+  v_forma jsonb;
+begin
+  insert into auth.users (id, email, email_confirmed_at, raw_user_meta_data)
+  values (v_uid, 'wi018-degeneri@grid.test', now(), '{"username":"wi018-degeneri","dob":"1980-01-01"}');
+  v_key := pg_temp.prenota(v_uid)->>'percorso';
+  perform pg_temp.inizia(v_uid, v_key);
+  perform public.media_pubblici_valida('annunci', v_key, 94);
+
+  foreach v_forma in array array[
+    '{"mimetype":"image/png","contentLength":94,"size":null}',
+    '{"mimetype":"image/png","contentLength":94,"size":""}', null]::jsonb[]
+  loop
+    begin
+      set constraints all deferred;
+      insert into storage.objects (bucket_id, name, version, metadata)
+      values ('annunci', v_key, gen_random_uuid()::text, v_forma);
+      set constraints all immediate;
+      raise exception 'wi018_ammessa';
+    exception when others then
+      v_esiti := v_esiti || sqlerrm;
+    end;
+  end loop;
+
+  insert into wi018_esiti values (25, 'size nulla cade al commit; size vuota e metadata assenti cadono nella guardia',
+    v_esiti = array['Versione di sola prova.', 'Pubblicazione senza validazione.', 'Pubblicazione senza validazione.']
+    and (select stato from private.media_pubblici_upload where percorso = v_key) = 'validato'
+    and not exists (select 1 from storage.objects where bucket_id = 'annunci' and name = v_key));
+end;
+$test$;
 \endif
 
 select id, nome, passato from wi018_esiti order by id;

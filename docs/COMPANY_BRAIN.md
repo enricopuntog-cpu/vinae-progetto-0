@@ -433,6 +433,9 @@ manutenzione nel server e nell'ospite; `VINEA_WORKER_ENABLED=true` per ultimo. R
 Ramo riallineato alla testa corretta di PR #333, senza duplicare commit o migration. **Non mergiabile prima di
 WI-018:** una PR su `main` oggi porterebbe anche WI-018, ferma sulla chiave mancante in Netlify.
 
+**Superato il 30 novembre 2026:** WI-018 è rilasciata (`5e4aad5`, ledger 159). Il ramo include `main` e il suo
+delta rispetto a `main` è la sola WI-019.
+
 - Route `/api/manutenzione/media` sulla build di produzione locale: 404 con interruttore assente, con valore diverso
   da `true` esatto e con token configurato corto; 401 con token mancante, errato o parziale; GET 405 (la rotta è
   riconoscibile, non accessibile). Non provata nel runtime Netlify.
