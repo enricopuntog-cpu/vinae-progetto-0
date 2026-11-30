@@ -4,6 +4,7 @@
 // database a ogni chiamata. Qui non ci sono interruttori: proiezione pubblica, promozione, acquisizione delle proposte
 // e fusioni restano decisioni fuori dal pannello. Si mostrano solo dati realmente letti.
 
+import { ProvenienzaRicerca } from "@/components/vinea/catalogo-admin/ProvenienzaRicerca";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ArrowLeft } from "lucide-react";
@@ -255,6 +256,7 @@ function CodeDaDecidere({ servizi, apri }: { servizi: ServiziCatalogoAdmin; apri
                       {a.fonte}
                       {a.evidenza ? ` — ${a.evidenza}` : ""}
                     </p>
+                    <ProvenienzaRicerca leggi={() => servizi.provenienza([a.id])} rivendicazione={a.id} />
                     <div className="mt-1 flex flex-wrap gap-2">
                       <Button type="button" size="sm" onClick={() => void decidi("attributo_decidi", { id: a.id, decisione: "accepted" })}>
                         Accetta

@@ -436,6 +436,9 @@ run_grid "wi016g controllo e conservazione" wi016g_controllo_conservazione.sql 3
 # WI-019: recupero media senza traffico, temporanei a lotti, Sentinel su Storage e battito, heartbeat e casi di
 # notifica. ROLLBACK.
 run_grid "wi019 operazioni autonome" wi019_operazioni.sql 3
+# WI-020 (wi020): collegamenti della Wine Intelligence — dati approvati fino a scheda, vino collegato e Sommelier,
+# provenienza, chiusura dei task decisi, foto di autenticita consensata ed evidenze, invarianti Sentinel.
+run_grid "wi020 collegamenti Wine Intelligence" wi020_intelligence.sql 3
 # WI-008 (wi008d): ricerca canonica con PostgREST e Auth veri (429 al minuto, raffica parallela, serializzazione per
 # identita, isolamento, porta di sola lettura del Sommelier, fonte revocata, ripristino dopo la finestra: attende il
 # minuto successivo). Fixture committate sul catalogo VUOTO e rimosse in trap, interruttore di nuovo spento.

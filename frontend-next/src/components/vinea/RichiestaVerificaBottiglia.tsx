@@ -1,15 +1,18 @@
 "use client";
 
 // WI-016 — richiesta di verifica di una bottiglia propria. Il proprietario dice che cosa legge sull'etichetta e quali
-// evidenze ha; il modulo puro ne ricava SEGNALI e li mostra prima dell'invio. Nessuna foto viene caricata o inviata,
-// nessun esito di autenticità esiste. Compare solo con le richieste accese (spente di default).
+// evidenze ha; il modulo puro ne ricava SEGNALI e li mostra prima dell'invio. Il modulo non carica né invia foto: una
+// foto privata si può allegare dopo, alla pratica aperta e con un consenso separato (WI-020, spento di default).
+// Nessun esito di autenticità esiste. Compare solo con le richieste accese (spente di default).
 
-import { useId, useState } from "react";
+import { useCallback, useId, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { VerificaBottigliaStato } from "@/components/vinea/VerificaBottigliaStato";
 import { analizzaEvidenze, ETICHETTE_SEGNALE, type Evidenze } from "@/lib/autenticita/analisi";
+import { leggiPraticaMia, type PraticaMia } from "@/lib/autenticita/pratica";
 import { codiceErrore } from "@/lib/errore-per-log";
 
 type Risposta = "si" | "no" | "";
@@ -37,13 +40,38 @@ export function RichiestaVerificaBottiglia({
   const [inCorso, setInCorso] = useState(false);
   const [esito, setEsito] = useState<string | null>(null);
   const [errore, setErrore] = useState<string | null>(null);
+  /** `undefined` = non ancora letta o lettura non riuscita: in quel caso resta il modulo di richiesta. */
+  const [pratica, setPratica] = useState<PraticaMia | null | undefined>(undefined);
+  const [lettura, setLettura] = useState(false);
+
+  const rileggi = useCallback(async () => {
+    setPratica(await leggiPraticaMia(client, bottleUnitId));
+    setEsito(null);
+  }, [client, bottleUnitId]);
 
   if (!aperta) {
     return (
-      <Button type="button" size="sm" variant="ghost" className="text-xs" onClick={() => setAperta(true)} data-testid="verifica-apri">
+      <Button
+        type="button"
+        size="sm"
+        variant="ghost"
+        className="text-xs"
+        disabled={lettura}
+        onClick={async () => {
+          setLettura(true);
+          await rileggi();
+          setLettura(false);
+          setAperta(true);
+        }}
+        data-testid="verifica-apri"
+      >
         Richiedi una verifica
       </Button>
     );
+  }
+  // una pratica chiusa con la foto ancora consensata resta mostrata: da lì si ritira
+  if (pratica && (pratica.stato !== "chiusa" || pratica.foto)) {
+    return <VerificaBottigliaStato client={client} bottleUnitId={bottleUnitId} pratica={pratica} onCambio={() => void rileggi()} />;
   }
   if (esito) {
     return (
@@ -80,6 +108,8 @@ export function RichiestaVerificaBottiglia({
             ? "Per questa bottiglia c'è già una verifica aperta."
             : "Richiesta ricevuta. Una persona la esaminerà: non è un giudizio sull'autenticità.",
         );
+        // se la pratica si può leggere, la si mostra: da lì si allega la foto o si ritira
+        setPratica(await leggiPraticaMia(client, bottleUnitId));
       }
     } catch (e) {
       console.error("[verifica-bottiglia] invio non riuscito:", codiceErrore(e));
@@ -117,6 +147,7 @@ export function RichiestaVerificaBottiglia({
       }}
     >
       <p className="font-semibold">Verifica di questa bottiglia</p>
+      {pratica?.stato === "chiusa" ? <p className="text-muted-foreground">La richiesta precedente è chiusa.</p> : null}
       <div>
         <Label htmlFor={`${base}-produttore`} className="text-[11px]">
           Produttore che leggi sull&apos;etichetta (facoltativo)

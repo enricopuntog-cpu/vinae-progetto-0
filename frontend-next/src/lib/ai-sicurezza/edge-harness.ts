@@ -20,6 +20,10 @@ export type Scenario = {
   /** Esiti delle prenotazioni, uno per chiamata; l'ultimo si ripete. */
   prenotazioni: string[];
   prenotazioneMuta?: boolean;
+  /** Eseguito quando il gate legge l'identità della prenotazione: la finestra fra budget e invio. */
+  allaLetturaDellaPrenotazione?: () => void;
+  /** Segnale della richiesta del chiamante. */
+  segnaleClient?: AbortSignal;
   fornitore: RispostaFornitore[];
   annunci: Record<string, unknown>[];
   rpc: { nome: string; args: Record<string, unknown> }[];
@@ -100,7 +104,11 @@ export async function caricaFunzione(nome: "ai-pairing" | "ai-catalogo", attuale
         if (s.prenotazioneMuta) return new Promise(() => {});
         const i = s.rpc.filter((r) => r.nome === "ai_budget_prenota").length - 1;
         const esito = s.prenotazioni[Math.min(i, s.prenotazioni.length - 1)];
-        return { data: esito === "consentito" ? { esito, richiesta_id: `richiesta-${i + 1}` } : { esito }, error: null };
+        if (esito !== "consentito") return { data: { esito }, error: null };
+        return { data: { esito, get richiesta_id() {
+          s.allaLetturaDellaPrenotazione?.();
+          return `richiesta-${i + 1}`;
+        } }, error: null };
       }
       if (["rate_limit_consume", "ai_porta_chiudi", "ai_segnala", "ai_budget_esito", "ai_budget_consuntivo"].includes(rpc)) {
         return { data: null, error: null };
@@ -152,6 +160,7 @@ export async function caricaFunzione(nome: "ai-pairing" | "ai-catalogo", attuale
             method: "POST",
             headers: { origin: "http://localhost:3000", authorization: "Bearer token", "content-type": "application/json", ...intestazioni },
             body: typeof corpo === "string" ? corpo : JSON.stringify(corpo),
+            signal: s.segnaleClient,
           }),
         );
       } finally {

@@ -257,7 +257,7 @@ select pg_temp.rec(14, 'superficie: nessun privilegio client sulle intenzioni e 
   not has_table_privilege('authenticated', 'catalog.contribution_intents', 'SELECT')
   and not has_table_privilege('service_role', 'catalog.contribution_intents', 'SELECT')
   and not has_function_privilege('authenticated', 'catalog.contribution_consent(uuid, text, jsonb, uuid, text)', 'EXECUTE')
-  and not has_function_privilege('anon', 'public.cellar_bottiglie_aggiungi(text, text, integer, text, text, text, integer, text, public.bottle_unit_visibilita, text[], integer, timestamptz, text)', 'EXECUTE')
+  and not has_function_privilege('anon', 'public.cellar_bottiglie_aggiungi(text, text, integer, text, text, text, integer, text, public.bottle_unit_visibilita, text[], integer, timestamptz, text, text)', 'EXECUTE')
   and (select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace
         and p.proname in ('cellar_bottiglie_aggiungi', 'cellar_bottiglia_aggiungi', 'scorte_partner_aggiungi')) = 3
   and pg_temp.utente($q$select public.scorte_partner_aggiungi('P', 'N', 2019, 'Piemonte', 'Rosso', '0,75 L', 1, 'wi016-partner-0001', '{}'::text[], 'partner')::text$q$, 'b') = 'P0001');
@@ -696,7 +696,7 @@ update brain.tasks set created_at = now() - interval '7 hours' where dedup_key =
 update brain.agents set last_poll_at = null where db_role = 'wi016_agente_catalogo';
 select pg_temp.salva('sn', brain.sentinel_run('wi016')::text);
 select pg_temp.rec(57, 'Sentinel esegue tutti i 28 controlli e segnala il mancato funzionamento del controllo stesso',
-  pg_temp.j('sn') ->> 'controlli' = '33' and pg_temp.j('sn') ->> 'non_eseguiti' = '0'
+  pg_temp.j('sn') ->> 'controlli' = '36' and pg_temp.j('sn') ->> 'non_eseguiti' = '0'
   and (select count(*) from brain.anomalies where code in ('scheduler_fermo', 'lavori_mancati', 'esecutore_assente',
          'controlli_esterni_non_collegati', 'proposte_in_quarantena') and status = 'aperta') = 5
   and exists (select 1 from brain.tasks t where t.task_type = 'anomalia.verifica' and t.payload ->> 'code' = 'scheduler_fermo'),

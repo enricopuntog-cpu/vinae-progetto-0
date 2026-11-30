@@ -27,7 +27,12 @@ const leggi = (file) => {
   }
 };
 const impronta = () =>
-  JSON.stringify({ buildId: leggi(fileBuildId), supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL ?? "" });
+  JSON.stringify({
+    buildId: leggi(fileBuildId),
+    supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL ?? "",
+    // anche l'interfaccia AI è incorporata nel bundle: la suite del Sommelier ha una build sua
+    aiUi: process.env.NEXT_PUBLIC_AI_UI_ENABLED ?? "",
+  });
 
 const riusa =
   process.env.E2E_SKIP_BUILD === "1" && existsSync(fileBuildId) && leggi(fileImpronta) === impronta();

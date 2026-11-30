@@ -25,6 +25,8 @@ on:
       - "supabase/migrations/**"
       - "supabase/config.toml"
       - "supabase/tests/12zk_*"
+      - "supabase/functions/ai-sommelier/**"
+      - "supabase/functions/_shared/**"
       - ".github/workflows/e2e-browser.yml"
   push:
     branches:
@@ -134,6 +136,23 @@ jobs:
           fi
           if ! grep -q '\[e2e\] pulizia completata' "$log"; then
             echo "::error title=E2E browser::La pulizia finale dello stack dedicato non risulta eseguita."
+            exit 1
+          fi
+
+      # WI-020: il Sommelier attraverso la sua vera Edge Function. Serve una seconda build perché l'interfaccia AI è
+      # una variabile di build che la suite principale tiene spenta. Fornitore sintetico, nessuna chiamata a pagamento.
+      - name: Run the Sommelier browser suite
+        if: env.SUITE == 'smoke' || env.SUITE == 'completa'
+        working-directory: frontend-next
+        env:
+          CI: "true"
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/e2e-sommelier.log"
+          bun run e2e:sommelier --project=chromium-desktop 2>&1 | tee "$log"
+          if ! grep -q '\[e2e\] pulizia completata' "$log"; then
+            echo "::error title=E2E browser::La pulizia finale della suite del Sommelier non risulta eseguita."
             exit 1
           fi
 

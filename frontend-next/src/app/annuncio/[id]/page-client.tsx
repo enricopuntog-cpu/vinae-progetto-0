@@ -61,6 +61,7 @@ import {
 } from "@/components/vinea/PriceIntelligencePanel";
 import type { VistaPriceIntelligence } from "@/lib/price-intelligence/insights";
 import { StimaPrezzoVino, useStimaDisponibile } from "@/components/vinea/StimaPrezzoVino";
+import { VinoCollegato } from "@/components/vinea/VinoCollegato";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import type { AnnuncioProprietario } from "@/services/listing-service";
 import {
@@ -371,6 +372,7 @@ export default function AnnuncioDetailPageClient({
           che si mette davanti al vino. Il pannello è lo stesso di prima —
           stessa vista, stessi dati D3, nessuna formula toccata: è cambiata
           solo la sua posizione nella pagina. */}
+      {wine.wineSlug ? <VinoCollegato client={clienteStima} wineSlug={wine.wineSlug} automatico /> : null}
       <PriceIntelligencePanel vista={vistaPrezzi} />
       {wine.wineSlug ? (
         <StimaPrezzoVino

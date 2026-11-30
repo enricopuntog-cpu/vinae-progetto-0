@@ -8,13 +8,34 @@ import { codiceErrore } from "@/lib/errore-per-log";
 import { raccogliOsservazioni } from "./acquisizione";
 import { valutaPrezzo, type SoggettoValutazione, type Valutazione } from "./valutazione";
 
-export type EsitoStimaUtente = { stato: "spenta" } | { stato: "valutata"; valutazione: Valutazione };
+/** Quante vendite del campione avevano ciascuna condizione dichiarata dal venditore. La stima non le pesa. */
+export type CondizioniVendite = Partial<Record<(typeof CONDIZIONI)[number] | "non_dichiarata", number>>;
+const CONDIZIONI = ["Perfetto", "Ottimo", "Buono"] as const;
+
+export type EsitoStimaUtente =
+  | { stato: "spenta" }
+  | { stato: "valutata"; valutazione: Valutazione; condizioni: CondizioniVendite };
+
+function leggiCondizioni(grezzo: unknown): CondizioniVendite {
+  if (!grezzo || typeof grezzo !== "object") return {};
+  const lette: CondizioniVendite = {};
+  for (const chiave of [...CONDIZIONI, "non_dichiarata"] as const) {
+    const n = (grezzo as Record<string, unknown>)[chiave];
+    if (Number.isInteger(n) && (n as number) > 0) lette[chiave] = n as number;
+  }
+  return lette;
+}
 
 const ERRORE = "La stima non è disponibile in questo momento.";
 /** Soggetto impossibile: senza un vino e un formato riconosciuti il motore risponde «dati insufficienti». */
 const SENZA_SOGGETTO: SoggettoValutazione = { vinoId: "", annata: null, formatoMl: null, valuta: "eur" };
 
-type Porta = { abilitata?: unknown; soggetto?: SoggettoValutazione | null; osservazioni?: unknown[] };
+type Porta = {
+  abilitata?: unknown;
+  soggetto?: SoggettoValutazione | null;
+  osservazioni?: unknown[];
+  condizioniVendite?: unknown;
+};
 
 const leggiPorta = async (client: SupabaseClient, slug: string, formato: string) =>
   client.rpc("prezzi_vino_osservazioni", { p_wine_slug: slug, p_formato: formato });
@@ -56,7 +77,11 @@ export async function leggiStimaUtente(
     if (raccolta.esito !== "raccolte") return { ok: true, data: { stato: "spenta" } };
     return {
       ok: true,
-      data: { stato: "valutata", valutazione: valutaPrezzo(porta.soggetto ?? SENZA_SOGGETTO, raccolta.osservazioni, adesso) },
+      data: {
+        stato: "valutata",
+        valutazione: valutaPrezzo(porta.soggetto ?? SENZA_SOGGETTO, raccolta.osservazioni, adesso),
+        condizioni: leggiCondizioni(porta.condizioniVendite),
+      },
     };
   } catch (errore) {
     console.error("[stima-prezzo] stima non letta:", codiceErrore(errore));

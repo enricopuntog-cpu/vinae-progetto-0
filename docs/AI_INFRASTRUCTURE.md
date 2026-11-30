@@ -64,13 +64,18 @@ telefono internazionale) → **porta per identità** (`ai_porta_apri`) → lettu
 | Protezione | Regola |
 |---|---|
 | Porta | sospensione, doppio invio (identico ancora in corso; la finestra dopo un successo è del proprietario, 0), concorrenza per utente (2, su tutte le funzioni) e globale (20), quota ridotta per account < 3 giorni, blocco dopo 10 anomalie in 24 h. Soggetto pseudonimo, righe ≤ 48 h, mai il testo. Chiusa per difetto se non risponde |
-| Tentativi | 1 di base; il secondo o UNA riserva solo se autorizzati in `ai_funzioni` e solo dopo un guasto del fornitore; ogni chiamata prenota e consuntiva; un rifiuto del budget ferma tutto. Mai dopo l'inizio di uno stream |
+| Tentativi | 1 di base; un secondo tentativo (`max_tentativi` 2) e in più UNA riserva, solo se autorizzati in `ai_funzioni` (quindi al massimo 3 chiamate) e solo dopo un guasto del fornitore; ogni chiamata prenota e consuntiva; un rifiuto del budget ferma tutto. Mai dopo l'inizio di uno stream |
 | Errori | `guasto_fornitore` (alimenta l'interruttore), `errore_richiesta`, `errore_applicativo` (nuovo), `formato_non_valido`, `interrotta_client` |
 | Prompt injection | annunci, etichetta e indicazioni in blocco `DATI_NON_ATTENDIBILI` ripulito; recapiti stampati sull'etichetta rimossi; istruzioni sospette segnalate senza contenuto |
 | Strumenti | nessuna chiamata dichiara strumenti (provato sul corpo inviato); l'uscita non autorizza nulla |
 | Uscita | **stessa regola dell’ingresso** (`rilevaDatiSensibili`). Il Sommelier non trasmette alcun byte finché la risposta INTERA non è verificata (§12.1); nei campi strutturati collegamenti e posta si tolgono e, se resta un dato sensibile, il campo è vuoto; lo storico con dati sensibili non torna al fornitore |
 
 Il gateway non sceglie prezzi, modelli o budget: quelli restano quelli di §8.7 di `COMPANY_BRAIN.md`.
+
+**WI-020:** l'input prenotato è l'intera finestra del modello. Una chiamata mai inoltrata si consuntiva a zero token;
+dopo l'invio un consumo ignoto conta il massimo. Misura e motivo del limite prudente in
+`wine-intelligence/WI_020_COLLEGAMENTI.md` §5, con l'impatto su budget minimi, concorrenza, rifiuti, consumi ignoti e
+massimo per operazione (ogni tentativo prenota la propria riserva).
 
 ## 4. Company Brain: orchestrazione
 

@@ -27,6 +27,12 @@ export function useStimaDisponibile(client: SupabaseClient | null): boolean {
 
 const euro = (centesimi: number) => (centesimi / 100).toLocaleString("it-IT", { style: "currency", currency: "EUR" });
 
+/** «Ottimo 3, non dichiarata 2»: un fatto sul campione, mai un coefficiente. */
+const descriviCondizioni = (condizioni: Extract<EsitoStimaUtente, { stato: "valutata" }>["condizioni"]): string =>
+  Object.entries(condizioni)
+    .map(([chiave, quante]) => `${chiave === "non_dichiarata" ? "non dichiarata" : chiave} ${quante}`)
+    .join(", ");
+
 export function EsitoStima({ esito }: { esito: EsitoStimaUtente }) {
   if (esito.stato === "spenta") return null;
   const v = esito.valutazione;
@@ -43,8 +49,14 @@ export function EsitoStima({ esito }: { esito: EsitoStimaUtente }) {
           abbastanza vendite.
         </p>
       )}
+      {Object.keys(esito.condizioni ?? {}).length > 0 ? (
+        <p className="mt-1" data-testid="condizioni-vendite">
+          Condizione dichiarata dal venditore nelle vendite del periodo: {descriviCondizioni(esito.condizioni)}.
+        </p>
+      ) : null}
       <p className="mt-1 text-muted-foreground">
-        I prezzi richiesti negli annunci non sono vendite e non entrano nel calcolo. Non è una perizia né un&apos;offerta.
+        I prezzi richiesti negli annunci non sono vendite e non entrano nel calcolo. Non tiene conto delle condizioni di questa bottiglia. Non è una perizia né
+        un&apos;offerta.
       </p>
     </div>
   );

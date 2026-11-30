@@ -1,6 +1,6 @@
 // WI-016 — Authenticity Assistant, analisi delle immagini PREDISPOSTA e provata solo su fixture. Modulo PURO: nessuna
-// rete, nessun caricamento, nessun modello. Nessuna pagina lo usa e l'acquisizione di fotografie reali per questa
-// finalità è SPENTA: servono i diritti sulle immagini per questo scopo, una procedura con responsabilità umana e una
+// rete, nessun caricamento, nessun modello. WI-020 lo riusa nella pipeline server (`pipeline-server.ts`); l'acquisizione
+// di fotografie reali per questa finalità resta SPENTA: servono i diritti sulle immagini per questo scopo, una procedura con responsabilità umana e una
 // decisione legale sul linguaggio. Produce segnali per una persona: l'autenticità resta «non determinabile».
 
 import { TIPI_IMMAGINE_AMMESSI } from "@/lib/vendi/foto-etichetta/immagine";

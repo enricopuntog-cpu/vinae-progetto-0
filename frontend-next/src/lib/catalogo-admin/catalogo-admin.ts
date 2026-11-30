@@ -116,6 +116,15 @@ export type Code = {
   collegamenti_totale: number;
 };
 
+/** WI-020: un riferimento di ricerca di una rivendicazione, con i diritti dichiarati dalla fonte. Solo curatore. */
+export type RiferimentoRicerca = {
+  riferimento: string;
+  acquisita: string;
+  attendibilita: number;
+  diritti: string;
+  inviata_da: string;
+};
+
 export type Fonti = {
   fonti: { codice: string; nome: string; licenza: string | null; autorizzazione: string; verificata_il: string | null }[];
   importazioni: { seq: number; stato: string; iniziata: string; righe: number; file: string; impronta_file: string }[];
@@ -177,6 +186,8 @@ export function serviziCatalogoAdmin(client: SupabaseClient) {
         p_per_pagina: PER_PAGINA,
       }),
     code: (pagina: number) => chiama<Code>("catalogo_admin_code", { p_pagina: pagina, p_per_pagina: PER_PAGINA }),
+    provenienza: (rivendicazioni: number[]) =>
+      chiama<Record<string, RiferimentoRicerca[]>>("catalogo_admin_provenienza", { p_rivendicazioni: rivendicazioni }),
     storico: (pagina: number) => chiama<Evento[]>("catalogo_admin_storico", { p_pagina: pagina, p_per_pagina: 30 }),
     fonti: () => chiama<Fonti>("catalogo_admin_fonti"),
     // WI-015: che cosa è cambiato con l'ultima versione LWIN (sola lettura) e omonimia accertata dal curatore.

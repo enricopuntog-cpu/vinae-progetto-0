@@ -105,7 +105,12 @@ export type RigaVino = {
 };
 
 /** Colonne di `public.bottle_units` lette dall'Edge Function: elenco chiuso e povero. */
+/** Dato documentato del catalogo allegato a un gruppo: descrive il vino, non le bottiglie. */
+export type DatoCatalogoGruppo = { attributo: string; valore: string; fonte: string; annata?: number };
+
 export type RigaBottiglia = {
+  /** Solo per la lettura dal catalogo lato server: non entra mai nel blocco inviato al fornitore. */
+  wine_id?: string | null;
   stato: string;
   formato: string | null;
   ceduta_at: string | null;
@@ -503,6 +508,7 @@ export function riconosciIntento(domanda: string, produttoriNoti: readonly strin
 // ---------------------------------------------------------------------------
 
 type Candidato = {
+  vinoId: string | null;
   gruppo: GruppoCantina;
   punteggio: number;
   chiaveOrdine: string;
@@ -512,11 +518,20 @@ type Candidato = {
 const unitaAttive = (righe: readonly RigaBottiglia[]): RigaBottiglia[] =>
   righe.filter((r) => r && r.wines && r.ceduta_at === null && (r.stato === "chiusa" || r.stato === "aperta"));
 
-export function costruisciContestoCantina(
+type OpzioniCantina = { annoCorrente: number; letturaLimitata?: boolean };
+
+export const costruisciContestoCantina = (
   righe: readonly RigaBottiglia[],
   domanda: string,
-  opzioni: { annoCorrente: number; letturaLimitata?: boolean },
-): ContestoCantina {
+  opzioni: OpzioniCantina,
+): ContestoCantina => costruisciContestoCantinaConVini(righe, domanda, opzioni).contesto;
+
+/** Come sopra, con gli identificativi dei vini dei gruppi inclusi, nello stesso ordine e FUORI dal contesto. */
+export function costruisciContestoCantinaConVini(
+  righe: readonly RigaBottiglia[],
+  domanda: string,
+  opzioni: OpzioniCantina,
+): { contesto: ContestoCantina; viniInclusi: (string | null)[] } {
   const anno = opzioni.annoCorrente;
   const attive = unitaAttive(righe);
 
@@ -539,6 +554,7 @@ export function costruisciContestoCantina(
   let senzaFinestra = 0;
 
   for (const { righe: unita, vino, formato } of gruppi.values()) {
+    const vinoId = unita[0]?.wine_id ?? null;
     const chiuse = unita.filter((u) => u.stato === "chiusa").length;
     const aperte = unita.length - chiuse;
 
@@ -666,6 +682,7 @@ export function costruisciContestoCantina(
       lacune,
     };
     candidati.push({
+      vinoId,
       gruppo,
       punteggio,
       corrispondeAbbinamento,
@@ -683,7 +700,7 @@ export function costruisciContestoCantina(
   const chiuseTot = attive.filter((r) => r.stato === "chiusa").length;
   const elenco = elencoProduttori.slice(0, LIMITI_CONTESTO.produttoriMax).map((p) => pulisci(p, 40));
 
-  return {
+  const contesto: ContestoCantina = {
     versione: VERSIONE_CONTESTO_V2,
     tipo: "cantina",
     annoCorrente: anno,
@@ -707,6 +724,35 @@ export function costruisciContestoCantina(
     },
     gruppi: inclusi.map((c) => c.gruppo),
   };
+  return { contesto, viniInclusi: inclusi.map((c) => c.vinoId) };
+}
+
+/**
+ * Il blocco della Cantina con i dati del catalogo dei soli gruppi inclusi. Le bottiglie vengono prima: si aggiunge un
+ * dato al catalogo di un gruppo solo se tutto resta entro il tetto, nell'ordine di pertinenza; il catalogo non fa mai
+ * uscire una bottiglia dal riepilogo.
+ */
+export function serializzaCantinaConCatalogo(
+  contesto: ContestoCantina,
+  datiPerGruppo: readonly (readonly DatoCatalogoGruppo[] | null | undefined)[],
+): { testo: string; gruppiArricchiti: number } {
+  let corrente = JSON.parse(serializzaContesto(contesto).testo) as ContestoCantina;
+  let testo = JSON.stringify(corrente);
+  let arricchiti = 0;
+  for (let i = 0; i < corrente.gruppi.length; i++) {
+    const dati = datiPerGruppo[i];
+    if (!dati?.length) continue;
+    const proposta: ContestoCantina = {
+      ...corrente,
+      gruppi: corrente.gruppi.map((g, j) => (j === i ? { ...g, datiCatalogo: [...dati] } : g)),
+    };
+    const serializzata = JSON.stringify(proposta);
+    if (serializzata.length > LIMITI_CONTESTO.caratteriMax) continue;
+    corrente = proposta;
+    testo = serializzata;
+    arricchiti++;
+  }
+  return { testo, gruppiArricchiti: arricchiti };
 }
 
 // ---------------------------------------------------------------------------
@@ -772,6 +818,12 @@ export const PROMPT_ISTRUZIONI_CONTESTO =
   "Non promettere che una bottiglia sia al momento perfetto quando mancano dati attendibili sulla finestra di consumo; " +
   "distingui la finestra editoriale, quella personale dell'utente e quella generica. " +
   "Non hai strumenti per modificare la Cantina, pubblicare annunci o fare operazioni commerciali: sei una funzione di consultazione.";
+
+/** Aggiunta alle istruzioni solo quando almeno un gruppo porta dati del catalogo. */
+export const PROMPT_ISTRUZIONI_CATALOGO_CANTINA =
+  " Alcuni gruppi hanno datiCatalogo: sono dati documentati del catalogo sul VINO, ciascuno con la sua fonte, arrivati " +
+  "tramite un collegamento verificato. Puoi riferirli citando la fonte; non descrivono lo stato delle bottiglie " +
+  "possedute. Per i gruppi senza datiCatalogo non dedurre nulla dagli altri.";
 
 /**
  * Il blocco dati sta PRIMA e separato dalla conversazione e dalla domanda: le

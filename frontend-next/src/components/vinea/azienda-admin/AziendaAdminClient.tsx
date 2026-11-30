@@ -4,6 +4,7 @@
 // sorgenti non ancora collegate. Ogni numero viene dal database; le decisioni registrano un giudizio e non eseguono
 // azioni su account, pagamenti, ordini o catalogo.
 
+import { EvidenzeTask } from "@/components/vinea/azienda-admin/EvidenzeTask";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ArrowLeft } from "lucide-react";
@@ -284,6 +285,7 @@ function Task({ servizi, controllo }: { servizi: Servizi; controllo: ServiziCont
                   {t.agente ? ` · agente ${t.agente}` : ""} · {data(t.creato)}
                 </p>
                 {t.proposta ? <p className="text-xs">Proposta: {testoValore(t.proposta)}</p> : null}
+                <EvidenzeTask tipo={t.tipo} evidenze={t.ultime_evidenze ?? []} />
                 <div className="mt-1 flex gap-2">
                   {t.stato === "in_approvazione" ? (
                     <>

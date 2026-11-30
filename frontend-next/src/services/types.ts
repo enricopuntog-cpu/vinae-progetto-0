@@ -1089,6 +1089,11 @@ export interface DatiNuovaBottiglia extends DatiVinoUtente {
    * consenso. Si registra nella stessa transazione che crea la bottiglia e non la condiziona mai.
    */
   propostaCatalogo?: "manuale" | "ocr";
+  /**
+   * WI-020: il LWIN-7 della scheda scelta dall'utente. Vale solo insieme al consenso: entra nella proposta come
+   * candidata per il curatore e non crea alcun collegamento.
+   */
+  catalogoLwin7?: string;
   visibilita: "privata" | "cantina_pubblica";
   /** Percorsi nel bucket privato `cantina`. */
   immagini: string[];
@@ -1238,6 +1243,11 @@ export interface ListingService extends ListingReadService {
    * Va chiamata PRIMA di `pubblica()`: senza entrambe le dichiarazioni la
    * transizione verso `attivo` rifiuta l'annuncio.
    */
+  /**
+   * WI-020: il venditore ha SCELTO la condizione (non è il valore proposto). Non cambia l'annuncio: registra che
+   * la condizione attuale è una sua dichiarazione, l'unica che entra nello storico dei prezzi.
+   */
+  dichiaraCondizione(listingId: string, condizione: Wine["condizione"]): Promise<Result<void>>;
   dichiaraLogistica(
     listingId: string,
     dichiarazione: {

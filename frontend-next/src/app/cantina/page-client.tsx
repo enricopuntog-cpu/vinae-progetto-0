@@ -33,9 +33,12 @@ import { NotaPersonaleDialog } from "@/components/vinea/NotaPersonaleDialog";
 import { SelezioneCatalogoVino } from "@/components/vinea/SelezioneCatalogoVino";
 import { useSelezioniCatalogo } from "@/hooks/useSelezioniCatalogo";
 import { StimaPrezzoVino, useStimaDisponibile } from "@/components/vinea/StimaPrezzoVino";
+import { VinoCollegato } from "@/components/vinea/VinoCollegato";
+import { BottigliaSelezionata } from "@/components/vinea/BottigliaSelezionata";
 import { PropostaCatalogoVino } from "@/components/vinea/PropostaCatalogoVino";
 import { ProposteInviate } from "@/components/vinea/ProposteInviate";
 import { RichiestaVerificaBottiglia } from "@/components/vinea/RichiestaVerificaBottiglia";
+import { ConsensiVerifica } from "@/components/vinea/ConsensiVerifica";
 import { ancoraGruppo } from "@/lib/cantina/consigli";
 import { chiaveVino } from "@/lib/price-intelligence/insights";
 import { AperturaBottiglia } from "@/components/vinea/AperturaBottiglia";
@@ -870,7 +873,9 @@ function ViewBtn({
 }
 
 function View3D() {
-  const { ambienti, moduli, bottiglieCantina, viniCantina, reduceMotion, moveBottle } = useVinea();
+  const { ambienti, moduli, bottiglieCantina, viniCantina, reduceMotion, moveBottle, authUser } = useVinea();
+  // solo per il pannello della bottiglia scelta: la scena non riceve dati di catalogo
+  const catalogo = useSelezioniCatalogo(authUser?.userId ?? null);
   const [envId, setEnvId] = useState(ambienti[0]?.id ?? "");
   const [selected, setSelected] = useState<StorageSlot | null>(null);
   const [highlight, setHighlight] = useState<string | undefined>();
@@ -1064,38 +1069,30 @@ function View3D() {
         )}
 
         {selected && selWine ? (
-          <div className="rounded-xl border border-border bg-card p-3">
-            <p className="text-[10px] uppercase tracking-wide text-muted-foreground">
-              Bottiglia selezionata
-            </p>
-            <p className="font-serif text-lg">
-              {selWine.nome} {selWine.annata}
-            </p>
-            <p className="text-xs text-muted-foreground">
-              {selWine.produttore} · {selWine.regione}
-            </p>
-            <p className="mt-2 text-xs">
-              {/* Con id reali il modulo è un UUID: si mostra l'etichetta, che è
-                  ciò che l'utente ha scritto e riconosce. */}
-              Posizione: modulo <b>{selModulo?.label ?? selected.moduleId}</b> · riga{" "}
-              {selected.row + 1}, colonna {selected.column + 1}
-            </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button asChild size="sm" className="bg-bordeaux hover:bg-bordeaux/90">
-                <Link href={`/annuncio/${selWine.id}`}>Apri scheda</Link>
-              </Button>
-              <MoveBottleButton
-                bottleId={selected.bottleId!}
-                slots={slots}
-                moduli={moduli}
-                onMove={async (nuovo) => {
-                  const esito = await moveBottle(selected.bottleId!, nuovo);
-                  if (esito.ok) setHighlight(nuovo);
-                  return esito.ok;
-                }}
-              />
-            </div>
-          </div>
+          <BottigliaSelezionata
+            vino={selWine}
+            catalogo={catalogo.client}
+            catalogoDisponibile={catalogo.stato.disponibile}
+            posizione={
+              <>
+                {/* Con id reali il modulo è un UUID: si mostra l'etichetta, che è
+                    ciò che l'utente ha scritto e riconosce. */}
+                Posizione: modulo <b>{selModulo?.label ?? selected.moduleId}</b> · riga{" "}
+                {selected.row + 1}, colonna {selected.column + 1}
+              </>
+            }
+          >
+            <MoveBottleButton
+              bottleId={selected.bottleId!}
+              slots={slots}
+              moduli={moduli}
+              onMove={async (nuovo) => {
+                const esito = await moveBottle(selected.bottleId!, nuovo);
+                if (esito.ok) setHighlight(nuovo);
+                return esito.ok;
+              }}
+            />
+          </BottigliaSelezionata>
         ) : selected ? (
           <div className="rounded-xl border border-dashed border-border bg-card p-3 text-xs text-muted-foreground">
             Slot libero — modulo {selModulo?.label ?? selected.moduleId}, riga {selected.row + 1},
@@ -1292,6 +1289,9 @@ function BottiglieView({
               />
             ) : null}
             {w.wineSlug ? (
+              <VinoCollegato client={catalogo.client} wineSlug={w.wineSlug} disponibile={catalogo.stato.disponibile} />
+            ) : null}
+            {w.wineSlug ? (
               <StimaPrezzoVino
                 client={catalogo.client}
                 disponibile={stimaDisponibile}
@@ -1411,6 +1411,12 @@ function BottiglieView({
           </div>
         );
       })}
+      {/* indipendente dagli interruttori delle verifiche: un consenso si deve poter ritirare sempre */}
+      {catalogo.client && authUser ? (
+        <div className="col-span-full">
+          <ConsensiVerifica client={catalogo.client} />
+        </div>
+      ) : null}
       {catalogo.client && authUser ? (
         <div className="col-span-full">
           <ProposteInviate client={catalogo.client} utenteId={authUser.userId} />

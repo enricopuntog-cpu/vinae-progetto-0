@@ -23,7 +23,13 @@ import {
   corrispondeRicercaTesto,
   REGIONE_TUTTE,
   risolviRegioneIniziale,
+  annatePresenti,
+  formatiPresenti,
+  corrispondeAnnataEFormato,
+  ANNATE_TUTTE,
+  FORMATI_TUTTI,
 } from "@/lib/esplora/filtri";
+import { AvvisoFiltroVino, useFiltroVinoCatalogo } from "@/components/vinea/FiltroVinoCatalogo";
 import { AiTransparencyLabel } from "@/components/vinea/AiTransparencyLabel";
 import { BetaActionNotice } from "@/components/vinea/BetaActionNotice";
 import { AI_UI, AZIONI_IA_ABILITATE } from "@/config/features";
@@ -55,10 +61,13 @@ type Mode = "testo" | "abbinamento";
 export default function EsploraPageClient({
   annunci,
   initialRegion,
+  initialVino,
   regioniCanoniche,
 }: {
   annunci: Wine[];
   initialRegion?: string;
+  /** Codice di una scheda del catalogo: filtra il mercato ai soli annunci collegati. */
+  initialVino?: string;
   regioniCanoniche: string[] | null;
 }) {
   const [mode, setMode] = useState<Mode>("testo");
@@ -138,11 +147,22 @@ export default function EsploraPageClient({
   // digitata per cancellare qualcosa che si può semplicemente non disegnare.
   const risultatiValidi = abbinamentoAttivo && q.trim() === aiPerQuery;
 
+  const [annata, setAnnata] = useState(ANNATE_TUTTE);
+  const [formato, setFormato] = useState(FORMATI_TUTTI);
+  const [codiceVino, setCodiceVino] = useState(initialVino ?? null);
+  const clientCatalogo = useMemo(() => getSupabaseClient(), []);
+  const filtroVino = useFiltroVinoCatalogo(clientCatalogo, codiceVino);
+  const annate = useMemo(() => annatePresenti(annunci), [annunci]);
+  const formati = useMemo(() => formatiPresenti(annunci), [annunci]);
+
   const filtered = useMemo(() => {
     const term = q.trim().toLocaleLowerCase("it-IT");
     let r = annunci.filter((w) => {
       if (regione !== REGIONE_TUTTE && w.regione !== regione) return false;
       if (tipo !== "Tutti" && w.tipo !== tipo) return false;
+      if (!corrispondeAnnataEFormato(w, annata, formato)) return false;
+      // filtro per vino del catalogo: finché l'insieme non è leggibile non si mostra nulla al suo posto
+      if (filtroVino.stato !== "assente" && !(filtroVino.stato === "attivo" && filtroVino.slug.has(w.id))) return false;
       if (w.prezzo < prezzo[0] || w.prezzo > prezzo[1]) return false;
       if (term) {
         if (!abbinamentoAttivo) {
@@ -166,13 +186,16 @@ export default function EsploraPageClient({
     if (sort === "prezzo-desc") r = [...r].sort((a, b) => b.prezzo - a.prezzo);
     if (sort === "annata") r = [...r].sort((a, b) => a.annata - b.annata);
     return r;
-  }, [annunci, q, abbinamentoAttivo, regione, tipo, prezzo, sort, cercaMeta]);
+  }, [annunci, q, abbinamentoAttivo, regione, tipo, prezzo, sort, cercaMeta, annata, formato, filtroVino]);
 
   const reset = () => {
     setQ("");
     setRegione("Tutte");
     setTipo("Tutti");
     setPrezzo([0, 1500]);
+    setAnnata(ANNATE_TUTTE);
+    setFormato(FORMATI_TUTTI);
+    setCodiceVino(null);
   };
 
   // Catalogo vuoto e ricerca senza risultati sono due situazioni diverse:
@@ -199,6 +222,8 @@ export default function EsploraPageClient({
           Trova la bottiglia giusta tra i nostri collezionisti.
         </p>
       </div>
+
+      <AvvisoFiltroVino filtro={filtroVino} onRimuovi={() => setCodiceVino(null)} />
 
       <div className="flex flex-col gap-3 md:flex-row md:items-center">
         <div className="relative flex-1">
@@ -307,6 +332,29 @@ export default function EsploraPageClient({
                     ))}
                   </div>
                 </div>
+                {(
+                  [
+                    ["Annata", "filtro-annata", annata, setAnnata, ANNATE_TUTTE, annate],
+                    ["Formato", "filtro-formato", formato, setFormato, FORMATI_TUTTI, formati],
+                  ] as const
+                ).map(([titolo, testId, valore, cambia, tutti, scelte]) => (
+                  <div key={testId} data-testid={testId}>
+                    <p className="mb-2 text-sm font-medium">{titolo}</p>
+                    <div className="flex flex-wrap gap-2">
+                      {[tutti, ...scelte].map((s) => (
+                        <button
+                          key={s}
+                          type="button"
+                          aria-pressed={valore === s}
+                          onClick={() => cambia(s)}
+                          className={`rounded-full border px-3 py-1 text-xs ${valore === s ? "border-bordeaux bg-bordeaux text-crema" : "border-border bg-card"}`}
+                        >
+                          {s}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
                 <div>
                   <p className="mb-2 text-sm font-medium">Fascia di prezzo</p>
                   <Slider

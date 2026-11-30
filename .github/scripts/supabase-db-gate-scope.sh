@@ -25,10 +25,12 @@ is_relevant_path() {
       | supabase/tests/12u_* | supabase/tests/12v_* | supabase/tests/12w_* \
       | supabase/tests/12x_* | supabase/tests/12y_* | supabase/tests/12z* \
       | supabase/tests/wi004_* | supabase/tests/wi005b_* | supabase/functions/ai-sommelier/* \
-      | supabase/tests/wi008* | supabase/tests/wi010_* | supabase/tests/wi01[1-9]* \
+      | supabase/tests/wi008* | supabase/tests/wi010_* | supabase/tests/wi01[1-9]* | supabase/tests/wi020* \
       | tools/company-brain/* \
+      | frontend-next/src/lib/autenticita/* \
       | supabase/functions/_shared/sommelier-contesto.ts | supabase/functions/_shared/ai-* \
       | frontend-next/src/lib/wine-intelligence/sommelier-postgrest.stack.ts \
+      | frontend-next/src/lib/wine-intelligence/sommelier-host.ts \
       | frontend-next/src/lib/cantina/note-vino-postgrest.stack.ts \
       | supabase/tests/wi006a_* | supabase/tests/wi006b_* | supabase/tests/wi007* \
       | frontend-next/src/lib/vendi/ricerca-vini/ricerca-postgrest.stack.ts \

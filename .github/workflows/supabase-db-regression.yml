@@ -224,6 +224,35 @@ jobs:
           E2E_SUPABASE_URL="$api_url" E2E_ANON_KEY="$anon_key" E2E_DB_URL="$db_url" \
             E2E_SERVICE_KEY="$service_key" bash supabase/tests/12g_ci_run.sh
 
+      # WI-020: il percorso integrato con processi veri (agenti con login proprio, route di analisi, OCR) su dati
+      # sintetici; nessun fornitore AI. Il rapporto leggibile resta come artefatto della corsa.
+      - name: Run the WI-020 Wine Intelligence demonstration
+        if: steps.scope.outputs.relevant == 'true'
+        run: |
+          supabase db reset --local
+          stack_env="$(supabase status -o env 2>/dev/null)"
+          value() { printf '%s\n' "$stack_env" | sed -nE "s/^$1=\"?([^\"]*)\"?$/\1/p" | head -n 1; }
+          api_url="$(value API_URL)"
+          anon_key="$(value ANON_KEY)"
+          db_url="$(value DB_URL)"
+          service_key="$(value SERVICE_ROLE_KEY)"
+          unset stack_env
+          for masked in "$anon_key" "$db_url" "$service_key"; do
+            if [ -n "$masked" ]; then echo "::add-mask::$masked"; fi
+          done
+          E2E_SUPABASE_URL="$api_url" E2E_ANON_KEY="$anon_key" E2E_DB_URL="$db_url" \
+            E2E_SERVICE_KEY="$service_key" WI020_REPORT="$RUNNER_TEMP/wi020-dimostrazione.md" \
+            bun supabase/tests/wi020_dimostrazione.ts
+
+      - name: Upload the WI-020 demonstration report
+        if: always() && steps.scope.outputs.relevant == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: wi020-dimostrazione
+          path: ${{ runner.temp }}/wi020-dimostrazione.md
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Destroy ephemeral Supabase stack
         if: always() && steps.scope.outputs.relevant == 'true'
         run: supabase stop --no-backup

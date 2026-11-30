@@ -803,6 +803,8 @@ export function createCellarService(client: SupabaseClient | null): CellarServic
         p_acquisition_cost_cents: dati.acquisitionCostCents ?? null,
         p_acquired_at: dati.acquiredAt ?? null,
         ...(dati.propostaCatalogo ? { p_catalogo_consenso: dati.propostaCatalogo } : {}),
+        // il codice viaggia solo con il consenso: senza proposta non ha alcun destinatario
+        ...(dati.propostaCatalogo && dati.catalogoLwin7 ? { p_catalogo_lwin7: dati.catalogoLwin7 } : {}),
       });
       if (error) return { ok: false, error: messaggioPerUtente("aggiungiBottiglie", error) };
 

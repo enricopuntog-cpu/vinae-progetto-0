@@ -73,6 +73,17 @@ ciò che si certifica passa dal browser.
 | `checkout-vino` (`@cross`) | nessun «Compra ora» con i pagamenti spenti; checkout aperto per indirizzo: totale del preventivo del database, conferma che non crea ordini, pagamenti né prenotazioni e mostra l'errore, zero richieste a Stripe; `order_checkout_reserve` negata a un utente; anonimo senza conferma; annuncio inesistente 404; ordine in attesa (porta del server) visibile all'acquirente e non a un estraneo, anche via REST | GATE VERIFICATO; CHECKOUT E2E NON VERIFICATO (Edge Function e Stripe fuori dallo stack) |
 | `messaggi-critici` (`@cross`) | conversazione aperta dall'annuncio (vuota, due partecipanti); invio, persistenza e ordine dopo il ricaricamento; il venditore legge dopo la navigazione e risponde; il terzo utente non vede, non legge e non scrive (anche via RPC); anonimo senza contatto e invio rifiutato; errore d'invio visibile e nuovo tentativo senza duplicati | E2E completo; consegna in tempo reale NON VERIFICATA (Realtime escluso) |
 
+## Casi della Wine Intelligence (WI-020)
+
+| File | Casi | Livello |
+|---|---|---|
+| `wine-intelligence` (`@smoke @cross`) | curatore (provenienza, accettazione, attivazione del collegamento); scheda vino con fonte, licenza e attribuzione; mercato filtrato per vino del catalogo e per annata/formato; annuncio collegato e non collegato; identità mostrata creando l'annuncio; Cantina (dati su richiesta, esito della proposta, pannello della bottiglia in 3D scelta dalla ricerca); wizard con scheda scelta, LWIN al curatore e condizione dichiarata; stima con «dati insufficienti»; pratica di autenticità con foto consensata, visione e lettura del revisore sulla stessa versione, ritiro a pratica chiusa e a funzioni spente, rifiuto dopo il ritiro; revoca di fonte, collegamento e proiezione. 13 istantanee per progetto in `e2e/artifacts/wi020/` | E2E completo con route, OCR e Storage veri; dati e fonte sintetici |
+| `wine-intelligence.sommelier` | Sommelier sul vino di un annuncio e sull'intera Cantina (consenso, revoca), fonte revocata, AI spenta. Si lancia con `bun run e2e:sommelier` (`playwright.sommelier.config.ts`): build separata con l'interfaccia AI accesa, vera Edge Function `ai-sommelier` ospitata sotto bun da `scripts/e2e-sommelier-host.ts` (lo stack esclude `edge-runtime`), gateway e budget veri, fornitore **sintetico**; tariffa e tetti sintetici, rimossi a fine corsa | E2E fino al confine del fornitore; Deno e fornitore reale NON VERIFICATI |
+
+L'ospite del Sommelier accetta solo uno stack su loopback e blocca ogni altra destinazione. Nel caso della Cantina 3D
+si ammette **un solo** errore di pagina preesistente, il caricamento dei caratteri del testo 3D da un CDN esterno, e il
+caso verifica dallo stack che ogni errore di pagina venga da lì.
+
 ## Casi di UX e accessibilità (VPM-018-UX-A11Y-01)
 
 | File | Casi | Livello |

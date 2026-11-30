@@ -31,9 +31,9 @@ export const metadata: Metadata = {
 const Page = async ({
   searchParams,
 }: {
-  searchParams: Promise<{ regione?: string }>;
+  searchParams: Promise<{ regione?: string; vino?: string | string[] }>;
 }) => {
-  const { regione } = await searchParams;
+  const { regione, vino } = await searchParams;
   const client = await getSupabaseServerClient();
   const listingService = createListingService(client);
   const wineRegionsService = creaWineRegionsService(client);
@@ -65,6 +65,8 @@ const Page = async ({
       <EsploraPageClient
         annunci={annunci}
         initialRegion={regione}
+        // il codice lo ricontrolla la lettura della scheda: qui un valore qualunque resta un testo
+        initialVino={typeof vino === "string" ? vino : undefined}
         regioniCanoniche={esitoRegioni.ok && esitoRegioni.data.length > 0 ? esitoRegioni.data : null}
       />
     </WineMetaProvider>

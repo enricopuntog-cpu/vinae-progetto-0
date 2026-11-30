@@ -132,7 +132,11 @@ export type Anomalia = {
   ignorata_fino_al: string | null;
 };
 
+/** Una delle ultime evidenze di un task, come l'agente l'ha registrata. */
+export type EvidenzaTask = { tipo: string; dettaglio: unknown; registrata_da: string; quando: string };
+
 export type TaskAzienda = {
+  ultime_evidenze?: EvidenzaTask[];
   id: string;
   tipo: string;
   titolo: string;
