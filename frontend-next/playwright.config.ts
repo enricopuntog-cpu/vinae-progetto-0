@@ -55,7 +55,8 @@ export default defineConfig({
     { name: "webkit-desktop", grep: /@cross/, use: { ...devices["Desktop Safari"] } },
   ],
   webServer: {
-    command: "node scripts/e2e-serve.mjs",
+    // INFRA-01: `E2E_CONTENITORE=1` serve la stessa app dall'immagine Docker destinata a Railway.
+    command: process.env.E2E_CONTENITORE === "1" ? "node scripts/e2e-serve-container.mjs" : "node scripts/e2e-serve.mjs",
     url: `${URL_APP}/accedi`,
     // Mai riusare un server già avviato: potrebbe puntare a un altro stack (VPM-018-FIX-E2E-01).
     reuseExistingServer: false,

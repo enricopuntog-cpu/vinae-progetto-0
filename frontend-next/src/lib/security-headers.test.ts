@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import nextConfig from "../../next.config";
-import { BASE_SECURITY_POLICY, CONTENT_SECURITY_POLICY, SECURITY_HEADERS } from "./security-headers";
+import { BASE_SECURITY_POLICY, BRAND_HEADERS, CONTENT_SECURITY_POLICY, SECURITY_HEADERS } from "./security-headers";
 
 // Le regole `[[headers]]` di netlify.toml coprono i file statici; headers() di
 // Next.js copre le pagine. Le due copie devono restare identiche.
@@ -35,6 +35,15 @@ describe("header di sicurezza", () => {
     expect(marchio.get("Cache-Control")).toStartWith("public");
     expect([...marchio.keys()].sort()).toEqual(["Cache-Control", "Cross-Origin-Resource-Policy"]);
     expect(headerNetlify("/*").get("Cross-Origin-Resource-Policy")).toBe("same-origin");
+  });
+
+  it("fuori da Netlify la stessa eccezione del marchio la dà headers() di Next.js, dopo la regola generale", async () => {
+    const regole = await nextConfig.headers!();
+    const marchio = regole.findIndex((r) => r.source === "/brand/:path*");
+    expect(marchio).toBeGreaterThan(regole.findIndex((r) => r.source === "/:path*"));
+    expect(regole[marchio]!.headers).toEqual([...BRAND_HEADERS]);
+    const netlify = headerNetlify("/brand/*");
+    for (const { key, value } of BRAND_HEADERS) expect(netlify.get(key)).toBe(value);
   });
 
   it("headers() di Next.js applica l'elenco a ogni percorso", async () => {

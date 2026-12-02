@@ -34,6 +34,16 @@ export const CONTENT_SECURITY_POLICY = [
   "report-to csp",
 ].join("; ");
 
+/**
+ * Asset pubblici del marchio (logo delle email, icone, card social): devono caricarsi anche fuori dal sito. Con CORP
+ * `same-origin` i client che aprono le email in una WebView rifiutano il logo (misurato il 9 ottobre 2026). I file
+ * hanno un suffisso di versione `-vN`, quindi la cache pubblica è sicura.
+ */
+export const BRAND_HEADERS: ReadonlyArray<{ key: string; value: string }> = [
+  { key: "Cross-Origin-Resource-Policy", value: "cross-origin" },
+  { key: "Cache-Control", value: "public, max-age=86400" },
+];
+
 // Fallback senza nonce per asset/API; il Proxy sostituisce la CSP delle pagine.
 export const BASE_SECURITY_POLICY = "object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
 

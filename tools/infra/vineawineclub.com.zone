@@ -1,0 +1,34 @@
+; Zona vineawineclub.com — fotografia dei record PUBBLICI del 30 novembre 2026 (INFRA-01).
+; Stato di PARTENZA su Cloudflare: il sito resta su Netlify, cambia soltanto chi risponde al DNS.
+;
+; ATTENZIONE: non è un'esportazione della zona. È ricostruita con interrogazioni pubbliche e con il verbale del
+; 23 settembre 2026, quindi può mancare un record il cui nome non è noto. Prima di cambiare nameserver il founder
+; confronta questo file con l'elenco completo nel pannello DNS di Netlify (docs/RAILWAY_CLOUDFLARE.md §6).
+; Sono tutti valori pubblici: nessun segreto.
+;
+; In Cloudflare TUTTI i record vanno su «DNS only» (nuvola grigia). L'apice è un CNAME appiattito (convive con MX e
+; TXT solo così). Verifica: node tools/infra/verifica-dns.mjs --nameserver <ns-assegnato>.ns.cloudflare.com
+
+$ORIGIN vineawineclub.com.
+$TTL 300
+
+; --- sito (Netlify). Il cutover verso Railway sostituisce SOLO questi due record. ---
+@                       CNAME  apex-loadbalancer.netlify.com.
+www                     CNAME  timely-lokum-43a12e.netlify.app.
+
+; --- pagina di stato (Cloudflare Pages, progetto vinea-status) ---
+status                  CNAME  vinea-status.pages.dev.
+
+; --- Microsoft 365 ---
+@                       MX     0 vineawineclub-com.mail.protection.outlook.com.
+@                       TXT    "v=spf1 include:spf.protection.outlook.com include:mx.ovh.com ~all"
+@                       TXT    "MS=ms92627165"
+autodiscover            CNAME  autodiscover.outlook.com.
+selector1._domainkey    CNAME  selector1-vineawineclub-com._domainkey.vineawineclub.d-v1.dkim.mail.microsoft.
+selector2._domainkey    CNAME  selector2-vineawineclub-com._domainkey.vineawineclub.d-v1.dkim.mail.microsoft.
+_dmarc                  TXT    "v=DMARC1; p=none;"
+
+; --- Resend (email di accesso inviate da Supabase Auth) ---
+send                    CNAME  send.forge.rmta.net.
+rsend                   CNAME  rsend-euw1.forge.rmta.net.
+resend._domainkey       TXT    "p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDRZoVu14j22azTfYY8TpitCLiQ+4weDGzbEkIoAiPtv/cZ9fhiYGnmD+A1u6zIOxy9MXi7/TRZEMnORNyOfV999ZzTvCaR3LZUxlZXmKOXOq61OuDttFYnDT7xoytj+OF1zxkccKY/k9I70o5tLStO763Iw0TaldalmDdqNn02/wIDAQAB"

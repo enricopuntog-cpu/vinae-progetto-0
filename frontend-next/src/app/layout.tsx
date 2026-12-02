@@ -11,7 +11,8 @@ import { getSupabaseServerClient } from "@/lib/supabase/server";
 const DESCRIZIONE = "Vinea è una web app italiana per catalogare una cantina personale.";
 
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.URL ?? "http://localhost:3000"),
+  // `URL` la popola Netlify; altrove vale l'origine pubblica già decisa dal server per i redirect (INFRA-01).
+  metadataBase: new URL(process.env.URL || process.env.AUTH_REDIRECT_ORIGIN || "http://localhost:3000"),
   title: VINEA_SITE_NAME,
   description: DESCRIZIONE,
   applicationName: VINEA_SITE_NAME,
