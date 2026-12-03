@@ -20,7 +20,9 @@ contenere**.
 
 `disaster-recovery-preflight.sh` controlla il solo nome della variabile. Le suite CI ed E2E usano le chiavi dello stack
 locale effimero. `frontend/` e `backend/` non nominano chiavi Supabase. Nessun codice decodifica la chiave o ne presume
-il formato (l'unica decodifica JWT riguarda il token dell'utente). `pg_net` compare solo in un esempio commentato.
+il formato (l'unica decodifica JWT riguarda il token dell'utente). Unica eccezione da INFRA-01: la build dell'immagine
+si ferma se una variabile **pubblica** inizia come una chiave server o è un JWT `service_role`, e ne stampa il solo
+nome. `pg_net` compare solo in un esempio commentato.
 
 **Chiave `anon` legacy** (conta quando si disattivano le legacy, perché cadono insieme): `NEXT_PUBLIC_SUPABASE_ANON_KEY`
 del sito, e il secret `SUPABASE_ANON_KEY` di `production-payouts`: `payouts-release-job.mjs` invia come `Bearer` solo
