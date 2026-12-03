@@ -20,6 +20,11 @@ Non contiene una seconda costituzione.
 
 Aprire soltanto ciò che serve al task:
 
+- **Hosting, stato al 3 dicembre 2026 (INFRA-01-FINAL)**: Railway e tunnel attivi su `nuovo.`, delega DNS su
+  Cloudflare, apice ancora su Netlify. Condizioni di cutover in `RAILWAY_CLOUDFLARE.md` §0; checklist unica delle
+  credenziali (legacy valide fino a fine 2026) in `SECRETS_PRODUCTION.md` §6; heartbeat in
+  [`../docs/VPM_022C_OBS_01.md`](../docs/VPM_022C_OBS_01.md). Lezione: «collaudo funzionale» non prova una chiave se
+  nessun percorso l'ha usata (zero upload registrati). La voce seguente è la storia del 30 novembre.
 - **Hosting (INFRA-01)**: migrazione da Netlify a Railway + Cloudflare, preparata e non eseguita al 30 novembre 2026
   (il dominio è ancora su Netlify): architettura, variabili, zona DNS e posta, cutover, ritorno, costi e dismissione in
   [`../docs/RAILWAY_CLOUDFLARE.md`](../docs/RAILWAY_CLOUDFLARE.md); chiavi in
