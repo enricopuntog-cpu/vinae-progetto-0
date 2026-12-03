@@ -5,6 +5,39 @@ Stato al 30 novembre 2026. **La migrazione non è conclusa: il dominio è ancora
 **non verificato**. La regola sui segreti è in `CLAUDE.md`; le chiavi in `docs/SECRETS_PRODUCTION.md`. Nei passi
 «founder» il valore di un segreto lo digita solo il founder, nella piattaforma di destinazione.
 
+## 0. Stato al 3 dicembre 2026 (INFRA-01-FINAL)
+
+Questa sezione **supera** le affermazioni di stato datate 30/11 più sotto; procedura e motivi restano validi.
+
+**Verificato, in sola lettura:**
+
+- Railway: un solo progetto (`appealing-tranquility`), un solo ambiente `production`, servizi `vinea-web` e
+  `vinea-tunnel`. Nessun dominio Railway e nessun TCP proxy su entrambi. Anche con la PR #342 aperta non compare un
+  ambiente PR. `vinea-web`: deploy `90caed92` SUCCESS su `057944a`, build dal `frontend-next/Dockerfile` (letto nei log
+  di build, anche se il campo `builder` dice `RAILPACK`), una replica ad Amsterdam, healthcheck `/api/health`,
+  1 vCPU / 1 GB.
+- La sorgente di `vinea-web` ha il **commit fissato** a `057944a`. «Wait for CI» non compare fra i campi restituiti:
+  stato **non verificato**. Se un merge successivo avvii un deploy non è stato osservato né è documentato.
+- `nuovo.vineawineclub.com`: `/api/health` 200 via Cloudflare, nessun cookie né script `cdn-cgi`, console senza errori,
+  CSP e HSTS presenti, webhook di pagamento 503 (pagamenti spenti).
+- DNS: delega **già su Cloudflare** (`brit` / `patryk`), record di posta conformi 13/13. L'apice risponde ancora da
+  Netlify.
+- Netlify: l'anteprima della PR #342 risponde 404; `6b0d479e…`, `6b0cc11b…` e `deploy-preview-335` rispondono ancora
+  **200**: il contenimento del §7 non è completo.
+
+**Condizioni per il cutover (fase F):**
+
+1. testo dell'informativa approvato, mergiato (PR #343) e **presente sul deploy Railway** (con il commit fissato può
+   servire un deploy esplicito del nuovo SHA);
+2. un upload autenticato riuscito su `nuovo.`: è l'unica prova della secret key sul gateway ospitato;
+3. «Wait for CI» e autodeploy controllati nel pannello e scelti di proposito;
+4. limiti Auth letti nel pannello e regola del §12 applicata, oppure rischio accettato;
+5. durante l'osservazione non contare sull'heartbeat GitHub, che oggi gira circa una volta al giorno
+   (`VPM_022C_OBS_01.md`): servono controlli manuali o un monitor esterno già disponibile.
+
+Il cutover ha anche un limite di data: le chiavi legacy usate dal sito Netlify valgono fino alla fine del 2026
+(`SECRETS_PRODUCTION.md` §6).
+
 ## 1. Architettura raccomandata
 
 ```
@@ -290,6 +323,23 @@ resta un gate separato. Niente Railway Pro, Cloudflare Pro o altri servizi senza
    fornitore DNS del sito), `BETA_NETLIFY.md` come storico.
 5. Verifica anonima: il vecchio host e i permalink non rispondono più dal sito.
 
+**Inventario del punto 4, verificato il 3/12 su `057944a`.** La rimozione non è stata preparata come ramo: questi file
+sono il ritorno a Netlify e un diff scritto prima del cutover invecchierebbe senza poter essere provato.
+
+| File | Azione alla dismissione |
+|---|---|
+| `netlify.toml`, `frontend-next/scripts/netlify-ignore.sh`, `src/lib/netlify-ignore.test.ts` | eliminare |
+| `src/lib/auth/origine-redirect.ts` e i test di `origine-redirect` / `ritorno-auth` | togliere i rami `netlify-*`; resta `AUTH_REDIRECT_ORIGIN`, che deve continuare a fallire chiuso |
+| `src/proxy.ts` | togliere `Netlify-CDN-Cache-Control` |
+| `src/lib/images/ricevi-media-pubblico.ts` e test | togliere il caso Deploy Preview |
+| `next.config.ts` | conservare `/brand/*` e il 301 di `www`; ripulire solo i riferimenti a Netlify |
+| test `accessori-contratto`, `prelaunch-contract`, `metadata`, `csp`, `security-headers` | spostare le attese da `netlify.toml` a `next.config.ts`, senza perdere copertura sugli header |
+| `.dockerignore`, `.gitignore`, `eslint.config.mjs`, `scripts/verifica-runtime-ocr.mjs`, `.github/scripts/container-smoke.mjs` | riferimenti residui |
+| `.github/scripts/disaster-recovery-preflight.sh` e test, `status-page-check.mjs`, `status-page/README.md` | aggiornare hosting e DNS |
+| `tools/infra/vineawineclub.com.zone`, `verifica-dns.mjs` e test | aggiornare apice e `www` dopo il cutover, non prima |
+
+Il testo legale non è in elenco: lo cambia la PR #343.
+
 Eliminare Netlify **non revoca** la vecchia `service_role`: lo fa solo la fase H.
 
 ## 12. Limiti e rischi
@@ -303,6 +353,15 @@ Eliminare Netlify **non revoca** la vecchia `service_role`: lo fa solo la fase H
   falsi ma ben formati potrebbero esaurire un limite condiviso e rallentare gli accessi veri. Prima di F: leggere i
   limiti Auth nel pannello Supabase e valutare la regola di rate limit del piano Free su `/auth/*` con azione di
   blocco, non di sfida.
+  **Valutazione del 3/12.** Route interessate, tutte `GET`: `/auth/confirm`, `/auth/recupero`, `/auth/accesso`,
+  `/auth/callback`. Limiti documentati da Supabase: `/auth/v1/verify` 360/ora per IP con raffiche di 30,
+  `/auth/v1/token` 1800/ora per IP con raffiche di 30 (i valori del progetto li legge il founder in Authentication →
+  Rate Limits). Cloudflare Free ammette **una sola** regola, conteggio per IP, finestra e blocco di 10 secondi,
+  filtro sul path. Proposta: `starts_with(http.request.uri.path, "/auth/")`, 5 richieste in 10 secondi, **Block**.
+  Ferma le raffiche, **non** un solo IP paziente (restando sotto soglia supera comunque i 360/ora). La correzione
+  completa, se compaiono dei 429, è l'inoltro dell'IP a Supabase (`Sb-Forwarded-For` con secret key, da
+  `cf-connecting-ip`, più l'opzione nel pannello): è una modifica al codice di accesso, non fatta e non necessaria
+  per il cutover della beta. L'IP di uscita unico di Railway resta un'ipotesi.
 - **Rilascio payout:** con `verify_jwt` spento (ramo Edge) il job token è l'unica porta. Il confronto esce subito se
   la lunghezza differisce, quindi la rivela: irrilevante per un token casuale di almeno 32 caratteri. Il founder
   conferma la lunghezza senza mostrarlo.

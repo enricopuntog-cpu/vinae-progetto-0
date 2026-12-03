@@ -138,3 +138,32 @@ Con AI e pagamenti spenti, le funzioni AI, checkout, onboarding e il webhook ris
 il loro 503 non prova la sostituzione. La prova ospitata passa da `payouts-release`, dai media e dal backup.
 
 Dopo la sola fase E la vecchia credenziale non è ancora revocata a tutti gli effetti: il contenimento si chiude con F.
+
+## 6. Checklist unica del founder (stato al 3 dicembre 2026)
+
+**Scadenza.** La [guida Supabase](https://supabase.com/docs/guides/getting-started/migrating-to-new-api-keys), riletta
+il 3/12, dice che `anon` e `service_role` legacy funzionano **fino alla fine del 2026**. Al 3/12 le usano ancora: il
+sito Netlify che serve l'apice, le sei Edge Function, il backup offsite e il job dei payout. I passi 1–8 e il cutover
+vanno chiusi **prima del 31/12**. La data esatta di spegnimento e l'eventuale avviso nel pannello non sono verificati.
+
+**Verificato il 3/12, senza leggere valori.** I secret GitHub `SUPABASE_SERVICE_ROLE_KEY` (`production-backup`) e
+`SUPABASE_ANON_KEY` (`production-payouts`) hanno ancora data 23/09: non sostituiti. Le sei function in Production hanno
+`verify_jwt = true`. Il bundle di `nuovo.` contiene una publishable e nessun JWT legacy o secret key. Railway
+`vinea-web` ha 23 nomi di variabile, senza `STRIPE_WEBHOOK_SECRET` né token di manutenzione. **La secret key di Railway
+non è ancora stata esercitata**: zero prenotazioni di upload e nessun oggetto nuovo dal 20/08.
+
+| # | Quando | Azione del founder | Controllo (agente, sola lettura) |
+|---|---|---|---|
+| 1 | subito | contenimento Netlify del §4: i due deploy rispondono ancora 200 | permalink 404, sito 200 |
+| 2 | subito | un upload autenticato su `nuovo.` (Cantina → Vendi → foto) | una prenotazione e un oggetto nuovi |
+| 3 | subito | Supabase → API Keys: esistono la publishable, la secret `default` e la secret `vinea-backup`; Railway: `SUPABASE_SERVICE_ROLE_KEY` risulta Sealed | non verificabile da un agente |
+| 4 | subito, non dipende dal ramo Edge | GitHub `production-backup` → `SUPABASE_SERVICE_ROLE_KEY` = secret `vinea-backup` (il nome non cambia) | data del secret nuova; run di backup verde |
+| 5 | subito | autorizzare la Supabase Preview a pagamento per la PR di `claude/infra-01-edge-keys` | l'agente apre la PR, CI, merge a flag assente |
+| 6 | dopo il merge di 5 | GitHub `production-payouts` → `SUPABASE_ANON_KEY` = **publishable** (prima di 5 il job fallirebbe) | run payout verde con `enabled=false` |
+| 7 | dopo il merge di 5 | Supabase → Edge Functions → Secrets: `VINEA_USE_NEW_SUPABASE_KEYS=true` | run payout verde: è l'unica function che arriva al database a pagamenti spenti |
+| 8 | dopo 4, 6, 7 e il cutover | controllare «last used» delle legacy | upload, backup e payout verdi |
+| 9 | dopo l'osservazione, entro il 31/12 | disattivare le legacy (chiude il ritorno a Netlify) | stessi controlli di 8 |
+| 10 | decisione separata | JWT signing keys e revoca del segreto legacy (§5.2 F); prima si rivede `verify_jwt` delle altre cinque function | accesso, upload, funzioni |
+
+Fino al passo 9 il ritorno di 4, 6 e 7 è rimettere il valore precedente (dal pannello Supabase) o togliere il flag.
+Nessun valore passa da chat, repository o Netlify.
