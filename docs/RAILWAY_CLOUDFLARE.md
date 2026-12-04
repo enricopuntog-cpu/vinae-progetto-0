@@ -5,31 +5,31 @@ Stato al 30 novembre 2026. **La migrazione non è conclusa: il dominio è ancora
 **non verificato**. La regola sui segreti è in `CLAUDE.md`; le chiavi in `docs/SECRETS_PRODUCTION.md`. Nei passi
 «founder» il valore di un segreto lo digita solo il founder, nella piattaforma di destinazione.
 
-## 0. Stato al 3 dicembre 2026 (INFRA-01-FINAL)
+## 0. Stato al 4 dicembre 2026 (INFRA-01, ultimi interventi tecnici)
 
-Questa sezione **supera** le affermazioni di stato datate 30/11 più sotto; procedura e motivi restano validi.
+Questa sezione **supera** le affermazioni di stato datate 30/11 più sotto e quelle del 3/12 che sostituisce;
+procedura e motivi restano validi.
 
-**Verificato, in sola lettura:**
+**Verificato il 4/12, in sola lettura o con richieste anonime:**
 
-- Railway: un solo progetto (`appealing-tranquility`), un solo ambiente `production`, servizi `vinea-web` e
-  `vinea-tunnel`. Nessun dominio Railway e nessun TCP proxy su entrambi. Anche con la PR #342 aperta non compare un
-  ambiente PR. `vinea-web`: deploy `90caed92` SUCCESS su `057944a`, build dal `frontend-next/Dockerfile` (letto nei log
-  di build, anche se il campo `builder` dice `RAILPACK`), una replica ad Amsterdam, healthcheck `/api/health`,
-  1 vCPU / 1 GB.
-- La sorgente di `vinea-web` ha il **commit fissato** a `057944a`. «Wait for CI» non compare fra i campi restituiti:
-  stato **non verificato**. Se un merge successivo avvii un deploy non è stato osservato né è documentato.
-- `nuovo.vineawineclub.com`: `/api/health` 200 via Cloudflare, nessun cookie né script `cdn-cgi`, console senza errori,
-  CSP e HSTS presenti, webhook di pagamento 503 (pagamenti spenti).
-- DNS: delega **già su Cloudflare** (`brit` / `patryk`), record di posta conformi 13/13. L'apice risponde ancora da
-  Netlify.
-- Netlify: l'anteprima della PR #342 risponde 404; `6b0d479e…`, `6b0cc11b…` e `deploy-preview-335` rispondono ancora
-  **200**: il contenimento del §7 non è completo.
+- Railway: invariato. `vinea-web` serve `057944a` (deploy `90caed92` del 3/12); i merge `967ebf7` e `ac88064` **non**
+  hanno avviato un deploy. La pagina `/legale` di `nuovo.` mostra ancora la versione del 18 settembre, con Netlify.
+- `nuovo.vineawineclub.com`: `/api/health` 200. Un `POST` anonimo a `/api/media-pubblici` con l'origine giusta
+  risponde 401 (il controllo d'origine passa), da un'origine estranea 403.
+- Netlify: i deploy `6b0d479e…` e `6b0cc11b…` e le anteprime di #334 e #335 rispondono **404**; il deploy pubblicato
+  risponde 200; #335 è chiusa. La restrizione della variabile e l'impostazione delle Deploy Preview **non sono
+  verificabili** senza leggere valori.
+- Supabase: le sei Edge Function sono ridistribuite da `ac88064` con le stesse impronte collaudate sulla Preview
+  (`SECRETS_PRODUCTION.md` §5.1); `VINEA_USE_NEW_SUPABASE_KEYS` non è stato impostato da un agente.
+
+**Del 3/12, non riletto oggi:** un solo progetto Railway senza domini né TCP proxy, replica ad Amsterdam; delega DNS
+su Cloudflare, record di posta 13/13, apice ancora su Netlify; «Wait for CI» non verificato.
 
 **Condizioni per il cutover (fase F):**
 
-1. testo dell'informativa approvato, mergiato (PR #343) e **presente sul deploy Railway** (con il commit fissato può
-   servire un deploy esplicito del nuovo SHA);
-2. un upload autenticato riuscito su `nuovo.`: è l'unica prova della secret key sul gateway ospitato;
+1. l'informativa aggiornata (mergiata con #343, resta una **bozza**) presente sul deploy Railway: con il commit
+   fissato serve un deploy esplicito di `ac88064` o successivo;
+2. un upload **pubblico** riuscito su `nuovo.` (`SECRETS_PRODUCTION.md` §6.1);
 3. «Wait for CI» e autodeploy controllati nel pannello e scelti di proposito;
 4. limiti Auth letti nel pannello e regola del §12 applicata, oppure rischio accettato;
 5. durante l'osservazione non contare sull'heartbeat GitHub, che oggi gira circa una volta al giorno

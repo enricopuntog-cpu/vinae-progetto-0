@@ -83,6 +83,10 @@ sito risponda 200.
 registrato «Deploy Preview canceled», su #335 «ready». La procedura aggiornata, che comincia fermando tutte le build
 («Stopped builds»), è in [`RAILWAY_CLOUDFLARE.md`](RAILWAY_CLOUDFLARE.md) §7.
 
+**Controllo del 4/12 (richieste anonime):** `6b0d479e…`, `6b0cc11b…`, `deploy-preview-334` e `deploy-preview-335`
+rispondono **404**, il deploy pubblicato 200: i deploy da rimuovere non sono più raggiungibili. Restrizione della
+variabile e Deploy Preview restano **non verificate**.
+
 ## 5. Migrazione a `sb_secret_` / `sb_publishable_`
 
 **Scadenza da verificare nel pannello:** la
@@ -106,12 +110,18 @@ La [guida alla migrazione](https://supabase.com/docs/guides/getting-started/migr
 nuova viene rifiutato come JWT non valido; `verify_jwt` capisce **solo** le chiavi legacy; le function ricevono
 `SUPABASE_SECRET_KEYS`, un oggetto JSON per nome.
 
-**Non provato:** il gateway **ospitato**, le Edge Function ospitate, Realtime, il backup completo.
+**Gateway ospitato, provato il 4/12** su una Supabase Preview vuota (poi eliminata), con una function temporanea
+che usava le chiavi della sola Preview e restituiva soltanto booleani e status: con la secret key nuova inviata in
+`apikey` e `Bearer` identici (come fanno `supabase-js` e il sito) passano RPC riservata, Auth admin, creazione bucket,
+upload, `DELETE` singola e pulizia, come con la legacy; solo `apikey` 200, **solo `Bearer` 401**; la publishable sulla
+RPC riservata riceve `42501` e arriva a `payouts-release`, che la rifiuta per il job token. Le sei function si avviano.
+
+**Non provato:** Realtime, il backup completo, le function di Production **con il flag acceso**.
 
 | Consumer | Che cosa serve | Stato |
 |---|---|---|
-| Sito su Railway (media, webhook) | nessun codice: in `SUPABASE_SERVICE_ROLE_KEY` va una secret key **dedicata**; in `NEXT_PUBLIC_SUPABASE_ANON_KEY` la publishable | pronto; da provare sul gateway ospitato |
-| Backup offsite | nessun codice: una secret key **distinta**, solo nell'environment `production-backup` | pronto; da provare con il workflow |
+| Sito su Railway (media, webhook) | nessun codice: in `SUPABASE_SERVICE_ROLE_KEY` va una secret key **dedicata**; in `NEXT_PUBLIC_SUPABASE_ANON_KEY` la publishable | gateway provato sulla Preview; in Production da provare con l'upload pubblico (§6.1) |
+| Backup offsite | nessun codice: una secret key **distinta**, solo nell'environment `production-backup` | secret sostituito il 3/12; da provare col primo run del workflow |
 | Rilascio payout (job) | la publishable nel solo `apikey`; con la anon legacy la richiesta resta quella di prima; una secret key in quello slot ferma il job | **fatto** (INFRA-01), testato |
 | 6 Edge Function | leggere `SUPABASE_SECRET_KEYS['default']` **solo** con il secret `VINEA_USE_NEW_SUPABASE_KEYS` esattamente `true`: un merge non cambia da solo la chiave in uso. Acceso e senza chiave valida, le function falliscono chiuse | **fatto** (INFRA-01, 4/12), flag **spento** |
 | `payouts-release` | `verify_jwt = false` per **questa sola** function: la publishable non è un JWT, e il job token precede già ogni accesso | **fatto** (INFRA-01, 4/12) |
@@ -139,31 +149,38 @@ il loro 503 non prova la sostituzione. La prova ospitata passa da `payouts-relea
 
 Dopo la sola fase E la vecchia credenziale non è ancora revocata a tutti gli effetti: il contenimento si chiude con F.
 
-## 6. Checklist unica del founder (stato al 3 dicembre 2026)
+## 6. Operazioni residue del founder (stato al 4 dicembre 2026)
 
-**Scadenza.** La [guida Supabase](https://supabase.com/docs/guides/getting-started/migrating-to-new-api-keys), riletta
-il 3/12, dice che `anon` e `service_role` legacy funzionano **fino alla fine del 2026**. Al 3/12 le usano ancora: il
-sito Netlify che serve l'apice, le sei Edge Function, il backup offsite e il job dei payout. I passi 1–8 e il cutover
-vanno chiusi **prima del 31/12**. La data esatta di spegnimento e l'eventuale avviso nel pannello non sono verificati.
+**Scadenza.** Le chiavi legacy `anon` e `service_role` valgono **fino alla fine del 2026** (guida Supabase, riletta il
+4/12). Le usano ancora il sito Netlify che serve l'apice, le sei Edge Function (flag spento) e il job dei payout.
 
-**Verificato il 3/12, senza leggere valori.** I secret GitHub `SUPABASE_SERVICE_ROLE_KEY` (`production-backup`) e
-`SUPABASE_ANON_KEY` (`production-payouts`) hanno ancora data 23/09: non sostituiti. Le sei function in Production hanno
-`verify_jwt = true`. Il bundle di `nuovo.` contiene una publishable e nessun JWT legacy o secret key. Railway
-`vinea-web` ha 23 nomi di variabile, senza `STRIPE_WEBHOOK_SECRET` né token di manutenzione. **La secret key di Railway
-non è ancora stata esercitata**: zero prenotazioni di upload e nessun oggetto nuovo dal 20/08.
+**Già fatto.** Contenimento dei deploy Netlify (§4, controllo del 4/12); secret `SUPABASE_SERVICE_ROLE_KEY` di
+`production-backup` sostituito il 3/12 alle 23:21 UTC (nessun run successivo al momento della verifica); PR delle Edge
+Function mergiata e distribuita (`ac88064`); job payout verde dopo la distribuzione (`enabled=false`, zero
+trasferimenti).
 
-| # | Quando | Azione del founder | Controllo (agente, sola lettura) |
-|---|---|---|---|
-| 1 | subito | contenimento Netlify del §4: i due deploy rispondono ancora 200 | permalink 404, sito 200 |
-| 2 | subito | un upload autenticato su `nuovo.` (Cantina → Vendi → foto) | una prenotazione e un oggetto nuovi |
-| 3 | subito | Supabase → API Keys: esistono la publishable, la secret `default` e la secret `vinea-backup`; Railway: `SUPABASE_SERVICE_ROLE_KEY` risulta Sealed | non verificabile da un agente |
-| 4 | subito, non dipende dal ramo Edge | GitHub `production-backup` → `SUPABASE_SERVICE_ROLE_KEY` = secret `vinea-backup` (il nome non cambia) | data del secret nuova; run di backup verde |
-| 5 | subito | autorizzare la Supabase Preview a pagamento per la PR di `claude/infra-01-edge-keys` | l'agente apre la PR, CI, merge a flag assente |
-| 6 | dopo il merge di 5 | GitHub `production-payouts` → `SUPABASE_ANON_KEY` = **publishable** (prima di 5 il job fallirebbe) | run payout verde con `enabled=false` |
-| 7 | dopo il merge di 5 | Supabase → Edge Functions → Secrets: `VINEA_USE_NEW_SUPABASE_KEYS=true` | run payout verde: è l'unica function che arriva al database a pagamenti spenti |
-| 8 | dopo 4, 6, 7 e il cutover | controllare «last used» delle legacy | upload, backup e payout verdi |
-| 9 | dopo l'osservazione, entro il 31/12 | disattivare le legacy (chiude il ritorno a Netlify) | stessi controlli di 8 |
-| 10 | decisione separata | JWT signing keys e revoca del segreto legacy (§5.2 F); prima si rivede `verify_jwt` delle altre cinque function | accesso, upload, funzioni |
+| # | Quando | Azione del founder | Controllo (agente, senza leggere valori) | Ritorno |
+|---|---|---|---|---|
+| 1 | subito | GitHub → *Settings → Environments → production-payouts* → `SUPABASE_ANON_KEY` = **publishable** | data del secret nuova; run payout verde | rimettere la anon |
+| 2 | dopo 1 verde | Supabase → *API Keys*: controllare che esista una secret key di nome `default`; poi *Edge Functions → Secrets*: `VINEA_USE_NEW_SUPABASE_KEYS` = `true` | run payout verde (è l'unica function che arriva al database a pagamenti spenti) | togliere il secret |
+| 3 | subito | Railway → `vinea-web`: `SUPABASE_SERVICE_ROLE_KEY` è la secret dedicata al sito (non la legacy) ed è *Sealed* | non verificabile: l'upload prova che la chiave funziona, non quale sia | — |
+| 4 | subito | Netlify: `SUPABASE_SERVICE_ROLE_KEY` nel **solo** contesto Production e Deploy Preview disattivate | non verificabile | — |
+| 5 | dopo il cutover e l'osservazione, **entro il 31/12** | controllare «last used» delle legacy e **disattivarle** (chiude il ritorno a Netlify) | upload, backup e payout verdi | riattivabili |
+| 6 | decisione separata | JWT signing keys e revoca del segreto legacy (§5.2 F); prima si rivede `verify_jwt` delle altre cinque function | accesso, upload, funzioni | stato «previously used» |
 
-Fino al passo 9 il ritorno di 4, 6 e 7 è rimettere il valore precedente (dal pannello Supabase) o togliere il flag.
-Nessun valore passa da chat, repository o Netlify.
+Nessun valore passa da chat, repository o Netlify. **Nessun agente revoca o disattiva le chiavi legacy.**
+
+### 6.1 Upload pubblico che esercita la secret key di Railway
+
+Un caricamento in Cantina **non la esercita**: usa un URL firmato con la sessione dell'utente verso il bucket privato
+(è il caso dell'oggetto del 3/12 alle 22:40 UTC, con zero prenotazioni pubbliche). La chiave del server è usata da
+`POST /api/media-pubblici`, che il passo foto di Vendi chiama **solo quando si parte da una bottiglia della Cantina**.
+
+1. `https://nuovo.vineawineclub.com/accedi` con email e password (con Google, controllare di essere ancora su `nuovo.`).
+2. `https://nuovo.vineawineclub.com/vendi?mode=sell`, scegliere una bottiglia della Cantina.
+3. Al primo passo, «Fotografie», aggiungere **una foto nuova** e neutra (non «Usa le foto della Cantina»).
+4. Attendere «Fotografia caricata», poi uscire **senza pubblicare**.
+
+La foto resta nel bucket pubblico (raggiungibile solo da chi ne conosce l'indirizzo): nessuna persona, documento o
+luogo riconoscibile. Controllo dell'agente: una riga in `private.media_pubblici_upload` e un oggetto nuovo in
+`annunci`, soli conteggi. In caso di errore non ripetere a raffica: riportare il messaggio mostrato.

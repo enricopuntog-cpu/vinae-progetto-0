@@ -1,6 +1,6 @@
 # Router del contesto durevole Vinea
 
-Ultimo aggiornamento del router: **27 novembre 2026**.
+Ultimo aggiornamento del router: **4 dicembre 2026**.
 
 Questa cartella conserva memoria strutturale e storia datata. Non è il bootstrap
 obbligatorio e non sostituisce le fonti vive.
@@ -20,6 +20,12 @@ Non contiene una seconda costituzione.
 
 Aprire soltanto ciò che serve al task:
 
+- **Hosting e chiavi, stato al 4 dicembre 2026**: informativa con Railway, Cloudflare e Backblaze mergiata (#343,
+  ancora bozza, non ancora sul deploy Railway); Edge Function pronte per le secret key nuove e distribuite col flag
+  spento (#345). Operazioni residue del founder e upload pubblico di prova in `SECRETS_PRODUCTION.md` §6. Lezioni
+  durevoli: il gateway ospitato accetta una `sb_secret_` in `apikey` e `Bearer` identici ma non nel solo `Bearer`; un
+  upload in Cantina non prova la chiave del server; una function temporanea sulla Preview prova le chiavi senza che
+  nessuno le legga. La voce seguente è la storia del 3 dicembre.
 - **Hosting, stato al 3 dicembre 2026 (INFRA-01-FINAL)**: Railway e tunnel attivi su `nuovo.`, delega DNS su
   Cloudflare, apice ancora su Netlify. Condizioni di cutover in `RAILWAY_CLOUDFLARE.md` §0; checklist unica delle
   credenziali (legacy valide fino a fine 2026) in `SECRETS_PRODUCTION.md` §6; heartbeat in
