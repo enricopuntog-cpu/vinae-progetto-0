@@ -115,6 +115,7 @@ configurazione Stripe di test non sono stati verificati nell'ambiente scelto.
 | `URL` | solo server | **Riservata Netlify, non si imposta a mano.** Dominio pubblico stabile del sito, dal 14 settembre 2026 `https://vineawineclub.com`; è l'origine dei redirect Auth in produzione ed è già la base canonica di `metadataBase`. Dopo un cambio del dominio principale serve una build nuova: una funzione già distribuita può conservare il valore precedente. |
 | `DEPLOY_PRIME_URL` | solo server | **Riservata Netlify, non si imposta a mano.** Dominio della Deploy Preview o del branch deploy corrente. |
 | `CONTEXT` | solo server | **Riservata Netlify, non si imposta a mano.** `production`, `deploy-preview`, `branch-deploy` o `dev`; sceglie fra le due precedenti. |
+| `VINEA_USE_NEW_SUPABASE_KEYS` | secret delle Edge Function (INFRA-01) | **Fallisce sulla chiave di prima**: solo il valore esatto `true` fa usare `SUPABASE_SECRET_KEYS['default']` (popolata da Supabase) al posto di `SUPABASE_SERVICE_ROLE_KEY`; acceso e senza una `sb_secret_` valida le function falliscono chiuse. Il ritorno è togliere il secret. Sequenza in `SECRETS_PRODUCTION.md` §5. |
 | `VINEA_BUILD_STANDALONE` | sola build dell'immagine Docker (INFRA-01) | La imposta il `Dockerfile`; solo il valore esatto `true` produce il server autonomo di Next. Non si imposta nelle piattaforme, in CI o in Netlify. |
 | `VINEA_NETLIFY_ANTEPRIME` | build Netlify, solo contesti **non** Production (WI-020) | **Fallisce chiusa**: fuori da Production il comando `ignore` (`frontend-next/scripts/netlify-ignore.sh`) annulla il build, salvo il valore esatto `consentite`; anche allora lo annulla se `SUPABASE_SERVICE_ROLE_KEY` è visibile al build. Un'anteprima usa l'URL Supabase di Production: impostarla solo dopo aver ristretto la chiave a Production e puntato le anteprime a dati non reali. È difesa in profondità, non il confine: un ramo che non contiene il comando, o una chiave limitata alle sole funzioni, lo aggira; il confine resta la configurazione delle variabili e delle Deploy Preview nel pannello Netlify. |
 
@@ -599,10 +600,12 @@ a **chiamare** la Edge Function; `PAYMENTS_ENABLED` autorizza la function a
 `PAYMENTS_ENABLED=false` è quella prevista per verificare invocazione,
 autenticazione e sanità della coda in produzione con zero trasferimenti reali.
 
-Con `verify_jwt=true`, `SUPABASE_ANON_KEY` deve essere la
-legacy anon JWT: una nuova chiave `sb_publishable_...` non è un JWT e richiederebbe
-una decisione separata sulla configurazione del gateway. La service role key non
-entra mai in GitHub Actions; resta nell'ambiente server della Edge Function.
+`SUPABASE_ANON_KEY` ammette la anon legacy (inviata come `apikey` e `Bearer`) o la
+publishable key (nel solo `apikey`); una secret key in quello slot ferma il job. Per
+`payouts-release`, e per questa sola function, `verify_jwt` è `false` (INFRA-01): il
+gateway capisce soltanto le chiavi JWT legacy e l'autorizzazione è il job token,
+confrontato prima di leggere chiavi, corpo e database. La service role key non entra
+mai in GitHub Actions; resta nell'ambiente server della Edge Function.
 
 Lo stesso valore di `PAYOUTS_JOB_TOKEN` deve essere configurato separatamente
 nella Edge Function e nei secret GitHub. Responsabile: Enrico / account

@@ -69,6 +69,7 @@ export async function caricaFunzione(nome: "ai-pairing" | "ai-catalogo", attuale
     leggiRepo("supabase/functions/_shared/ai-gate.ts")
       .replace('"@supabase/supabase-js"', JSON.stringify(slash(stub)))
       .replace('"./ai-cors.ts"', JSON.stringify(fn("_shared/ai-cors.ts")))
+      .replace('"./chiave-servizio.ts"', JSON.stringify(fn("_shared/chiave-servizio.ts")))
       .replace('"./ai-provider.ts"', JSON.stringify(fn("_shared/ai-provider.ts")))
       .replace('"./ai-sicurezza.ts"', JSON.stringify(fn("_shared/ai-sicurezza.ts"))),
   );

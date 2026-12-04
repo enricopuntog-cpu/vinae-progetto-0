@@ -25,8 +25,8 @@ si ferma se una variabile **pubblica** inizia come una chiave server o è un JWT
 nome. `pg_net` compare solo in un esempio commentato.
 
 **Chiave `anon` legacy** (conta quando si disattivano le legacy, perché cadono insieme): `NEXT_PUBLIC_SUPABASE_ANON_KEY`
-del sito, e il secret `SUPABASE_ANON_KEY` di `production-payouts`, che `payouts-release-job.mjs` invia anche come
-`Bearer` a una funzione con `verify_jwt = true`.
+del sito, e il secret `SUPABASE_ANON_KEY` di `production-payouts`: `payouts-release-job.mjs` invia come `Bearer` solo
+una chiave legacy. Da INFRA-01 `payouts-release` ha `verify_jwt = false`.
 
 ## 2. Automatismi verificati
 
@@ -113,12 +113,12 @@ nuova viene rifiutato come JWT non valido; `verify_jwt` capisce **solo** le chia
 | Sito su Railway (media, webhook) | nessun codice: in `SUPABASE_SERVICE_ROLE_KEY` va una secret key **dedicata**; in `NEXT_PUBLIC_SUPABASE_ANON_KEY` la publishable | pronto; da provare sul gateway ospitato |
 | Backup offsite | nessun codice: una secret key **distinta**, solo nell'environment `production-backup` | pronto; da provare con il workflow |
 | Rilascio payout (job) | la publishable nel solo `apikey`; con la anon legacy la richiesta resta quella di prima; una secret key in quello slot ferma il job | **fatto** (INFRA-01), testato |
-| 6 Edge Function | leggere `SUPABASE_SECRET_KEYS['default']` **solo** con il secret `VINEA_USE_NEW_SUPABASE_KEYS` esattamente `true`: un merge non cambia da solo la chiave in uso. Acceso e senza chiave valida, le function falliscono chiuse | preparato sul ramo `claude/infra-01-edge-keys`, **non mergiato** (vedi sotto) |
-| `payouts-release` | `verify_jwt = false` per **questa sola** function: la publishable non è un JWT, e il job token precede già ogni accesso | nello stesso ramo |
+| 6 Edge Function | leggere `SUPABASE_SECRET_KEYS['default']` **solo** con il secret `VINEA_USE_NEW_SUPABASE_KEYS` esattamente `true`: un merge non cambia da solo la chiave in uso. Acceso e senza chiave valida, le function falliscono chiuse | **fatto** (INFRA-01, 4/12), flag **spento** |
+| `payouts-release` | `verify_jwt = false` per **questa sola** function: la publishable non è un JWT, e il job token precede già ogni accesso | **fatto** (INFRA-01, 4/12) |
 | Altre 5 Edge Function | restano con `verify_jwt = true`: ricevono il token dell'utente, valido finché firma il segreto legacy. Con i signing keys (fase F) va rivisto; tutte verificano già con `auth.getUser` | nessuna modifica |
 
-Il ramo delle Edge Function tocca `supabase/`: aprirne la PR crea una **Supabase Preview a pagamento** e il merge
-ridistribuisce le sei function in Production. La PR si apre solo con l'autorizzazione di spesa del founder.
+La PR delle Edge Function è stata aperta il 4/12 con l'autorizzazione di spesa del founder (Preview Micro, al massimo
+0,50 USD). Il merge ridistribuisce le sei function in Production con il flag spento: la chiave in uso non cambia.
 
 ### 5.2 Sequenza coordinata
 

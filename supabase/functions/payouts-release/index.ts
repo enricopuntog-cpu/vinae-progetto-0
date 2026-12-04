@@ -32,6 +32,7 @@
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { RefundProvider, TransferProvider } from "../_shared/payment-provider.ts";
+import { chiaveServizio } from "../_shared/chiave-servizio.ts";
 import { creaStripeRefundProvider, creaStripeTransferProvider } from "./providers/stripe.ts";
 
 type Preparazione = {
@@ -396,8 +397,9 @@ Deno.serve(async (request) => {
   if (request.method !== "POST") return json({ error: "Metodo non consentito." }, 405);
 
   // Nessuna origine CORS: non è un endpoint del browser. Il chiamante è uno
-  // scheduler: il gateway verifica la anon key, poi questo confronto verifica
-  // il token dedicato. La service role resta confinata all'ambiente server.
+  // scheduler e `verify_jwt` è spento (la publishable key non è un JWT):
+  // questo confronto del token dedicato è L'UNICA autorizzazione e precede
+  // ogni lettura di chiavi e dati. La chiave privilegiata resta nel server.
   const atteso = Deno.env.get("PAYOUTS_JOB_TOKEN") ?? "";
   const ricevuto = request.headers.get("x-vinea-job-token") ?? "";
   if (!atteso || !tokenValido(ricevuto, atteso)) {
@@ -406,7 +408,7 @@ Deno.serve(async (request) => {
 
   let supabase: SupabaseClient;
   try {
-    supabase = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), {
+    supabase = createClient(env("SUPABASE_URL"), chiaveServizio((nome) => Deno.env.get(nome)), {
       auth: { persistSession: false, autoRefreshToken: false },
     });
   } catch {
