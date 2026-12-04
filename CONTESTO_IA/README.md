@@ -1,6 +1,6 @@
 # Router del contesto durevole Vinea
 
-Ultimo aggiornamento del router: **4 dicembre 2026**.
+Ultimo aggiornamento del router: **5 dicembre 2026**.
 
 Questa cartella conserva memoria strutturale e storia datata. Non è il bootstrap
 obbligatorio e non sostituisce le fonti vive.
@@ -20,6 +20,7 @@ Non contiene una seconda costituzione.
 
 Aprire soltanto ciò che serve al task:
 
+- **Wine Intelligence, WI-EXECUTION-01 (5 dicembre 2026)**: popolamento non eseguito (passi del founder mancanti); ricerca canonica corretta sul ramo `claude/wi-execution-01`, non distribuita ([`PROMOZIONE_CANONICA_RUNBOOK.md`](../docs/wine-intelligence/PROMOZIONE_CANONICA_RUNBOOK.md) §6); candidato Railway per il worker in [`COMPANY_BRAIN.md`](../docs/COMPANY_BRAIN.md) §3.2. Lezioni durevoli: oltre `join_collapse_limit` un `in (sottoquery)` non raggiunge più la tabella di base; un banco che riporta i tempi senza asserirli non ferma una regressione (si asseriscono le righe lette, con controllo positivo); con draining 0 un host manda SIGKILL e il lease resta occupato.
 - **Hosting e chiavi, stato al 4 dicembre 2026**: informativa con Railway, Cloudflare e Backblaze mergiata (#343,
   ancora bozza, non ancora sul deploy Railway); Edge Function pronte per le secret key nuove e distribuite col flag
   spento (#345). Operazioni residue del founder e upload pubblico di prova in `SECRETS_PRODUCTION.md` §6. Lezioni

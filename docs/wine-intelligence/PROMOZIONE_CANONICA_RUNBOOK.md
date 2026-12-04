@@ -266,8 +266,12 @@ Il popolamento non accende nulla. Restano da fare sul catalogo popolato:
    (110 richieste, 514 righe, 0 differenze). Stesso PC e stesso banco, mediane di 3, prima → dopo: identificativo
    497 → 3 ms, Combined 500 → 3, omonimi 253 → 38, termine comune 625 → 183, prefisso 1.748 → 1.274, testo
    1.767 → 1.333, refuso 1.132 → 868, esatto 8 → 7. Il residuo di prefisso, testo e refuso è la similarità del livello
-   «simile» sui candidati sintetici. **Non misurato in Production**: a proiezione spenta la RPC non restituisce nulla
-   e il catalogo è vuoto.
+   «simile» sui candidati sintetici. **Runner CI**, run `47417624590` (`8bb55b5`) → `47441275592` (`7d12e20`):
+   identificativo 455 → 2 ms, Combined 460 → 2, omonimi 53 → 23, prefisso 1.585 → 781, testo 1.604 → 787, refuso
+   980 → 528, solo produttore 25 → 11, termine comune 540 → 100. Il banco non ha soglie sui tempi: la regressione
+   di WI-015A è passata verde; ora la copre `wiprj01` (righe lette). **Non misurato in Production**: a proiezione
+   spenta la RPC non restituisce nulla e il catalogo è vuoto. **La migration `20261208100000` non è distribuita**
+   (ramo `claude/wi-execution-01`).
 2. **Piani** sui dati veri (esatto su indice btree, testo su indice trigramma: così sul banco).
 3. **Limite per utente**: provato via PostgREST in CI (`wi008d`). Da osservare l'IP con cui le Edge Function si
    presentano all'hook per le RPC di servizio.
