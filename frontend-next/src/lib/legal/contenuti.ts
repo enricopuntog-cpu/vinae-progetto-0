@@ -2,7 +2,7 @@
  * Non trasformare la bozza in informativa definitiva senza completare il titolare
  * e la verifica di conservazione e contratti dei fornitori. Nessuna società inventata.
  */
-export const versioneLegale = "18 settembre 2026";
+export const versioneLegale = "4 dicembre 2026";
 export const identitaLegale = { nome: "", indirizzo: "", email: "" };
 export const statoLegale = "bozza" as const;
 
@@ -50,7 +50,8 @@ export const privacy: readonly CapitoloLegale[] = [
   {
     titolo: "5. Fornitori, destinatari e trasferimenti",
     paragrafi: [
-      "Netlify eroga l’hosting e la distribuzione delle pagine. Supabase fornisce database, autenticazione, archiviazione dei file e funzioni del servizio. Il database della beta è collocato nella regione europea eu-west-1, in Irlanda. L’accesso operativo ai dati è riservato alle persone autorizzate nei limiti del ruolo e della necessità.",
+      "Il sito è eseguito da Railway in un data center nell’Unione europea (Amsterdam, Paesi Bassi). Cloudflare gestisce il DNS, la distribuzione e la protezione del traffico: le richieste passano dalla sua rete globale e possono essere trattate anche su nodi fuori dall’Unione europea. Supabase fornisce database, autenticazione, archiviazione dei file e funzioni del servizio. Il database della beta è collocato nella regione europea eu-west-1, in Irlanda. L’accesso operativo ai dati è riservato alle persone autorizzate nei limiti del ruolo e della necessità.",
+      "Le copie di sicurezza del database e dei file sono cifrate prima del trasferimento e conservate da Backblaze, con il servizio di archiviazione B2, nella regione europea EU Central. La chiave di decifrazione non viene consegnata a Backblaze.",
       "Resend è il servizio SMTP usato da Supabase per inviare le email di autenticazione, conferma e recupero dell’account. Riceve l’indirizzo del destinatario e il contenuto necessario alla consegna del messaggio. Non è usato nella beta per newsletter promozionali.",
       "Google interviene quando scegli l’accesso con Google. Inoltre le pagine caricano Google Fonts per la tipografia: il browser contatta i domini Google dei caratteri e comunica i dati tecnici necessari alla richiesta. Eventuali immagini ospitate su domini esterni, inclusi avatar forniti dal provider di accesso o immagini dimostrative, comportano richieste al relativo gestore quando visualizzate.",
       "Le informazioni strettamente necessarie possono essere comunicate a consulenti che assistono il titolare, soggetti autorizzati alla manutenzione e autorità quando richiesto dalla legge. I fornitori che operano per conto del titolare devono essere disciplinati da accordi sul trattamento; per le proprie finalità i servizi esterni operano secondo le rispettive informative.",

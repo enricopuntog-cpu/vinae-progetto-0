@@ -187,3 +187,23 @@ I run schedulati hanno risposto healthy. I tre run osservati (`42299588588`, `42
 Il runner adesso valida e segnala `prelievi_falliti` e `rimborsi_accessori_falliti`. Con pagamenti disattivati entrambi devono valere zero. Confermato il contratto nel sorgente della Edge Function distribuita. Prove Node con fetch finta, 63/63 tra runner, heartbeat e controlli workflow. La prima categoria di errore determina il messaggio del run.
 
 L'età delle code di prelievo e rimborso richiede un segnale separato e una soglia concordata. I log 5xx e Auth restano in revisione manuale. Prima di Stripe servono anche la prova test mode, la verifica della consegna degli alert e le notifiche webhook lato provider.
+
+## Diagnosi di `payout_heartbeat_stale` (3 dicembre 2026, issue #322 e #314)
+
+**Causa: lo scheduler di GitHub Actions esegue molte meno corse di quelle pianificate.** Non è un guasto del job, della
+Edge Function o delle credenziali. Solo metadati e righe di esito, nessuna invocazione manuale.
+
+- Workflow `payouts-auto-release.yml` `active`, `PAYOUTS_SCHEDULER_ENABLED=true`, cron `0 */6 * * *` (4 al giorno).
+- Tutte le corse pianificate lette sono `success`; le ultime tre riportano `enabled=false`, zero trasferimenti.
+- Corse effettive al giorno: 2-3 fino al 30/11, **una sola** il 1, 2 e 3/12. Intervalli: 14,3 h, 25,6 h, 28,4 h,
+  oltre la soglia di 12 h.
+- Anche l'heartbeat (cron `17,47 * * * *`) il 1, 2 e 3/12 ha girato una volta al giorno, con il solo codice
+  `payout_heartbeat_stale`. Come sorveglianza di disponibilità oggi non è efficace.
+- #314 fu chiusa il 25/11 dopo un ritorno al verde; #322 resta aperta, con lo stesso codice.
+
+**Non modificati:** soglia, cron, controlli, issue. Alzare la soglia nasconderebbe il segnale; spostare il minuto non è
+una correzione dimostrata, perché anche l'heartbeat, che non parte al minuto zero, è rallentato allo stesso modo.
+
+**Prima di attivare i pagamenti** serve uno scheduler affidabile per il rilascio (decisione del founder): con un giro
+al giorno un rilascio può tardare oltre 24 ore. Con i pagamenti spenti non ci sono fondi in attesa di quel giro.
+La #322 si chiude solo con la risoluzione, non con un singolo controllo verde.
