@@ -173,6 +173,14 @@ describe("entry point privati: chi ferma l'utente dice anche dove riportarlo", (
     });
   }
 
+  it("/vendi riattacca alla pagina scritta solo la coda a lista chiusa", () => {
+    // WI-EXECUTION-02: senza `bottiglia=` il ritorno perdeva la bottiglia scelta e le foto finivano nell'archivio
+    // privato. La pagina resta letterale; il resto passa solo da `codaRitornoVendi` (mode=sell e un UUID).
+    const codice = senzaCommenti(leggi("src/app/vendi/page-client.tsx"));
+    expect(codice).toInclude("=%2Fvendi${encodeURIComponent(codaRitornoVendi(searchParams))}`");
+    expect(codice.match(/\$\{PARAMETRO_NEXT\}=/g)).toHaveLength(1);
+  });
+
   it("la destinazione è scritta, non dedotta da un dato in arrivo", () => {
     // Ogni cancello conosce staticamente la propria pagina. Ricavarla
     // dall'URL della richiesta aprirebbe una porta che qui non serve.
