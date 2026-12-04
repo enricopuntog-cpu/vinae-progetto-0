@@ -218,6 +218,15 @@ describe("Centro legale", () => {
     expect(testoPrivacy).toInclude("non costituisce un consenso generale");
   });
 
+  it("nomina i fornitori di hosting e di conservazione dei backup", () => {
+    const testoPrivacy = privacy.flatMap((capitolo) => capitolo.paragrafi).join(" ");
+    for (const fornitore of ["Railway", "Cloudflare", "Supabase", "Backblaze"]) {
+      expect(testoPrivacy).toInclude(fornitore);
+    }
+    expect(testoPrivacy).toInclude("cifrate prima del trasferimento");
+    expect(testoPrivacy).not.toInclude("Netlify");
+  });
+
   it("offre un ritorno indietro visibile senza diventare un client component", () => {
     expect(legale).toInclude("<AzioneIndietro");
     expect(legale).toInclude('from "@/components/vinea/AzioneIndietro"');
