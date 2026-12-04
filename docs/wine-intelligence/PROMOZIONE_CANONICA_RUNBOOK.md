@@ -260,6 +260,14 @@ Il popolamento non accende nulla. Restano da fare sul catalogo popolato:
    1.359 ms**. Il wizard aspetta il catalogo canonico **al massimo 1,5 s** e poi lo scarta in silenzio: su un compute
    più lento prefisso, testo e refuso possono superare il tetto. È la prova decisiva, insieme allo
    `statement_timeout` di 8 s per `authenticated`. I nomi sintetici condividono parole molto frequenti.
+
+   **WI-PROJECTION-01 (4/12/2026, migration `20261208100000`).** Dopo WI-015A l'identificativo era salito a 455 ms
+   (banco CI `47417624590`): il filtro non raggiungeva più `catalog.wines`. Corretto; stesse righe e stesso ordine
+   (110 richieste, 514 righe, 0 differenze). Stesso PC e stesso banco, mediane di 3, prima → dopo: identificativo
+   497 → 3 ms, Combined 500 → 3, omonimi 253 → 38, termine comune 625 → 183, prefisso 1.748 → 1.274, testo
+   1.767 → 1.333, refuso 1.132 → 868, esatto 8 → 7. Il residuo di prefisso, testo e refuso è la similarità del livello
+   «simile» sui candidati sintetici. **Non misurato in Production**: a proiezione spenta la RPC non restituisce nulla
+   e il catalogo è vuoto.
 2. **Piani** sui dati veri (esatto su indice btree, testo su indice trigramma: così sul banco).
 3. **Limite per utente**: provato via PostgREST in CI (`wi008d`). Da osservare l'IP con cui le Edge Function si
    presentano all'hook per le RPC di servizio.
