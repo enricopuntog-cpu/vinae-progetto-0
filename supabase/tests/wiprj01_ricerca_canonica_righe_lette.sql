@@ -22,6 +22,10 @@ begin
   if (select enabled from catalog.public_projection_settings) then
     raise exception 'Guard wiprj01: la proiezione pubblica e accesa, griglia rifiutata.';
   end if;
+  -- Con i contatori spenti ogni differenza varrebbe 0 e i limiti superiori sarebbero sempre rispettati.
+  if current_setting('track_counts') <> 'on' then
+    raise exception 'Guard wiprj01: track_counts spento, la prova non misurerebbe nulla.';
+  end if;
 end $$;
 
 create temp table esiti_wiprj01 (id text primary key, descrizione text not null, passed boolean not null, detail text not null)
@@ -110,17 +114,17 @@ declare
 begin
   v := pg_temp.misura('', '', '1201234');
   perform pg_temp.registra('I01', 'identificativo LWIN-7: restituisce il vino e legge al massimo 10 righe di catalog.wines',
-    (v ->> 'n')::int = 1 and v -> 'righe' -> 0 ->> 'lwin7' = '1201234' and (v ->> 'vini_letti')::bigint <= 10,
+    (v ->> 'n')::int = 1 and v -> 'righe' -> 0 ->> 'lwin7' = '1201234' and (v ->> 'vini_letti')::bigint between 1 and 10,
     'n=' || (v ->> 'n') || ' vini_letti=' || (v ->> 'vini_letti'));
   perform pg_temp.registra('I02', 'identificativo LWIN-7: non legge i record di fonte',
     (v ->> 'record_letti')::bigint <= 5, 'record_letti=' || (v ->> 'record_letti'));
   v := pg_temp.misura('', '', '1999999');
   perform pg_temp.registra('I03', 'LWIN di un record Combined: risolto sul vino di destinazione con al massimo 10 righe lette',
-    (v ->> 'n')::int = 1 and v -> 'righe' -> 0 ->> 'lwin7' = '1203000' and (v ->> 'vini_letti')::bigint <= 10,
+    (v ->> 'n')::int = 1 and v -> 'righe' -> 0 ->> 'lwin7' = '1203000' and (v ->> 'vini_letti')::bigint between 1 and 10,
     'n=' || (v ->> 'n') || ' vini_letti=' || (v ->> 'vini_letti'));
   v := pg_temp.misura('', '', v_uuid::text);
   perform pg_temp.registra('I04', 'identificativo UUID: al massimo 10 righe lette',
-    (v ->> 'n')::int = 1 and (v ->> 'vini_letti')::bigint <= 10,
+    (v ->> 'n')::int = 1 and (v ->> 'vini_letti')::bigint between 1 and 10,
     'n=' || (v ->> 'n') || ' vini_letti=' || (v ->> 'vini_letti'));
   v := pg_temp.misura('', '', '1888888');
   perform pg_temp.registra('I05', 'identificativo inesistente: nessuna riga e nessuna lettura di massa',
@@ -136,9 +140,10 @@ declare
   v jsonb;
 begin
   v := pg_temp.misura('', 'qkcomune');
-  perform pg_temp.registra('T01', '4.000 corrispondenze: 15 righe e nessuna lettura dei record di fonte per promossi',
-    (v ->> 'n')::int = 15 and (v ->> 'record_letti')::bigint <= 40,
-    'n=' || (v ->> 'n') || ' record_letti=' || (v ->> 'record_letti'));
+  -- Controllo positivo: tutte le 4.000 corrispondenze vanno comunque lette per ordinarle (nessun tetto di scansione).
+  perform pg_temp.registra('T01', '4.000 corrispondenze: tutte esaminate, 15 righe, nessuna lettura dei record di fonte',
+    (v ->> 'n')::int = 15 and (v ->> 'vini_letti')::bigint >= 4000 and (v ->> 'record_letti')::bigint <= 40,
+    'n=' || (v ->> 'n') || ' vini_letti=' || (v ->> 'vini_letti') || ' record_letti=' || (v ->> 'record_letti'));
   perform pg_temp.registra('T02', 'le righe scelte portano comunque paese, fonte, licenza e attribuzione',
     (select bool_and(e ->> 'paese' = 'Italia' and e ->> 'fonte_nome' is not null and e ->> 'fonte_licenza' is not null
                      and e ->> 'attribuzione' is not null and e ->> 'produttore' = 'Produttore Qk')
