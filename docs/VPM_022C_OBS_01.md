@@ -221,7 +221,7 @@ controllo può restare rosso a lungo: è lo stato reale della pianificazione, no
 | 1. job non partito | `payout_heartbeat_stale` in corso, `payout_interval_exceeded` dopo | solo quando il monitor gira |
 | 2. job fallito | `payout_job_failed` (l'ultima corsa conclusa) | un rosso seguito da un verde prima del controllo non resta |
 | 3. job verde ma invocazione saltata | `payout_invocation_skipped` (step «Esito: invocazione saltata», vedi sotto) | può accadere solo se il valore visto dal job differisce da quello del monitor, per esempio una variabile dell'environment `production-payouts` (nessuna il 5/12) |
-| 4. function invocata, pagamenti spenti | job verde, step «Esito: function invocata, pagamenti spenti»; riga del monitor `payout=pagamenti_spenti`; atteso, non è un allarme | l'esito è quello dichiarato dalla function, non una prova indipendente dell'interruttore |
+| 4. function invocata, pagamenti spenti | job verde, step «Esito: function invocata, pagamenti spenti»; riga del monitor `payout_ultima_riuscita=pagamenti_spenti`; atteso, non è un allarme | l'esito è quello dichiarato dalla function, non una prova indipendente dell'interruttore |
 | 5. monitor non eseguito | nulla mentre è fermo; al ritorno restano i buchi dei payout delle ultime 36 ore | la sua assenza non è segnalata da nessuno |
 
 **Non risolto, #322 resta aperta.** La causa è l'avviatore. Servono, con autorizzazione, uno scheduler puntuale per il
@@ -235,7 +235,10 @@ di sola attestazione lo rendono leggibile come **nome e conclusione di uno step*
 senza log, annotazioni, payload o identificativi. Un'invocazione fallita non dichiara nulla: il job è rosso e resta
 `payout_job_failed`.
 
-Il monitor legge l'ultima corsa riuscita di `main` e quelle riuscite nelle ultime 36 ore:
+Il monitor legge l'ultima corsa riuscita di `main` e quelle riuscite nelle ultime 36 ore, al massimo 8. Il suffisso
+`payout_ultima_riuscita=` della sua riga descrive l'ultima corsa **riuscita**, non l'ultima in assoluto. Dopo una
+riaccensione di `PAYOUTS_SCHEDULER_ENABLED` le corse saltate mentre era spento restano in finestra:
+`payout_invocation_skipped` può comparire fino a 36 ore pur essendo legittimo.
 
 | Codice | Significato | Che cosa fare |
 |---|---|---|

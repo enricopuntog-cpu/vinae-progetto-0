@@ -165,7 +165,7 @@ test("#322: function invocata con pagamenti spenti o accesi non e un allarme e r
   for (const esito of ["pagamenti_spenti", "pagamenti_accesi"]) {
     const { code, riga } = await giro({ corse: [corsa(7, 1)], esiti: { 7: esito } });
     assert.equal(code, 0);
-    assert.match(riga, new RegExp(`payout=${esito}`));
+    assert.match(riga, new RegExp(`payout_ultima_riuscita=${esito}`));
   }
 });
 
@@ -174,6 +174,7 @@ test("#322: un job verde che ha saltato l'invocazione allarma, anche se una cors
   assert.equal(solo.code, 1);
   assert.match(solo.corpo, /- payout_invocation_skipped/);
   const prima = await giro({ corse: [corsa(8, 1), corsa(7, 7)], esiti: { 8: "pagamenti_spenti", 7: "saltata" } });
+  assert.equal(prima.code, 1);
   assert.match(prima.corpo, /- payout_invocation_skipped/);
 });
 
@@ -181,7 +182,7 @@ test("#322: l'ultima corsa riuscita senza attestazione non vale come invocata", 
   const { code, corpo, riga } = await giro({ corse: [corsa(8, 1), corsa(7, 7)], esiti: { 8: null, 7: "pagamenti_spenti" } });
   assert.equal(code, 1);
   assert.match(corpo, /- payout_invocation_unattested/);
-  assert.match(riga, /payout=non_attestato/);
+  assert.match(riga, /payout_ultima_riuscita=non_attestato/);
   // le corse precedenti al rilascio dell'attestazione non allarmano da sole
   const vecchie = await giro({ corse: [corsa(8, 1), corsa(7, 7)], esiti: { 8: "pagamenti_spenti", 7: null } });
   assert.equal(vecchie.code, 0);
@@ -191,7 +192,10 @@ test("#322: si leggono solo l'ultima corsa riuscita di main e quelle delle ultim
   const corse = [corsa(9, 1), corsa(8, 2, { conclusion: "failure" }), corsa(7, 3, { head_branch: "other" }),
     corsa(6, 7), corsa(5, 13), corsa(4, 19), corsa(3, 25), corsa(2, 31), corsa(1, 40)];
   const esiti = Object.fromEntries(corse.map((c) => [c.id, "pagamenti_spenti"]));
-  assert.deepEqual((await giro({ corse, esiti })).lette, [9, 6, 5, 4, 3, 2]);
+  // l'ordine della risposta non conta, e al massimo si leggono 8 corse
+  assert.deepEqual((await giro({ corse: [...corse].reverse(), esiti })).lette, [9, 6, 5, 4, 3, 2]);
+  const fitte = Array.from({ length: 11 }, (_, i) => corsa(11 - i, i + 1));
+  assert.equal((await giro({ corse: fitte, esiti })).lette.length, 8);
   assert.deepEqual((await giro({ corse: [corsa(1, 40)], esiti })).lette, [1]);
 });
 
@@ -199,7 +203,7 @@ test("#322: metadati illeggibili non diventano un verde", async () => {
   const { code, corpo, riga } = await giro({ corse: [corsa(7, 1)], esiti: { 7: "errore" } });
   assert.equal(code, 1);
   assert.match(corpo, /- github_monitor_unavailable/);
-  assert.match(riga, /payout=non_letto/);
+  assert.match(riga, /payout_ultima_riuscita=non_letto/);
 });
 
 test("#322: il workflow dei payout pubblica esattamente gli step che il monitor legge", () => {

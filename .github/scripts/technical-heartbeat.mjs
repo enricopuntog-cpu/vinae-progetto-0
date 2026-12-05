@@ -145,14 +145,14 @@ export async function run({ env = process.env, fetchImpl = fetch, say = console.
   const api = createApi(env, fetchImpl);
   let payout = "";
   if (env.PAYOUTS_SCHEDULER_ENABLED === "true") {
-    payout = " payout=non_letto";
+    payout = " payout_ultima_riuscita=non_letto";
     try {
       const state = await api("GET", "/actions/workflows/payouts-auto-release.yml");
       const data = await api("GET", "/actions/workflows/payouts-auto-release.yml/runs?branch=main&per_page=30");
       findings.push(...checkPayoutHeartbeat({ enabled: "true", state: state.state, runs: data.workflow_runs }));
       const invocation = await checkPayoutOutcomes(api, data.workflow_runs);
       findings.push(...invocation.findings);
-      payout = ` payout=${invocation.latest}`;
+      payout = ` payout_ultima_riuscita=${invocation.latest}`;
     } catch { findings.push("github_monitor_unavailable"); }
   }
   const outcome = await syncAlert(api, findings, env.GITHUB_REPOSITORY.split("/")[0]);
