@@ -404,3 +404,65 @@ test("#322: un'invocazione fallita non attesta alcun esito", async () => {
     assert.equal(await esitoDichiarato({ env: ENV, fetchImpl }), "");
   }
 });
+
+// Issue #322 — segnale di presenza: solo dopo un'invocazione riuscita e sana, mai al posto dell'esito.
+const URL_PRESENZA = "https://presenza.test/ping/segreto-sintetico-del-test";
+const conPresenza = (risposta, rispostaPresenza = () => new Response("OK")) => {
+  const chiamate = [];
+  const fetchImpl = async (url, options) => {
+    chiamate.push(String(url));
+    if (String(url) === URL_PRESENZA) return rispostaPresenza(options);
+    return risposta();
+  };
+  return { chiamate, fetchImpl };
+};
+
+test("dopo un giro riuscito e sano parte un solo segnale di presenza, e l'indirizzo non finisce nei log", async () => {
+  const { chiamate, fetchImpl } = conPresenza(() => Response.json(payload()));
+  const env = { ...ENV, VINEA_PRESENZA_URL: URL_PRESENZA };
+  const { risultato, log } = await conLogCatturati({ env, fetchImpl });
+  assert.equal(risultato.stato, "eseguito");
+  assert.equal(risultato.presenza, "consegnato");
+  assert.equal(chiamate.filter((url) => url === URL_PRESENZA).length, 1);
+  assert.equal(chiamate.at(-1), URL_PRESENZA);
+  assert.match(log, /presenza=consegnato/);
+  assert.equal(log.includes("segreto-sintetico"), false);
+});
+
+test("un segnale di presenza fallito non rende fallito il giro riuscito", async () => {
+  const { fetchImpl } = conPresenza(() => Response.json(payload()), () => {
+    throw new Error("rete assente");
+  });
+  const env = { ...ENV, VINEA_PRESENZA_URL: URL_PRESENZA };
+  const { risultato } = await conLogCatturati({ env, fetchImpl });
+  assert.equal(risultato.stato, "eseguito");
+  assert.equal(risultato.presenza, "non_consegnato");
+});
+
+test("nessun segnale di presenza se il giro fallisce, trova lavoro non sano o lo scheduler è spento", async () => {
+  for (const rispostaFunzione of [
+    () => new Response("no", { status: 502 }),
+    () => Response.json(payload({ falliti: 1 })),
+    () => Response.json(payload({ trattenuti_scaduti_oltre_24h: 2 })),
+    () => Response.json(payload({ prelievi_incerti_aperti: 1 })),
+  ]) {
+    const { chiamate, fetchImpl } = conPresenza(rispostaFunzione);
+    const env = { ...ENV, VINEA_PRESENZA_URL: URL_PRESENZA };
+    await assert.rejects(conLogCatturati({ env, fetchImpl }));
+    // Confronto per uguaglianza su ogni chiamata: nessuna è andata all'indirizzo del segnale.
+    assert.equal(chiamate.filter((url) => url === URL_PRESENZA).length, 0);
+  }
+  const spento = conPresenza(vietaFetch);
+  await conLogCatturati({
+    env: { VINEA_PRESENZA_URL: URL_PRESENZA, PAYOUTS_SCHEDULER_ENABLED: "false" },
+    fetchImpl: spento.fetchImpl,
+  });
+  assert.equal(spento.chiamate.length, 0);
+});
+
+test("senza VINEA_PRESENZA_URL il giro non fa richieste in più", async () => {
+  const { chiamate, fetchImpl } = conPresenza(() => Response.json(payload()));
+  const { risultato } = await conLogCatturati({ env: ENV, fetchImpl });
+  assert.equal(risultato.presenza, "non_configurato");
+  assert.equal(chiamate.length, 1);
+});

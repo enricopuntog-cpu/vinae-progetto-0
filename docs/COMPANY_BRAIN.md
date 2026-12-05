@@ -446,6 +446,10 @@ ore; le quattro corse rosse dell'heartbeat (1–4/12) cadono in intervalli oltre
 alzata per spegnere l'allarme: prima di attivare i pagamenti serve un avviatore puntuale, oppure una frequenza
 dichiarata più bassa. #322 resta aperta.
 
+**Controllo di assenza predisposto (5/12/2026, non attivato).** `osservatore.mjs` con `VINEA_PRESENZA_URL` segnala la
+propria presenza solo a esito verde, verso un controllo esterno che avvisa quando il segnale manca. Disegno, fornitori
+verificati e accensione in [`VPM_022C_OBS_01.md`](VPM_022C_OBS_01.md). Account, ospite e login restano da autorizzare.
+
 ### 10.5 Notifiche
 
 Politica: P0 subito con escalation ogni 30 minuti finché non è presa in carico; P1 una notifica con codici e azione;
