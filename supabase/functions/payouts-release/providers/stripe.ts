@@ -172,9 +172,14 @@ export const creaStripeRefundProvider = (): RefundProvider => ({
           "Idempotency-Key": input.idempotencyKey,
         },
         body: form,
+        // Stesso tetto del Transfer. La scadenza NON prova che il rimborso non sia partito: il
+        // database conserva la chiave e dopo la finestra di idempotenza chiede la riconciliazione.
+        signal: AbortSignal.timeout(TIMEOUT_MS),
       });
-    } catch {
-      return { ok: false, error: "stripe_unreachable" };
+    } catch (errore) {
+      const timeout = errore instanceof Error &&
+        (errore.name === "TimeoutError" || errore.name === "AbortError");
+      return { ok: false, error: timeout ? "stripe_timeout" : "stripe_unreachable" };
     }
 
     let result: StripeRefundResponse;

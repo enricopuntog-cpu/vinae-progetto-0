@@ -251,6 +251,25 @@ client fermo prima del `COMMIT`, risposta persa, chiamate dirette, interruttore 
 fusione, isolamento di sessione, soglie 1.000 e 5.000. Sulla procedura di `fa88ba8` (run 45831117460): **64 verdi,
 38 rosse**; su quella corretta (run 45832544122): **101 verdi, 0 rosse**.
 
+### 5.7 Dopo il popolamento: pannelli amministrativi (misure del 5/12/2026)
+
+Il banco a catalogo pieno misura anche le porte che cambiano comportamento solo allora (`bench/promozione/
+amministrazione.sql`, sezione K). Sul runner stanno tutte sotto 0,5 s, ma il tempo del runner inganna: in **Production**,
+sola lettura, una scansione sequenziale di `catalog.source_records` richiede **15,6 s** (56.648 blocchi da disco),
+mentre PostgREST concede 8 s ad `authenticated`. Il pannello Controllo (che porta le sospensioni) e l'aggiornamento
+LWIN fanno quella scansione.
+
+La migration `20261209100000` la toglie dai rilievi di qualità (indice parziale sulle righe non `Live` o rimosse; da
+circa 84.000 a 18.000 blocchi letti sul banco) e dà 45 s alle due porte; il confronto degli attributi LWIN resta una
+scansione intera. Impronta della promozione invariata. **Non fa parte del candidato della finestra**: si distribuisce
+dopo. Fra popolamento e distribuzione le due porte possono rispondere con timeout; una sospensione urgente resta
+possibile dal proprietario con `brain.suspend`. Le righe sorgente non cambiano e il popolamento non è toccato.
+
+**Data Quality dopo il popolamento.** Sul banco i rilievi non sono mai zero: 6.565 coppie «possibile duplicato» e 2.617
+gruppi di omonimi (347 ms prima della correzione, 167 dopo; tetto dell'agente 30 s). Ogni scansione arriva quindi in
+approvazione e la successiva parte solo dopo che un amministratore l'ha decisa: è il comportamento previsto, non un
+guasto del worker.
+
 ## 6. Prima di accendere la proiezione (decisione separata)
 
 Il popolamento non accende nulla. Restano da fare sul catalogo popolato:

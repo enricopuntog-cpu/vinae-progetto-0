@@ -12,6 +12,7 @@
 // produzione con zero trasferimenti.
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { segnalaPresenza } from "../../tools/company-brain/lib/presenza.mjs";
 
 const OPERATION_COUNTERS = [
   "trasferiti",
@@ -31,6 +32,23 @@ const OPTIONAL_COUNTERS = [
   "prelievi_incerti",
   "prelievi_orfani_marcati",
   "prelievi_incerti_aperti",
+  // WI-EXECUTION-06: esiti incerti di questo giro e stock di `payout_sanita`.
+  "payout_incerti",
+  "payout_ordini_falliti",
+  "payout_ordini_fermi",
+  "payout_rimborsati_con_transfer",
+  "payout_in_conflitto",
+  "rimborsi_accessori_da_riconciliare",
+];
+
+// Nessuna esecuzione li chiude da sola e nessuna coda li ripropone: finché restano, il giro non è sano.
+const IRRISOLTI = [
+  ["payout_incerti", "Payout di ordini con esito incerto"],
+  ["payout_ordini_falliti", "Payout di ordini falliti da risolvere"],
+  ["payout_ordini_fermi", "Payout di ordini fermi in corso o incerti"],
+  ["payout_rimborsati_con_transfer", "Ordini rimborsati con Transfer riuscito"],
+  ["payout_in_conflitto", "Payout di ordini in conflitto da verificare"],
+  ["rimborsi_accessori_da_riconciliare", "Rimborsi Accessori da riconciliare"],
 ];
 
 const required = (env, name) => {
@@ -166,11 +184,13 @@ export const runPayoutsRelease = async ({ env = process.env, fetchImpl = fetch }
   if (payload.rimborsi_accessori_falliti > 0) {
     throw new Error(`Rimborsi Accessori falliti: ${payload.rimborsi_accessori_falliti}`);
   }
+  // Tutti insieme: un conteggio senza porta di chiusura resta per sempre e non deve nascondere quelli successivi.
+  const aperti = IRRISOLTI.filter(([campo]) => (payload[campo] ?? 0) > 0)
+    .map(([campo, messaggio]) => `${messaggio}: ${payload[campo]}`);
   if (payload.trattenuti_scaduti_oltre_24h > 0) {
-    throw new Error(
-      `Sanita scheduler fallita: ${payload.trattenuti_scaduti_oltre_24h} ordini trattenuti oltre 24h`,
-    );
+    aperti.push(`Sanita scheduler fallita: ${payload.trattenuti_scaduti_oltre_24h} ordini trattenuti oltre 24h`);
   }
+  if (aperti.length > 0) throw new Error(aperti.join("; "));
 
   console.log(
     `[payouts-release] ok enabled=${payload.payments_enabled} batch=${payload.batch_limit} ` +
@@ -178,7 +198,10 @@ export const runPayoutsRelease = async ({ env = process.env, fetchImpl = fetch }
       `gia=${payload.gia_trasferiti} bloccati=${payload.bloccati}`,
   );
   dichiaraEsito(env, payload.payments_enabled ? "pagamenti_accesi" : "pagamenti_spenti");
-  return { stato: "eseguito", payload };
+  // Solo qui, a giro riuscito e sano: ogni errore sopra lascia mancare il segnale, ed è l'allarme.
+  const presenza = await segnalaPresenza({ env, fetchImpl });
+  if (presenza !== "non_configurato") console.log(`[payouts-release] presenza=${presenza}`);
+  return { stato: "eseguito", payload, presenza };
 };
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;

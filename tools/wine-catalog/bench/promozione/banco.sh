@@ -184,6 +184,13 @@ q -f "$BANCO/ricerca.sql" | tee -a "$RAPPORTO"
 nota '```'
 atteso "proiezione dopo le misure" "$(sql 'select enabled from catalog.public_projection_settings')" f
 
+echo "== K. Porte amministrative e rilievi di qualità sul catalogo pieno (prima di compattare l'heap)"
+nota ""
+nota "### Porte che dipendono dalla dimensione del catalogo (159.614 vini)"
+nota '```'
+q -f "$BANCO/amministrazione.sql" | tee -a "$RAPPORTO"
+nota '```'
+
 echo "== J. Costo fisso di lettura: heap come dopo l'import contro heap compattato"
 mediana() { for _ in 1 2 3; do cronometra "$1"; done | sort -n | sed -n 2p; }
 LETT="select count(*) from catalog.promotion_lot((select id from catalog.sources where code='LIVEX-LWIN7'), 1000, 10000)"

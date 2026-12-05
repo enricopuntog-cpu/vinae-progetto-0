@@ -47,6 +47,14 @@
 --   totale sono il seed di catalogo di `20260728193937_listings_catalog.sql`,
 --   non fixture di questa griglia.
 --
+--   RIPORTATA AL CONTRATTO CORRENTE IL 2026-12-05 su uno stack Supabase
+--   effimero con tutte le 165 migration: 20/32 prima, 32/32 dopo, sei contatori
+--   di residuo a zero. Nessun difetto applicativo: identita letta dai claim,
+--   confezione e consegna dichiarate prima di pubblicare (VP-A), nessuna foto
+--   non validata (WI-018), formato dell'unita normalizzato (VP-C) e due letture
+--   `stable` ammesse nell'elenco chiuso del caso 27 (WI-017, WI-020). Da allora
+--   gira nel gate di regressione (`12g_ci_run.sh`).
+--
 --   NON E MAI STATA ESEGUITA SUL PROGETTO REALE (pijnmcllmfgjmgsvtcej), e
 --   farlo non e autorizzato. Questa griglia SCRIVE: crea utenti, vini,
 --   bottiglie, annunci e ordini, e fa passare un ordine per `completato`.
@@ -127,6 +135,16 @@ create temporary table risultati_pi1a (
   esito text not null
 );
 
+-- L'identita come la legge Supabase (claim della richiesta); `vinea.uid` resta per il bootstrap locale 9c.
+create or replace function pg_temp.impersona(p_uid uuid) returns void language plpgsql as $$
+begin
+  perform set_config('vinea.uid', coalesce(p_uid::text, ''), true);
+  perform set_config('request.jwt.claim.sub', coalesce(p_uid::text, ''), true);
+  perform set_config('request.jwt.claims',
+    case when p_uid is null then '' else jsonb_build_object('sub', p_uid, 'role', 'authenticated')::text end, true);
+end;
+$$;
+
 -- Esegue p_sql impersonando p_uid e conserva 'SQLSTATE|messaggio' oppure
 -- 'NESSUN_ERRORE'. Il BEGIN...EXCEPTION interno e una sottotransazione:
 -- quando il passo fallisce come previsto la sua scrittura viene annullata e
@@ -137,7 +155,7 @@ create or replace function pg_temp.esegui(
 ) returns text language plpgsql as $$
 declare v_esito text;
 begin
-  perform set_config('vinea.uid', coalesce(p_uid::text, ''), true);
+  perform pg_temp.impersona(p_uid);
   execute format('set local role %I', p_ruolo);
   begin
     execute p_sql;
@@ -163,7 +181,7 @@ create or replace function pg_temp.leggi(
 ) returns text language plpgsql as $$
 declare v text;
 begin
-  perform set_config('vinea.uid', coalesce(p_uid::text, ''), true);
+  perform pg_temp.impersona(p_uid);
   execute format('set local role %I', p_ruolo);
   execute p_sql into v;
   reset role;
@@ -232,10 +250,11 @@ insert into public.bottle_units (id, owner_id, wine_id) values
 -- ---------------------------------------------------------------------------
 
 -- L1 nasce in bozza a 100,00 EUR.
-insert into public.listings (id, slug, seller_id, bottle_unit_id, prezzo_cents)
+insert into public.listings (id, slug, seller_id, bottle_unit_id, prezzo_cents,
+                             confezione_originale_tipo, handoff_venditore)
 values ('55555555-5555-5555-5555-555555555555', 'pi1a-annuncio-uno',
         '11111111-1111-1111-1111-111111111111',
-        '44444444-4444-4444-4444-444444444444', 10000);
+        '44444444-4444-4444-4444-444444444444', 10000, 'nessuna_confezione_originale', 'dropoff_pudo');
 
 select pg_temp.registra(1,
   'Un annuncio in bozza non e un prezzo chiesto al mercato',
@@ -258,17 +277,17 @@ select pg_temp.registra(2,
   $$) = '10000',
   'una, non zero e non due: la storia comincia quando il prezzo diventa pubblico');
 
--- Descrizione, fotografie, tag: tutto cio che non e il prezzo.
+-- Descrizione e tag: cio che non e il prezzo. Le fotografie non si toccano qui: da WI-018 si scrivono solo se validate.
 select pg_temp.esegui('metadati',
   $$ update public.listings
        set storia = 'Riscritta.', degustazione = 'Riscritta.',
-           immagini = array['a.webp'], tag = array['prova'],
+           tag = array['prova'],
            condizione = 'Buono', conservazione = 'Cantina'
      where id = '55555555-5555-5555-5555-555555555555' $$,
   '11111111-1111-1111-1111-111111111111');
 
 select pg_temp.registra(3,
-  'Riscrivere descrizione, foto e tag non e un dato di mercato',
+  'Riscrivere descrizione e tag non e un dato di mercato',
   pg_temp.esito('metadati') = 'NESSUN_ERRORE'
   and pg_temp.conta('55555555-5555-5555-5555-555555555555', 'richiesta') = 1,
   'se ogni UPDATE producesse una riga, la storia misurerebbe la logorrea del venditore');
@@ -342,10 +361,11 @@ select pg_temp.registra(7,
 -- [3] Il formato
 -- ---------------------------------------------------------------------------
 
-insert into public.listings (id, slug, seller_id, bottle_unit_id, prezzo_cents)
+insert into public.listings (id, slug, seller_id, bottle_unit_id, prezzo_cents,
+                             confezione_originale_tipo, handoff_venditore)
 values ('56565656-5656-5656-5656-565656565656', 'pi1a-annuncio-magnum',
         '11111111-1111-1111-1111-111111111111',
-        '46464646-4646-4646-4646-464646464646', 30000);
+        '46464646-4646-4646-4646-464646464646', 30000, 'nessuna_confezione_originale', 'dropoff_pudo');
 
 select pg_temp.esegui('pubblica_magnum',
   $$ select public.listing_pubblica('56565656-5656-5656-5656-565656565656') $$,
@@ -357,7 +377,7 @@ select pg_temp.registra(8,
   and pg_temp.leggi($$
     select formato from public.wine_price_observations
     where origine_ref = '56565656-5656-5656-5656-565656565656'
-  $$) = 'Magnum 1,5 L'
+  $$) = '1,5 L'
   and pg_temp.leggi($$
     select count(distinct formato)::text from public.wine_price_history
     where produttore = 'Azienda PI1A'
@@ -374,17 +394,18 @@ select pg_temp.registra(9,
   pg_temp.leggi($$
     select formato from public.wine_price_history
     where wine_slug = 'pi1a-vino-magnum'
-  $$) = 'Magnum 1,5 L',
+  $$) = '1,5 L',
   'copiato alla nascita, non letto in join: un fatto avvenuto non si aggiorna');
 
 -- ---------------------------------------------------------------------------
 -- [4] SALE
 -- ---------------------------------------------------------------------------
 
-insert into public.listings (id, slug, seller_id, bottle_unit_id, prezzo_cents)
+insert into public.listings (id, slug, seller_id, bottle_unit_id, prezzo_cents,
+                             confezione_originale_tipo, handoff_venditore)
 values ('57575757-5757-5757-5757-575757575757', 'pi1a-annuncio-venduto',
         '11111111-1111-1111-1111-111111111111',
-        '47474747-4747-4747-4747-474747474747', 20000);
+        '47474747-4747-4747-4747-474747474747', 20000, 'nessuna_confezione_originale', 'dropoff_pudo');
 
 select pg_temp.esegui('pubblica_venduto',
   $$ select public.listing_pubblica('57575757-5757-5757-5757-575757575757') $$,
@@ -750,7 +771,13 @@ select pg_temp.registra(27,
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname in ('public', 'private')
       and p.prosrc like '%wine_price_observations%'
-  $$) = 'price_observation_registra,wine_price_observations_append_only'
+  $$) = 'prezzi_admin_osservazioni,prezzi_condizioni_vendite,price_observation_registra,wine_price_observations_append_only'
+  -- le due letture aggiunte da WI-017 e WI-020 sono `stable`: nominano la tabella e non possono scriverla
+  and pg_temp.leggi($$
+    select count(*)::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname in ('public', 'private')
+      and p.proname in ('prezzi_admin_osservazioni', 'prezzi_condizioni_vendite') and p.provolatile = 's'
+  $$) = '2'
   -- (d) e nessun chiamante puo nemmeno NOMINARE una fonte che non esiste
   and pg_temp.esito('fonte_inventata') like '22P02|%',
   'accendere un fornitore richiede tre atti espliciti in una migrazione nuova - label, vincolo, via d''ingresso - e nessuno dei tre puo accadere per errore');

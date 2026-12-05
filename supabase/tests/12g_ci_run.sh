@@ -376,6 +376,23 @@ run_grid "wi008b ricerca canonica: ranking oltre 2.000 candidati e limite per id
 # WI-PROJECTION-01 (wiprj01): la ricerca canonica legge solo le righe che servono (contatori di transazione, non tempi);
 # ROLLBACK, catalogo vuoto prima e dopo.
 run_grid "wiprj01 ricerca canonica: righe lette per identificativo e testo" wiprj01_ricerca_canonica_righe_lette.sql 3
+# Porte amministrative a catalogo pieno (wiporte01): tetto di tempo proprio e indice delle righe di fonte; sola lettura
+# del catalogo di sistema.
+run_grid "wiporte01 porte amministrative: tetto di tempo e indice" wiporte01_porte_admin_catalogo.sql 3
+# WI-EXECUTION-06 (wipay01): payout d'ordine — un reclamo solo, l'esito incerto non è fallito, gli irrisolti si contano;
+# la griglia fa ROLLBACK, la corsa fra due sessioni committa fixture sintetiche e le rimuove.
+run_grid "wipay01 payout irrisolti" wipay01_payout_irrisolti.sql 3
+wipay01_conc="$(E2E_DB_URL="$E2E_DB_URL" bash "$TESTS/wipay01_concorrenza.sh")" \
+  || { printf '%s\n' "$wipay01_conc"; die "wipay01 concorrenza: fallita."; }
+printf '%s\n' "$wipay01_conc"
+summary "- $(printf '%s\n' "$wipay01_conc" | grep 'wipay01 concorrenza:' | tail -n 1)"
+# WI-EXECUTION-07 (wipay02): riconciliazione solo con la prova di un Transfer esistente; rimborso, contestazione e
+# secondo Transfer restano visibili; la griglia fa ROLLBACK, le sessioni vere committano fixture sintetiche e le rimuovono.
+run_grid "wipay02 riconciliazione payout" wipay02_riconciliazione.sql 3
+wipay02_conc="$(E2E_DB_URL="$E2E_DB_URL" bash "$TESTS/wipay02_concorrenza.sh")" \
+  || { printf '%s\n' "$wipay02_conc"; die "wipay02 concorrenza: fallita."; }
+printf '%s\n' "$wipay02_conc"
+summary "- $(printf '%s\n' "$wipay02_conc" | grep 'wipay02 concorrenza:' | tail -n 1)"
 # WI-008 (wi008c): simulazione, anteprima e lotto valutano il rapporto dei candidati una sola volta, con risultati
 # identici ai corpi precedenti (oracoli nella griglia); ROLLBACK.
 run_grid "wi008c promozione: una valutazione per chiamata, equivalenza con la logica precedente" wi008c_promozione_una_valutazione.sql 3
@@ -792,6 +809,22 @@ summary "- 7c consegna e imballaggio: $passa_7c/$totale_7c"
 [ -n "$totale_7c" ] && [ "$passa_7c" = "$totale_7c" ] \
   || die "7c consegna e imballaggio: $passa_7c/$totale_7c."
 [ "$rc_7c" = "0" ] || die "7c consegna e imballaggio: psql uscito $rc_7c."
+
+# Price Intelligence 1A: come la 7c committa e si ripulisce da se, quindi prima delle fixture 12g. I casi hanno quattro
+# colonne, il riepilogo tre e i contatori dei residui sei: cosi si distinguono i tre insiemi di risultati.
+esiti_pi1a="$("${PSQL[@]}" -At -F $'\x1f' -f "$TESTS/price_intelligence_1a.sql")" \
+  || die "price_intelligence_1a: psql non riuscito."
+printf '%s\n' "$esiti_pi1a" \
+  | awk -F $'\x1f' '
+      NF != 4 { next }
+      $3 == "PASSA" { printf "PASS %s %s\n", $1, $2; next }
+      { printf "FAIL %s %s :: %s\n", $1, $2, $4 }'
+riepilogo_pi1a="$(printf '%s\n' "$esiti_pi1a" | awk -F $'\x1f' 'NF == 3 { print $1 "/" $3 }')"
+residui_pi1a="$(printf '%s\n' "$esiti_pi1a" | awk -F $'\x1f' 'NF == 6 { print $1 + $2 + $3 + $4 + $5 + $6 }')"
+echo "price_intelligence_1a: $riepilogo_pi1a, residui $residui_pi1a"
+summary "- price_intelligence_1a: $riepilogo_pi1a, residui $residui_pi1a"
+[ "$riepilogo_pi1a" = "32/32" ] || die "price_intelligence_1a: $riepilogo_pi1a."
+[ "$residui_pi1a" = "0" ] || die "price_intelligence_1a: residui $residui_pi1a."
 
 # 12f solleva un'eccezione al primo diniego mancato; l'ultima riga e il
 # controllo sul limite della nota di decisione.

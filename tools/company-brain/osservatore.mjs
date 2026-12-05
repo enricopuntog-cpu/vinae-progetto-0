@@ -6,11 +6,14 @@
 // Con VINEA_INGEST_DATABASE_URL (login SEPARATO, membro solo di brain_ingest) lascia anche il proprio battito come segnale
 // `osservatore_esterno`: se l'osservatore smette di girare, Sentinel lo vede (a fonte accesa). L'invio non cambia il
 // giudizio: un battito non consegnato non rende rosso un brain verde, ma e dichiarato nell'uscita.
+// Con VINEA_PRESENZA_URL (controllo di assenza ESTERNO, issue #322) segnala la propria presenza solo a esito verde: copre
+// il caso in cui l'osservatore stesso non gira, che nessun controllo interno puo vedere.
 //
 //   VINEA_OBSERVER_DATABASE_URL=… VINEA_DB_CA_PEM=… bun tools/company-brain/osservatore.mjs
 import { opzioniConnessione } from "./lib/connessione.mjs";
 import { inviaSegnale } from "./lib/invio.mjs";
 import { valutaHeartbeat } from "./lib/osservatore.mjs";
+import { presenzaSeVerde } from "./lib/presenza.mjs";
 
 const esci = (codice, corpo) => {
   console.log(JSON.stringify(corpo));
@@ -51,8 +54,14 @@ try {
   await sql.end();
   const giudizio = valutaHeartbeat(JSON.parse(riga.h));
   const consegna = await battito(giudizio.verde);
+  const presenza = await presenzaSeVerde(giudizio.verde);
   clearTimeout(scadenza);
-  esci(giudizio.verde ? 0 : 1, { esito: giudizio.verde ? "verde" : "rosso", motivi: giudizio.motivi, battito: consegna });
+  esci(giudizio.verde ? 0 : 1, {
+    esito: giudizio.verde ? "verde" : "rosso",
+    motivi: giudizio.motivi,
+    battito: consegna,
+    presenza,
+  });
 } catch (errore) {
   clearTimeout(scadenza);
   const codice = String(errore?.errno ?? errore?.code ?? "");
