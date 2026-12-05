@@ -41,18 +41,27 @@ export function checkPayoutHeartbeat({ enabled, state, runs, now = Date.now() })
   const main = runs.filter((run) => run.head_branch === "main")
     .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
   const completed = main.find((run) => run.status === "completed");
-  const successful = main.find((run) => run.conclusion === "success");
+  const successes = main.filter((run) => run.conclusion === "success");
+  const successful = successes[0];
   const findings = [];
   if (completed && completed.conclusion !== "success") findings.push("payout_job_failed");
   const age = now - Date.parse(successful?.created_at ?? "");
   // 6h schedule plus 6h tolerance for GitHub scheduling delays observed in this repo.
   if (!Number.isFinite(age) || age < 0 || age > 12 * HOURS) findings.push("payout_heartbeat_stale");
+  // Issue #322: this monitor runs late too, so a gap can open and close between two checks. Report any over-threshold
+  // gap closed in the last 36h (observed pauses of this monitor reach about 25h); older ones stop alarming.
+  const recentGap = successes.slice(1).some((previous, index) => {
+    const closed = Date.parse(successes[index].created_at);
+    return now - closed <= 36 * HOURS && closed - Date.parse(previous.created_at) > 12 * HOURS;
+  });
+  if (recentGap) findings.push("payout_interval_exceeded");
   return findings;
 }
 
 const ALLOWED = new Set([
   "next_unavailable", "next_invalid_health", "next_unreachable",
   "payout_scheduler_inactive", "payout_job_failed", "payout_heartbeat_stale",
+  "payout_interval_exceeded",
   "github_monitor_unavailable",
 ]);
 

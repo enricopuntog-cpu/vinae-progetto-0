@@ -181,6 +181,14 @@ describe("entry point privati: chi ferma l'utente dice anche dove riportarlo", (
     expect(codice.match(/\$\{PARAMETRO_NEXT\}=/g)).toHaveLength(1);
   });
 
+  it("/vendi: anche il «Riprova» del guasto di classe passa dalla stessa lista chiusa", () => {
+    // WI-EXECUTION-03: `riprova="/vendi"` perdeva bottiglia e modalità a chi era già entrato.
+    const codice = senzaCommenti(leggi("src/app/vendi/page.tsx"));
+    expect(codice).toInclude("codaRitornoVendi(");
+    expect(codice).toInclude("riprova={`/vendi${coda}`}");
+    expect(codice).not.toInclude('riprova="/vendi"');
+  });
+
   it("la destinazione è scritta, non dedotta da un dato in arrivo", () => {
     // Ogni cancello conosce staticamente la propria pagina. Ricavarla
     // dall'URL della richiesta aprirebbe una porta che qui non serve.

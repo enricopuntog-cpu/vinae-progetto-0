@@ -38,6 +38,31 @@ test("stale/missing runs alarm even if GitHub never started a failing job", () =
   }
 });
 
+test("issue #322: un intervallo oltre soglia gia richiuso resta segnalato anche se il monitor non girava", () => {
+  // Il monitor e pianificato dallo stesso GitHub che ritarda i payout: se il buco si apre e si richiude fra due sue
+  // corse, la sola eta dell'ultimo successo non lo vede mai.
+  const at = (ore, extra = {}) => ({ ...good, created_at: new Date(now - ore * 3_600_000).toISOString(), ...extra });
+  const check = (runs) => checkPayoutHeartbeat({ enabled: "true", state: "active", runs, now });
+  assert.deepEqual(check([at(1), at(15)]), ["payout_interval_exceeded"]);
+  // l'ordine di risposta dell'API non conta, e una corsa fallita in mezzo non chiude il buco
+  assert.deepEqual(check([at(15), at(8, { conclusion: "failure" }), at(1)]), ["payout_interval_exceeded"]);
+  assert.deepEqual(check([at(1), at(13)]), [], "12 ore esatte restano entro la soglia");
+  assert.deepEqual(check([at(1), at(8, { head_branch: "other" }), at(15)]), ["payout_interval_exceeded"]);
+  // richiuso da piu di 36 ore: non tiene acceso l'allarme per sempre
+  assert.deepEqual(check([...[1, 7, 13, 19, 25, 31, 37].map((ore) => at(ore)), at(57)]), []);
+  // fermo adesso dopo un buco recente: due cause distinte
+  assert.deepEqual(check([at(14), at(30)]), ["payout_heartbeat_stale", "payout_interval_exceeded"]);
+});
+
+test("issue #322: il codice dell'intervallo e nell'elenco chiuso e arriva nella issue", async () => {
+  const writes = [];
+  await syncAlert(async (method, path, body) => {
+    if (method === "GET") return [];
+    writes.push(body);
+  }, ["payout_interval_exceeded"], "owner");
+  assert.match(writes[0].body, /- payout_interval_exceeded/);
+});
+
 test("latest completed failure alarms despite an earlier successful heartbeat", () => {
   assert.deepEqual(checkPayoutHeartbeat({ enabled: "true", state: "active", now,
     runs: [good, { ...good, created_at: new Date(now).toISOString(), conclusion: "failure" }] }), ["payout_job_failed"]);
