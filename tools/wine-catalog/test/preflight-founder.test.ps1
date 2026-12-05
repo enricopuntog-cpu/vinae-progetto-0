@@ -11,18 +11,18 @@ function New-Finto([string]$cartella, [string]$nome, [string]$corpo) {
   Set-Content -LiteralPath (Join-Path $cartella $nome) -Value $corpo -Encoding Ascii
 }
 
-function Invoke-Preflight([string[]]$percorsi, [hashtable]$ambiente = @{}, [switch]$Completo) {
+function Invoke-Preflight([string[]]$percorsi, [hashtable]$ambiente = @{}, [switch]$Completo, [string]$CartellaGit = (Join-Path $base 'nessun-git')) {
   $salvati = @{ Path = $env:Path; LOCALAPPDATA = $env:LOCALAPPDATA; PYTHON_BIN = $env:PYTHON_BIN }
   try {
     $env:Path = $percorsi -join ';'
     $env:LOCALAPPDATA = Join-Path $base 'locale'
     $env:PYTHON_BIN = ''
     foreach ($k in $ambiente.Keys) { Set-Item -Path "env:$k" -Value $ambiente[$k] }
-    $argomenti = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $preflight, '-CaCert', $script:ca)
+    $argomenti = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $preflight, '-CaCert', $script:ca, '-CartelleGit', $CartellaGit)
     if (-not $Completo) { $argomenti += '-SoloControlli' }
     return (& $ps $argomenti) -join "`n"
   } finally {
-    $env:Path = $salvati.Path; $env:LOCALAPPDATA = $salvati.LOCALAPPDATA; $env:PYTHON_BIN = $salvati.PYTHON_BIN
+    foreach ($k in $salvati.Keys) { Set-Item -Path "env:$k" -Value $salvati[$k] }
   }
 }
 
@@ -51,7 +51,10 @@ try {
   # La verifica dell'archivio chiama `python3` quando PYTHON_BIN non c'è: un solo `python` non basta.
   Assert-Riga 'solo python, senza PYTHON_BIN: manca' (Invoke-Preflight @($soloPython)) '(?m)^MANCA\s+python 3'
   Assert-Riga 'python3 presente: ok' (Invoke-Preflight @($conPython3)) '(?m)^OK\s+python 3'
-  Assert-Riga 'PYTHON_BIN impostata: ok' (Invoke-Preflight @($soloPython) @{ PYTHON_BIN = (Join-Path $soloPython 'python.cmd') }) '(?m)^OK\s+python 3'
+  $conVariabile = Invoke-Preflight @($soloPython) @{ PYTHON_BIN = (Join-Path $soloPython 'python.cmd') }
+  Assert-Riga 'PYTHON_BIN impostata: ok' $conVariabile '(?m)^OK\s+python 3'
+  # Il runbook fa girare la verifica in una Git Bash aperta a parte: la variabile di PowerShell non ci arriva.
+  Assert-Riga 'PYTHON_BIN impostata: ricorda export in Git Bash' $conVariabile "export PYTHON_BIN='/[a-z]/"
 
   # La verifica chiama `age` per nome: trovarlo nella cartella di WinGet fuori dal PATH non basta.
   $winget = Join-Path $base 'locale\Microsoft\WinGet\Packages\FiloSottile.age_finto\age'
@@ -63,6 +66,12 @@ try {
 
   Assert-Riga 'bash di Git: ok' (Invoke-Preflight @($bashVero)) '(?m)^OK\s+bash'
   Assert-Riga 'solo il bash di WSL: manca' (Invoke-Preflight @($bashWsl)) '(?m)^MANCA\s+bash'
+  # L'installazione predefinita di Git mette nel PATH solo `Git\cmd`: WSL risponde a `bash`, ma Git Bash c'è.
+  $gitInstallato = Join-Path $base 'programmi con git\Git'
+  New-Finto (Join-Path $gitInstallato 'bin') 'bash.exe' 'finto'
+  $gitFuori = Invoke-Preflight @($bashWsl) -CartellaGit $gitInstallato
+  Assert-Riga 'Git Bash installata fuori dal PATH: ok' $gitFuori '(?m)^OK\s+bash'
+  Assert-Riga 'Git Bash installata fuori dal PATH: dice quale aprire' $gitFuori ([regex]::Escape((Join-Path $gitInstallato 'bin\bash.exe')))
 
   # Certificato in una cartella con spazi: la stringa di connessione deve citarlo per intero.
   $psqlFinto = Join-Path $base 'psql'
@@ -76,11 +85,15 @@ echo %* > "%~dp0argomenti.txt"
 echo psql finto: nessuna connessione
 exit /b 1
 '@
-  $documenti = [Environment]::GetFolderPath('MyDocuments')
-  $prima = @(Get-ChildItem -LiteralPath $documenti -Filter 'vinea-verifica-percorso-*.log' -ErrorAction SilentlyContinue | ForEach-Object FullName)
-  $null = Invoke-Preflight @($psqlFinto) @{} -Completo
-  Get-ChildItem -LiteralPath $documenti -Filter 'vinea-verifica-percorso-*.log' -ErrorAction SilentlyContinue |
-    Where-Object { $prima -notcontains $_.FullName } | Remove-Item -Force
+  # Il preflight scrive il proprio log in Documenti: si rimuovono solo i log di psql FINTO, anche in caso di errore,
+  # senza toccare quelli di una prova F-06 vera.
+  try {
+    $null = Invoke-Preflight @($psqlFinto) @{} -Completo
+  } finally {
+    Get-ChildItem -LiteralPath ([Environment]::GetFolderPath('MyDocuments')) -Filter 'vinea-verifica-percorso-*.log' -ErrorAction SilentlyContinue |
+      Where-Object { (Get-Content -LiteralPath $_.FullName -Raw) -match 'psql finto: nessuna connessione' } |
+      Remove-Item -Force
+  }
   $argomentiPsql = Get-Content -LiteralPath (Join-Path $psqlFinto 'argomenti.txt') -Raw
   $atteso = "sslrootcert='" + ($script:ca -replace '\\', '/') + "'"
   Assert-Riga 'certificato con spazi citato' $argomentiPsql ([regex]::Escape($atteso))

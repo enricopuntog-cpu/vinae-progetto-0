@@ -11,7 +11,9 @@ param(
   [Parameter(Mandatory = $true)][string]$CaCert,
   [switch]$SoloControlli,
   [string]$ProjectRef = 'pijnmcllmfgjmgsvtcej',
-  [string]$PoolerHost = 'aws-0-eu-west-1.pooler.supabase.com'
+  [string]$PoolerHost = 'aws-0-eu-west-1.pooler.supabase.com',
+  # Dove cercare Git Bash se `bash` nel PATH e quello di WSL.
+  [string[]]$CartelleGit = @("$env:ProgramFiles\Git", "${env:ProgramFiles(x86)}\Git", "$env:LOCALAPPDATA\Programs\Git")
 )
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -51,7 +53,13 @@ Write-Esito $caOk 'certificato CA' $CaCert
 $bash = Get-Command bash -ErrorAction SilentlyContinue
 # Il `bash.exe` di System32 e quello di WSL: i percorsi Windows della verifica non funzionano li.
 $bashOk = ($null -ne $bash) -and ($bash.Source -notmatch '\\(System32|WindowsApps)\\')
-$dettaglioBash = if ($bash -and -not $bashOk) { "(trovato il bash di WSL: aprire Git Bash) $($bash.Source)" } else { '' }
+$dettaglioBash = if ($bash -and -not $bashOk) { "(trovato il bash di WSL: serve Git Bash) $($bash.Source)" } else { '' }
+if (-not $bashOk) {
+  # L'installazione predefinita di Git mette nel PATH solo `Git\cmd`: la verifica si lancia dalla finestra di Git Bash.
+  $git = $CartelleGit | Where-Object { $_ } | ForEach-Object { Join-Path $_ 'bin\bash.exe' } |
+    Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+  if ($git) { $bashOk = $true; $dettaglioBash = "(lanciare la verifica in Git Bash: $git)" }
+}
 Write-Esito $bashOk 'bash (Git Bash)' $dettaglioBash
 $age = Get-Command age -ErrorAction SilentlyContinue
 $dettaglioAge = ''
@@ -74,6 +82,11 @@ if (-not $python) {
 if ($python) {
   try { $pythonOk = ((& $python --version 2>&1) -join ' ') -match 'Python 3\.' } catch { $pythonOk = $false }
   $dettaglioPython = "$python"
+  # Una variabile di PowerShell non arriva a una Git Bash aperta a parte: li va ridichiarata.
+  if ($env:PYTHON_BIN -and $env:PYTHON_BIN -match '^([A-Za-z]):\\(.*)$') {
+    $msys = '/' + $Matches[1].ToLower() + '/' + ($Matches[2] -replace '\\', '/')
+    $dettaglioPython = "$python (in Git Bash, prima della verifica: export PYTHON_BIN='$msys')"
+  }
 }
 Write-Esito $pythonOk 'python 3 (o PYTHON_BIN)' $dettaglioPython
 $aws = Get-Command aws -ErrorAction SilentlyContinue

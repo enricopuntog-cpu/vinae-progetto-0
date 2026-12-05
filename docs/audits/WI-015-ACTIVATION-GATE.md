@@ -110,6 +110,9 @@ aws s3 cp "s3://vineawineclub/daily/AAAA/MM/vinea-ORA.tar.gz.age.sha256" C:\vine
 
    poi, in Git Bash, con la chiave `age` offline e una directory vuota:
    `.github/scripts/offsite-restore-verify.sh /c/vinea/verifica/vinea-ORA.tar.gz.age <chiave-age> /c/vinea/estratto`.
+   Se si usa `PYTHON_BIN`, nella stessa finestra di Git Bash serve prima `export PYTHON_BIN='/c/…/python.exe'`: la
+   variabile impostata in PowerShell non ci arriva e la verifica fallirebbe dopo la decifratura (il preflight stampa la
+   riga pronta). In caso di errore cancellare comunque la directory di destinazione.
    Superata con «Backup verificato e preparato in: …». Nessun database viene toccato. Cancellare `C:\vinea\estratto`
    al termine (contiene i dati in chiaro).
 3. **Disco**: pannello Supabase → Compute and Disk: annotare dimensione e spazio libero (≥ 2 GB oltre al database;
