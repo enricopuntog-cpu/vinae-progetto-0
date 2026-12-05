@@ -55,4 +55,24 @@ select r ->> 'codice' as codice, r ->> 'severita' as severita, (r ->> 'conteggio
 \echo 'Piano dei rilievi (blocchi letti: stima dei dati toccati)'
 explain (analyze, buffers, costs off, timing off, summary on) select brain.quality_findings();
 explain (analyze, buffers, costs off, timing off, summary on) select catalog.update_summary();
+
+-- Il tempo del runner non basta: in Production una sola scansione dell'heap della fonte vale circa 15 secondi (misura del
+-- 5/12), oltre il tetto di 8 s. Si asserisce ciò che si legge: i rilievi di qualità, che reggono il pannello Controllo e
+-- il worker Data Quality, non devono scorrere tutta la fonte.
+set local max_parallel_workers_per_gather = 0;
+do $$
+declare prima bigint; dopo bigint;
+  scorrimenti constant text := 'select seq_scan from pg_stat_xact_user_tables where relid = ''catalog.source_records''::regclass';
+begin
+  execute scorrimenti into prima;
+  perform count(*) from catalog.source_records where length(external_id) > 100;
+  execute scorrimenti into dopo;
+  if dopo - prima < 1 then raise exception 'banco porte: il contatore delle scansioni non conta (controllo positivo)'; end if;
+  execute scorrimenti into prima;
+  perform brain.quality_findings();
+  execute scorrimenti into dopo;
+  if dopo <> prima then
+    raise exception 'banco porte: i rilievi di qualità scorrono tutta la fonte (% scansioni sequenziali)', dopo - prima;
+  end if;
+end $$;
 rollback;
