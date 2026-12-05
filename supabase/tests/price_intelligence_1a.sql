@@ -277,7 +277,7 @@ select pg_temp.registra(2,
   $$) = '10000',
   'una, non zero e non due: la storia comincia quando il prezzo diventa pubblico');
 
--- Descrizione, fotografie, tag: tutto cio che non e il prezzo.
+-- Descrizione e tag: cio che non e il prezzo. Le fotografie non si toccano qui: da WI-018 si scrivono solo se validate.
 select pg_temp.esegui('metadati',
   $$ update public.listings
        set storia = 'Riscritta.', degustazione = 'Riscritta.',
