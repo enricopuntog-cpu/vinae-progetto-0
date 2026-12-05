@@ -27,11 +27,27 @@ fi
 temp="$(mktemp -d)"
 trap 'rm -rf "$temp"' EXIT
 
-# Stringa casuale alfanumerica, generata a runtime.
-# Senza vocali: le regole generiche scartano i valori che contengono parole comuni.
-casuale() { LC_ALL=C tr -dc 'BCDFGHJKLMNPQRSTVWXZbcdfghjklmnpqrstvwxz0-9' < /dev/urandom | head -c "$1" || true; }
+# Stringa casuale alfanumerica, generata a runtime, che alterna lettera e cifra.
+# Le regole generiche scartano i valori che contengono parole comuni, anche sigle senza vocali (html, smtp, vpn, md5):
+# senza lettere adiacenti non se ne puo' formare nessuna.
+casuale() {
+  local lettere cifre i
+  lettere="$(LC_ALL=C tr -dc 'BCDFGHJKLMNPQRSTVWXZbcdfghjklmnpqrstvwxz' < /dev/urandom | head -c "$(( ($1 + 1) / 2 ))" || true)"
+  cifre="$(LC_ALL=C tr -dc '0-9' < /dev/urandom | head -c "$(( $1 / 2 ))" || true)"
+  for (( i = 0; i < $1; i++ )); do
+    if (( i % 2 == 0 )); then printf '%s' "${lettere:i/2:1}"; else printf '%s' "${cifre:i/2:1}"; fi
+  done
+}
 
 falliti=0
+
+# Guardia sul generatore: due lettere adiacenti bastano perche' un valore casuale
+# contenga per caso una stopword di `generic-api-key` e la prova diventi rossa a caso.
+campione="$(for _ in $(seq 25); do casuale 40; echo; done)"
+if grep -qE '[A-Za-z]{2}' <<< "$campione"; then
+  echo "FALLITA  generatore: lettere adiacenti nei valori sintetici"
+  falliti=$((falliti + 1))
+fi
 
 # scansiona <repo> → esce col codice di gitleaks (0 pulito, 1 trovato, altro errore).
 scansiona() {

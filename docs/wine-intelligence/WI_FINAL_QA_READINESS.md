@@ -143,7 +143,7 @@ chiuso.
 | 3 | Disco e approvazione della regola | impronta e digest nel runbook | leggere il disco; approvare per iscritto `lwin-conservative-v1` (irreversibile); finestra e `MAX_BATCH_AUTORIZZATO` |
 | 4 | **Simulazione** LWIN (`PROMOZIONE_CANONICA_RUNBOOK.md`, `00`–`02`) | 212.894 record, procedura provata in CI | mandato del §5 del gate |
 | 5 | **Popolamento canonico privato** (la promozione a lotti `03`–`05`) | arresti e ripresa nel runbook | stesso mandato; un solo esecutore |
-| 6 | **Proiezione** (runbook §6, decisione separata) | interruttore spento | decisione, dopo i debiti pre-attivazione (ordinamento oltre 2.000 risultati) |
+| 6 | **Proiezione** (runbook §6, decisione separata) | interruttore spento | decisione, dopo le misure di ricerca a catalogo popolato (runbook §6, punto 1). L'ordinamento oltre 2.000 risultati, qui indicato il 30/11 come debito, era già chiuso da WI-008 (`wi008b`, nel gate) |
 
 Il gate del 27/11 precede le migration successive (ledger 146 → 164): impronta, digest e stato **vanno riletti** con
 `00` e il §4.1 del runbook prima di approvarli. Se differiscono, ci si ferma.
