@@ -35,6 +35,7 @@ import {
   unitaVendibiliDelGruppo,
 } from "@/lib/cantina/gruppo";
 import { PARAMETRO_NEXT } from "@/lib/auth/ritorno-auth";
+import { codaRitornoVendi } from "@/lib/vendi/ritorno-vendi";
 import { useSellWizard, type Modalita } from "@/hooks/useSellWizard";
 import { confidenzaPercento } from "@/lib/phase10/catalogazione";
 import { AiTransparencyLabel } from "@/components/vinea/AiTransparencyLabel";
@@ -217,7 +218,9 @@ function WizardVendi() {
             creando l'account, e farglielo ritrovare dopo la registrazione vale
             più che riportarlo alla Home.
           */}
-          <Link href={`/registrati?${PARAMETRO_NEXT}=%2Fvendi`}>Crea un account</Link>
+          <Link href={`/registrati?${PARAMETRO_NEXT}=%2Fvendi${encodeURIComponent(codaRitornoVendi(searchParams))}`}>
+            Crea un account
+          </Link>
         </Button>
       </div>
     );

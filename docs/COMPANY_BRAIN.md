@@ -106,10 +106,50 @@ Fonti: [fatturazione GitHub Actions](https://docs.github.com/en/billing/concepts
 [chiavi nelle Edge Function](https://supabase.com/docs/guides/getting-started/migrating-to-new-api-keys).
 
 **Prima di scegliere GitHub Actions**, ancora da fare: tre login e tre environment (nuovi secret: serve
-autorizzazione); connessione IPv4 dal pooler in modalità sessione; **TLS `sslmode=verify-full` verso il database
-ospitato non ancora provato** (il worker ha solo l'URL: va verificato come riceve la CA del progetto, senza ripiegare su
-una verifica più debole); log pubblici, che contengono solo esiti e identificativi dei task; sorveglianza del caso «il
-workflow non parte», perché un worker fermo non si segnala da solo.
+autorizzazione); connessione IPv4 dal pooler in modalità sessione; login vero sul database ospitato (la CA arriva in
+`VINEA_DB_CA_PEM`; la verifica TLS è provata, §3.2); log pubblici, che contengono solo esiti e identificativi dei task;
+sorveglianza del caso «il workflow non parte», perché un worker fermo non si segnala da solo.
+
+### 3.2 Candidato Railway (WI-OPERATIONAL-01, 4/12/2026): codice pronto, ospite da autorizzare
+
+Railway ospita già `frontend-next` (INFRA-01). Nessun servizio, variabile o login è stato creato.
+
+**Nessuna modifica al codice o al `Dockerfile`.** Config as Code (`railway.json`) è deprecato e non disponibile ai
+servizi nuovi ([documentazione](https://docs.railway.com/config-as-code)): valgono le impostazioni del servizio.
+
+| Impostazione (un servizio per agente) | Valore | Perché |
+|---|---|---|
+| Root Directory / `RAILWAY_DOCKERFILE_PATH` | radice / `tools/company-brain/Dockerfile` | il `Dockerfile` copia da `tools/` |
+| Cron schedule | ogni 15 minuti, comando di default | il lotto termina da solo; sotto le soglie del battito (30 e 60 minuti). Railway salta il giro se il precedente è ancora attivo |
+| `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` | almeno 10 | con 0 il processo riceve SIGKILL e il task resta occupato fino alla scadenza del lease |
+| Watch paths | `tools/company-brain/**`, `tools/wine-catalog/lib/cloud-tls.mjs` | un merge dell'applicazione non ridistribuisce il worker |
+| Variabili, inserite solo dal founder | `VINEA_WORKER_ENABLED` (per ultima), `VINEA_AGENT_DATABASE_URL` (Session Pooler 5432, `sslmode=verify-full`), `VINEA_DB_CA_PEM` | una credenziale per servizio |
+
+**Isolamento minore del previsto dal `Dockerfile`:** Railway non offre `--read-only`, `--cap-drop`,
+`no-new-privileges` né `--pids-limit`. Restano utente non root, immagine con i soli moduli del worker, login minimo e
+limiti di CPU e memoria del servizio. È un'accettazione da scrivere prima dell'attivazione.
+
+Prove del 4/12 (dati sintetici, immagine costruita dai file del repository): lotto con sole variabili e nessun flag di
+`docker run` → task preso, consegnato, evidenze e battito registrati, uscita 0; spento senza interruttore; rifiuto
+fuori da loopback senza CA; arresto con 0 secondi → uscita 137 e lease occupato; arresto con 15 secondi → task
+restituito e nessuna query residua, uscita 0 con grazia inferiore al `lock_timeout` di ruolo; battito mancante →
+osservatore rosso. Verso `aws-0-eu-west-1.pooler.supabase.com:5432`, sola negoziazione TLS senza login, sotto Bun
+1.3.14: catena e nome verificati con la CA del progetto; nome errato e CA mancante rifiutati.
+
+**Non provato:** un servizio Railway reale, login sul database ospitato e limite di 2 connessioni attraverso il pooler.
+
+**Osservatore.** Su Railway sarebbe su un fornitore diverso dallo scheduler (Supabase), ma da solo non rileva la
+propria mancata esecuzione: serve ancora un controllo esterno di assenza (§10.4). #322 resta aperta.
+
+**Decisione del founder per il primo worker ospitato** (WI-EXECUTION-02, 5/12/2026; niente è stato creato):
+
+| Voce | Contenuto |
+|---|---|
+| Risorsa | un servizio Railway nel progetto esistente, con le impostazioni qui sopra, e un login d'agente |
+| Primo worker | **Data Quality**: conteggi e riferimenti, nessun dato personale, nessuna scrittura sui domini; utile dopo il popolamento. Prima prova con `--max 1` (§8.4), senza `pg_cron` |
+| Costo | Hobby: 5 $ al mese con 5 $ di consumo inclusi, oltre si paga il consumo ([prezzi](https://docs.railway.com/pricing)); il consumo attuale del progetto non è stato letto, quindi l'extra non è stimato |
+| Isolamento | utente non root, immagine con i soli moduli del worker, login minimo, limiti di CPU e memoria; **mancano** file system in sola lettura, `cap-drop`, `no-new-privileges`, `pids-limit` |
+| Spegnimento | §8.6 «Agente»: `brain.disable_agent`, `alter role <login> nologin`, rimozione di variabile e cron |
 
 ## 4. Sentinel
 
@@ -395,6 +435,16 @@ inattesa; worker e Sentinel fermi insieme producono entrambi i motivi. Il tick m
 **Resta scoperto, e per questo #322 non si chiude:** se l'host dell'osservatore non esegue e anche Sentinel è
 ferma, nessuno se ne accorge. Serve un osservatore su un fornitore diverso da quello sorvegliato, con un controllo
 di mancata esecuzione. Host e canale non sono scelti; GitHub pianificato da solo non basta.
+
+La sorveglianza reciproca è già nel codice: con `VINEA_INGEST_DATABASE_URL` l'osservatore invia il segnale
+`osservatore_esterno`, e Sentinel, a fonte accesa, segnala la fonte che tace. Scoperti restano il guasto contemporaneo
+e il canale di avviso.
+
+**Allarmi di #322 al 5/12/2026** (letti dai run, nessuna modifica): l'ultimo corpo riporta `payout_heartbeat_stale`.
+Il job dei payout è pianificato ogni 6 ore, ma fra il 24/11 e il 4/12 GitHub lo ha eseguito con intervalli da 6 a 28
+ore; le quattro corse rosse dell'heartbeat (1–4/12) cadono in intervalli oltre la soglia di 12 ore. La soglia non va
+alzata per spegnere l'allarme: prima di attivare i pagamenti serve un avviatore puntuale, oppure una frequenza
+dichiarata più bassa. #322 resta aperta.
 
 ### 10.5 Notifiche
 
