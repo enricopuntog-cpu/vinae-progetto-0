@@ -65,7 +65,9 @@ declare prima bigint; dopo bigint;
   scorrimenti constant text := 'select seq_scan from pg_stat_xact_user_tables where relid = ''catalog.source_records''::regclass';
 begin
   execute scorrimenti into prima;
-  perform count(*) from catalog.source_records where length(external_id) > 100;
+  -- `raw` non è in nessun indice: questa lettura può solo scorrere l'heap (con una colonna indicizzata il pianificatore,
+  -- a piena scala, risolve dall'indice e il controllo non proverebbe nulla).
+  perform count(*) from catalog.source_records where length(raw::text) < 0;
   execute scorrimenti into dopo;
   if dopo - prima < 1 then raise exception 'banco porte: il contatore delle scansioni non conta (controllo positivo)'; end if;
   execute scorrimenti into prima;
