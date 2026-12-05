@@ -11,7 +11,9 @@ param(
   [Parameter(Mandatory = $true)][string]$CaCert,
   [switch]$SoloControlli,
   [string]$ProjectRef = 'pijnmcllmfgjmgsvtcej',
-  [string]$PoolerHost = 'aws-0-eu-west-1.pooler.supabase.com'
+  [string]$PoolerHost = 'aws-0-eu-west-1.pooler.supabase.com',
+  # Dove cercare Git Bash se `bash` nel PATH e quello di WSL.
+  [string[]]$CartelleGit = @("$env:ProgramFiles\Git", "${env:ProgramFiles(x86)}\Git", "$env:LOCALAPPDATA\Programs\Git")
 )
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -46,23 +48,47 @@ if (Test-Path -LiteralPath $CaCert -PathType Leaf) {
 Write-Esito $caOk 'certificato CA' $CaCert
 
 # 3. strumenti della verifica dell'archivio (F-08 b): bash, age, python 3, client S3
+# Ogni voce e OK solo se la verifica dell'archivio la troverebbe davvero: offsite-restore-verify.sh chiama `bash`,
+# `age` e `${PYTHON_BIN:-python3}` per nome, e fallisce DOPO la decifratura, lasciando l'archivio in chiaro.
 $bash = Get-Command bash -ErrorAction SilentlyContinue
-Write-Esito ($null -ne $bash) 'bash (Git Bash)' ''
+# Il `bash.exe` di System32 e quello di WSL: i percorsi Windows della verifica non funzionano li.
+$bashOk = ($null -ne $bash) -and ($bash.Source -notmatch '\\(System32|WindowsApps)\\')
+$dettaglioBash = if ($bash -and -not $bashOk) { "(trovato il bash di WSL: serve Git Bash) $($bash.Source)" } else { '' }
+if (-not $bashOk) {
+  # L'installazione predefinita di Git mette nel PATH solo `Git\cmd`: la verifica si lancia dalla finestra di Git Bash.
+  $git = $CartelleGit | Where-Object { $_ } | ForEach-Object { Join-Path $_ 'bin\bash.exe' } |
+    Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+  if ($git) { $bashOk = $true; $dettaglioBash = "(lanciare la verifica in Git Bash: $git)" }
+}
+Write-Esito $bashOk 'bash (Git Bash)' $dettaglioBash
 $age = Get-Command age -ErrorAction SilentlyContinue
-if (-not $age) { $age = Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\FiloSottile.age*\age\age.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 }
-Write-Esito ($null -ne $age) 'age' ''
+$dettaglioAge = ''
+if (-not $age) {
+  $fuori = Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\FiloSottile.age*\age\age.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($fuori) { $dettaglioAge = "(installato ma fuori dal PATH: aggiungere $($fuori.DirectoryName))" }
+}
+Write-Esito ($null -ne $age) 'age' $dettaglioAge
 $python = $env:PYTHON_BIN
 $pythonOk = $false
+$dettaglioPython = ''
 if (-not $python) {
-  foreach ($nome in @('python3', 'python')) {
-    $c = Get-Command $nome -ErrorAction SilentlyContinue
-    if ($c -and $c.Source -notmatch 'WindowsApps') { $python = $c.Source; break }
+  $c = Get-Command python3 -ErrorAction SilentlyContinue
+  if ($c -and $c.Source -notmatch 'WindowsApps') { $python = $c.Source }
+  else {
+    $altro = Get-Command python -ErrorAction SilentlyContinue
+    if ($altro -and $altro.Source -notmatch 'WindowsApps') { $dettaglioPython = "(c'e solo `"python`": impostare PYTHON_BIN=$($altro.Source))" }
   }
 }
 if ($python) {
   try { $pythonOk = ((& $python --version 2>&1) -join ' ') -match 'Python 3\.' } catch { $pythonOk = $false }
+  $dettaglioPython = "$python"
+  # Una variabile di PowerShell non arriva a una Git Bash aperta a parte: li va ridichiarata.
+  if ($env:PYTHON_BIN -and $env:PYTHON_BIN -match '^([A-Za-z]):\\(.*)$') {
+    $msys = '/' + $Matches[1].ToLower() + '/' + ($Matches[2] -replace '\\', '/')
+    $dettaglioPython = "$python (in Git Bash, prima della verifica: export PYTHON_BIN='$msys')"
+  }
 }
-Write-Esito $pythonOk 'python 3 (o PYTHON_BIN)' "$python"
+Write-Esito $pythonOk 'python 3 (o PYTHON_BIN)' $dettaglioPython
 $aws = Get-Command aws -ErrorAction SilentlyContinue
 Write-Esito ($null -ne $aws) 'aws (download S3 da B2)' ''
 
@@ -82,7 +108,9 @@ if (-not $psql -or -not $caOk) {
 
 # 5. prova del percorso: STESSO comando dei lotti (Session Pooler 5432, verify-full, keepalive, -X, ON_ERROR_STOP, -f)
 $ca = (Resolve-Path -LiteralPath $CaCert).Path -replace '\\', '/'
-$conn = "host=$PoolerHost port=5432 dbname=postgres user=postgres.$ProjectRef sslmode=verify-full sslrootcert=$ca keepalives=1 keepalives_idle=30 keepalives_interval=10 keepalives_count=6 application_name=vinea-verifica-percorso"
+# Tra apici: senza, libpq spezza al primo spazio un percorso come «C:\Users\Nome Cognome\...».
+$caCitata = "'" + $ca.Replace("'", "\'") + "'"
+$conn = "host=$PoolerHost port=5432 dbname=postgres user=postgres.$ProjectRef sslmode=verify-full sslrootcert=$caCitata keepalives=1 keepalives_idle=30 keepalives_interval=10 keepalives_count=6 application_name=vinea-verifica-percorso"
 $file = Join-Path $repo 'tools\wine-catalog\promozione\verifica_percorso.sql'
 $log = Join-Path ([Environment]::GetFolderPath('MyDocuments')) ("vinea-verifica-percorso-{0}.log" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
 $env:PGCLIENTENCODING = 'UTF8'
