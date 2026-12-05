@@ -113,8 +113,10 @@ suo evento arrivi, non si può fermare dal database.
 
 `ordini_payout_in_conflitto` conta:
 
-- un Transfer registrato su un ordine **contestato**: la contestazione va decisa. Risolta o respinta, l'ordine resta
-  `trasferito`, non rientra in coda e il conflitto esce dal conteggio;
+- un Transfer registrato su un ordine **contestato**: la contestazione va decisa. Il conflitto esce dal conteggio solo
+  quando `contestato_at` viene azzerato (`moderazione_contestazione_risolvi` con `risolta` o `respinta`): l'ordine resta
+  `trasferito` e non rientra in coda. La sola decisione registrata con `moderazione_contestazione_decidi` non scrive
+  sull'ordine, quindi il conteggio resta;
 - un Transfer su un ordine già accreditato nel saldo Vinea: escala;
 - un **secondo** Transfer riferito dall'esecutore (`payouts.transfer_in_conflitto`): denaro uscito due volte. Non
   esiste una porta che lo archivi: il job resta rosso finché non si decide come recuperare.
