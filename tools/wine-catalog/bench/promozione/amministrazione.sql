@@ -1,6 +1,6 @@
 -- Banco della promozione: le porte che cambiano comportamento solo a catalogo PIENO (pannelli amministrativi, rilievi di
--- qualità). Chiamate come `authenticated` con un amministratore sintetico, quindi dalla stessa strada di PostgREST, che
--- in Production le interrompe a 8 secondi. Tutto dentro una transazione annullata. SOLO stack effimero.
+-- qualità). Chiamate come `authenticated` con un amministratore sintetico (stesso ruolo e stesse guardie di PostgREST,
+-- ma via psql e senza tetto di tempo: in Production PostgREST concede 8 secondi). Transazione annullata, SOLO effimero.
 \set ON_ERROR_STOP on
 begin;
 set local statement_timeout = 0;
@@ -61,7 +61,7 @@ explain (analyze, buffers, costs off, timing off, summary on) select catalog.upd
 -- il worker Data Quality, non devono scorrere tutta la fonte.
 set local max_parallel_workers_per_gather = 0;
 do $$
-declare prima bigint; dopo bigint;
+declare prima bigint; dopo bigint; usi_prima bigint;
   scorrimenti constant text := 'select seq_scan from pg_stat_xact_user_tables where relid = ''catalog.source_records''::regclass';
 begin
   execute scorrimenti into prima;
@@ -71,10 +71,15 @@ begin
   execute scorrimenti into dopo;
   if dopo - prima < 1 then raise exception 'banco porte: il contatore delle scansioni non conta (controllo positivo)'; end if;
   execute scorrimenti into prima;
+  usi_prima := coalesce(pg_stat_get_xact_numscans(to_regclass('catalog.source_records_fuori_live_idx')), 0);
   perform brain.quality_findings();
   execute scorrimenti into dopo;
   if dopo <> prima then
     raise exception 'banco porte: i rilievi di qualità scorrono tutta la fonte (% scansioni sequenziali)', dopo - prima;
+  end if;
+  -- nessuna scansione sequenziale non basta: una lettura intera dalla chiave primaria passerebbe lo stesso
+  if coalesce(pg_stat_get_xact_numscans(to_regclass('catalog.source_records_fuori_live_idx')), 0) <= usi_prima then
+    raise exception 'banco porte: i rilievi di qualità non passano dall''indice delle righe fuori da Live';
   end if;
 end $$;
 rollback;

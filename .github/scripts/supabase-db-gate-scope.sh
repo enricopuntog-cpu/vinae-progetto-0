@@ -26,6 +26,7 @@ is_relevant_path() {
       | supabase/tests/12x_* | supabase/tests/12y_* | supabase/tests/12z* \
       | supabase/tests/wi004_* | supabase/tests/wi005b_* | supabase/functions/ai-sommelier/* \
       | supabase/tests/wi008* | supabase/tests/wi010_* | supabase/tests/wi01[1-9]* | supabase/tests/wi020* \
+      | supabase/tests/wiporte01_* \
       | tools/company-brain/* \
       | frontend-next/src/lib/autenticita/* \
       | supabase/functions/_shared/sommelier-contesto.ts | supabase/functions/_shared/ai-* \

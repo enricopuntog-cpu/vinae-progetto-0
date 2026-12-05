@@ -376,6 +376,9 @@ run_grid "wi008b ricerca canonica: ranking oltre 2.000 candidati e limite per id
 # WI-PROJECTION-01 (wiprj01): la ricerca canonica legge solo le righe che servono (contatori di transazione, non tempi);
 # ROLLBACK, catalogo vuoto prima e dopo.
 run_grid "wiprj01 ricerca canonica: righe lette per identificativo e testo" wiprj01_ricerca_canonica_righe_lette.sql 3
+# Porte amministrative a catalogo pieno (wiporte01): tetto di tempo proprio e indice delle righe di fonte; sola lettura
+# del catalogo di sistema.
+run_grid "wiporte01 porte amministrative: tetto di tempo e indice" wiporte01_porte_admin_catalogo.sql 3
 # WI-008 (wi008c): simulazione, anteprima e lotto valutano il rapporto dei candidati una sola volta, con risultati
 # identici ai corpi precedenti (oracoli nella griglia); ROLLBACK.
 run_grid "wi008c promozione: una valutazione per chiamata, equivalenza con la logica precedente" wi008c_promozione_una_valutazione.sql 3
