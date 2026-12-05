@@ -58,10 +58,46 @@ export function checkPayoutHeartbeat({ enabled, state, runs, now = Date.now() })
   return findings;
 }
 
+/** Nomi degli step di sola attestazione in payouts-auto-release.yml: un job verde non prova l'invocazione. */
+export const PAYOUT_OUTCOME_STEPS = {
+  saltata: "Esito: invocazione saltata",
+  pagamenti_spenti: "Esito: function invocata, pagamenti spenti",
+  pagamenti_accesi: "Esito: function invocata, pagamenti accesi",
+};
+
+/** Solo nomi e conclusioni degli step: nessun log, annotazione o payload. `null` = esito non attestato. */
+function readPayoutOutcome(jobs) {
+  const steps = jobs.find((job) => job.name === "Release due payouts")?.steps ?? [];
+  const found = Object.entries(PAYOUT_OUTCOME_STEPS)
+    .filter(([, name]) => steps.some((step) => step.name === name && step.conclusion === "success"));
+  return found.length === 1 ? found[0][0] : null;
+}
+
+/** L'ultima corsa riuscita di main, più quelle delle ultime 36 ore: il monitor gira in ritardo come i payout. */
+function runsToAttest(runs, now = Date.now()) {
+  return runs.filter((run) => run.head_branch === "main" && run.conclusion === "success")
+    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+    .filter((run, index) => index === 0 || now - Date.parse(run.created_at) <= 36 * HOURS)
+    .slice(0, 8);
+}
+
+async function checkPayoutOutcomes(api, runs) {
+  const outcomes = [];
+  for (const run of runsToAttest(runs)) {
+    const data = await api("GET", `/actions/runs/${Number(run.id)}/jobs?per_page=10`);
+    outcomes.push(readPayoutOutcome(data.jobs));
+  }
+  const findings = [];
+  if (outcomes.includes("saltata")) findings.push("payout_invocation_skipped");
+  // Solo l'ultima: le corse precedenti all'attestazione non hanno gli step e non devono allarmare da sole.
+  if (outcomes.length && outcomes[0] === null) findings.push("payout_invocation_unattested");
+  return { findings, latest: outcomes.length ? outcomes[0] ?? "non_attestato" : "nessuna_corsa" };
+}
+
 const ALLOWED = new Set([
   "next_unavailable", "next_invalid_health", "next_unreachable",
   "payout_scheduler_inactive", "payout_job_failed", "payout_heartbeat_stale",
-  "payout_interval_exceeded",
+  "payout_interval_exceeded", "payout_invocation_skipped", "payout_invocation_unattested",
   "github_monitor_unavailable",
 ]);
 
@@ -107,15 +143,20 @@ export function createApi(env, fetchImpl = fetch) {
 export async function run({ env = process.env, fetchImpl = fetch, say = console.log } = {}) {
   const findings = await checkLiveness(fetchImpl);
   const api = createApi(env, fetchImpl);
+  let payout = "";
   if (env.PAYOUTS_SCHEDULER_ENABLED === "true") {
+    payout = " payout_ultima_riuscita=non_letto";
     try {
       const state = await api("GET", "/actions/workflows/payouts-auto-release.yml");
       const data = await api("GET", "/actions/workflows/payouts-auto-release.yml/runs?branch=main&per_page=30");
       findings.push(...checkPayoutHeartbeat({ enabled: "true", state: state.state, runs: data.workflow_runs }));
+      const invocation = await checkPayoutOutcomes(api, data.workflow_runs);
+      findings.push(...invocation.findings);
+      payout = ` payout_ultima_riuscita=${invocation.latest}`;
     } catch { findings.push("github_monitor_unavailable"); }
   }
   const outcome = await syncAlert(api, findings, env.GITHUB_REPOSITORY.split("/")[0]);
-  say(`[VINEA_OBS] heartbeat=${outcome} codes=${findings.join(",") || "none"}`);
+  say(`[VINEA_OBS] heartbeat=${outcome} codes=${findings.join(",") || "none"}${payout}`);
   return findings.length ? 1 : 0;
 }
 
