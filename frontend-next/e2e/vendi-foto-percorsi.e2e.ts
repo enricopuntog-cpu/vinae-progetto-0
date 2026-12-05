@@ -89,14 +89,21 @@ test.describe("Foto di /vendi secondo il percorso di arrivo @smoke @cross", () =
     const riprova = avviso.getByRole("link", { name: "Riprova" });
     const wizard = page.getByRole("heading", { name: "Vendi la tua bottiglia" });
     let guasto = false;
-    const classeLeggibile = (leggibile: boolean) => {
-      const [da, a] = leggibile ? ["partner_me_e2e_sospesa", "partner_me"] : ["partner_me", "partner_me_e2e_sospesa"];
-      eseguiSql(`alter function public.${da}() rename to ${a};`);
-      guasto = !leggibile;
+    const rompi = () => {
+      guasto = true; // prima dell'alter: il ripristino parte anche se il comando fallisce dopo averlo applicato
+      eseguiSql("alter function public.partner_me() rename to partner_me_e2e_sospesa;");
+    };
+    const ripristina = () => {
+      eseguiSql(`do $$ begin
+        if to_regprocedure('public.partner_me_e2e_sospesa()') is not null then
+          alter function public.partner_me_e2e_sospesa() rename to partner_me;
+        end if;
+      end $$;`);
+      guasto = false;
     };
 
     try {
-      classeLeggibile(false);
+      rompi();
       await page.goto("/vendi?mode=sell&bottiglia=%2F%2Fevil.example&next=https%3A%2F%2Fevil.example");
       await expect(riprova).toHaveAttribute("href", "/vendi?mode=sell");
 
@@ -104,20 +111,22 @@ test.describe("Foto di /vendi secondo il percorso di arrivo @smoke @cross", () =
       await expect(riprova).toHaveAttribute("href", destinazione);
       await expect(wizard).toHaveCount(0);
 
-      // Finché il guasto dura, riprovare non apre il wizard.
+      // Finché il guasto dura, riprovare interroga di nuovo il server e non apre il wizard.
+      const nuovaLettura = page.waitForResponse((r) => new URL(r.url()).pathname === "/vendi");
       await riprova.click();
+      expect((await nuovaLettura).status()).toBe(200);
       await expect(page).toHaveURL(urlPulito);
       await expect(avviso).toBeVisible();
       await expect(wizard).toHaveCount(0);
 
-      classeLeggibile(true);
+      ripristina();
       // La cache dello schema di PostgREST si ricarica in modo asincrono dopo il ripristino.
       await expect(async () => {
-        if (await avviso.isVisible()) await riprova.click();
+        if (await avviso.isVisible()) await riprova.click({ timeout: 2_000 });
         await expect(wizard).toBeVisible({ timeout: 2_000 });
       }).toPass({ timeout: 30_000 });
     } finally {
-      if (guasto) classeLeggibile(true);
+      if (guasto) ripristina();
     }
     await expect(page).toHaveURL(urlPulito);
     await attendiCaricamento(page);
