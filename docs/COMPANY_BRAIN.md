@@ -141,6 +141,16 @@ osservatore rosso. Verso `aws-0-eu-west-1.pooler.supabase.com:5432`, sola negozi
 **Osservatore.** Su Railway sarebbe su un fornitore diverso dallo scheduler (Supabase), ma da solo non rileva la
 propria mancata esecuzione: serve ancora un controllo esterno di assenza (§10.4). #322 resta aperta.
 
+**Decisione del founder per il primo worker ospitato** (WI-EXECUTION-02, 5/12/2026; niente è stato creato):
+
+| Voce | Contenuto |
+|---|---|
+| Risorsa | un servizio Railway nel progetto esistente, con le impostazioni qui sopra, e un login d'agente |
+| Primo worker | **Data Quality**: conteggi e riferimenti, nessun dato personale, nessuna scrittura sui domini; utile dopo il popolamento. Prima prova con `--max 1` (§8.4), senza `pg_cron` |
+| Costo | Hobby: 5 $ al mese con 5 $ di consumo inclusi, oltre si paga il consumo ([prezzi](https://docs.railway.com/pricing)); il consumo attuale del progetto non è stato letto, quindi l'extra non è stimato |
+| Isolamento | utente non root, immagine con i soli moduli del worker, login minimo, limiti di CPU e memoria; **mancano** file system in sola lettura, `cap-drop`, `no-new-privileges`, `pids-limit` |
+| Spegnimento | §8.6 «Agente»: `brain.disable_agent`, `alter role <login> nologin`, rimozione di variabile e cron |
+
 ## 4. Sentinel
 
 `brain.anomalies`: impronta (deduplicazione), codice, fonte, categoria, severità P0–P3, evidenze (soli conteggi),
@@ -425,6 +435,16 @@ inattesa; worker e Sentinel fermi insieme producono entrambi i motivi. Il tick m
 **Resta scoperto, e per questo #322 non si chiude:** se l'host dell'osservatore non esegue e anche Sentinel è
 ferma, nessuno se ne accorge. Serve un osservatore su un fornitore diverso da quello sorvegliato, con un controllo
 di mancata esecuzione. Host e canale non sono scelti; GitHub pianificato da solo non basta.
+
+La sorveglianza reciproca è già nel codice: con `VINEA_INGEST_DATABASE_URL` l'osservatore invia il segnale
+`osservatore_esterno`, e Sentinel, a fonte accesa, segnala la fonte che tace. Scoperti restano il guasto contemporaneo
+e il canale di avviso.
+
+**Allarmi di #322 al 5/12/2026** (letti dai run, nessuna modifica): l'ultimo corpo riporta `payout_heartbeat_stale`.
+Il job dei payout è pianificato ogni 6 ore, ma fra il 24/11 e il 4/12 GitHub lo ha eseguito con intervalli da 6 a 28
+ore; le quattro corse rosse dell'heartbeat (1–4/12) cadono in intervalli oltre la soglia di 12 ore. La soglia non va
+alzata per spegnere l'allarme: prima di attivare i pagamenti serve un avviatore puntuale, oppure una frequenza
+dichiarata più bassa. #322 resta aperta.
 
 ### 10.5 Notifiche
 
