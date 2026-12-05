@@ -473,6 +473,7 @@ const IRRISOLTI = [
   ["payout_ordini_falliti", /Payout di ordini falliti/],
   ["payout_ordini_fermi", /Payout di ordini fermi/],
   ["payout_rimborsati_con_transfer", /Ordini rimborsati con Transfer/],
+  ["payout_in_conflitto", /Payout di ordini in conflitto/],
   ["rimborsi_accessori_da_riconciliare", /Rimborsi Accessori da riconciliare/],
 ];
 

@@ -81,8 +81,10 @@ type Esito = {
   /** Stock (`payout_sanita`): ordini `fallito` e `in_corso` fermi; nessuna coda li ripropone. */
   payout_ordini_falliti: number;
   payout_ordini_fermi: number;
-  /** Stock: ordini rimborsati per intero il cui Transfer risulta riuscito. Denaro uscito due volte. */
+  /** Stock: ordini rimborsati, anche in parte, il cui Transfer risulta riuscito. Denaro uscito due volte. */
   payout_rimborsati_con_transfer: number;
+  /** Stock: più Transfer per un ordine, o Transfer su un ordine contestato o già accreditato nel saldo. */
+  payout_in_conflitto: number;
   /** Stock: rimborsi Accessori ambigui o falliti oltre la finestra di idempotenza, non più ritentati. */
   rimborsi_accessori_da_riconciliare: number;
   ricavi_accessori_rilasciati: number;
@@ -201,6 +203,7 @@ const leggiSanitaPayout = async (supabase: SupabaseClient, esito: Esito): Promis
     ["payout_ordini_falliti", "ordini_payout_falliti"],
     ["payout_ordini_fermi", "ordini_payout_fermi"],
     ["payout_rimborsati_con_transfer", "ordini_rimborsati_con_transfer"],
+    ["payout_in_conflitto", "ordini_payout_in_conflitto"],
     ["rimborsi_accessori_da_riconciliare", "rimborsi_accessori_da_riconciliare"],
   ] as const;
   if (error || !conteggi || campi.some(([, nome]) => !Number.isInteger(conteggi[nome]))) {
@@ -266,6 +269,15 @@ const rilascia = async (
     return;
   }
 
+  if (registrazione === "conflict") {
+    // Il database aveva già un altro Transfer per questo ordine: il denaro può essere uscito due volte.
+    console.error("[payouts-release] ANOMALIA: secondo Transfer sullo stesso ordine", {
+      orderId,
+      payoutId: preparazione.payout_id,
+    });
+    esito.falliti += 1;
+    return;
+  }
   if (transfer.ok) {
     esito.trasferiti += 1;
     return;
@@ -487,6 +499,7 @@ Deno.serve(async (request) => {
     payout_ordini_falliti: 0,
     payout_ordini_fermi: 0,
     payout_rimborsati_con_transfer: 0,
+    payout_in_conflitto: 0,
     rimborsi_accessori_da_riconciliare: 0,
     ricavi_accessori_rilasciati: 0,
     rimborsi_accessori_inviati: 0,

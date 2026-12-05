@@ -56,6 +56,7 @@ const SANITA_PULITA = {
   ordini_payout_falliti: 0,
   ordini_payout_fermi: 0,
   ordini_rimborsati_con_transfer: 0,
+  ordini_payout_in_conflitto: 0,
   rimborsi_accessori_da_riconciliare: 0,
 };
 
@@ -135,6 +136,7 @@ describe("payouts-release (esecuzione con database e Stripe finti)", () => {
         ordini_payout_falliti: 2,
         ordini_payout_fermi: 1,
         ordini_rimborsati_con_transfer: 4,
+        ordini_payout_in_conflitto: 5,
         rimborsi_accessori_da_riconciliare: 3,
       },
     };
@@ -146,6 +148,7 @@ describe("payouts-release (esecuzione con database e Stripe finti)", () => {
       payout_ordini_falliti: 2,
       payout_ordini_fermi: 1,
       payout_rimborsati_con_transfer: 4,
+      payout_in_conflitto: 5,
       rimborsi_accessori_da_riconciliare: 3,
     });
     expect(rpcChiamate.map((c) => c.nome)).toEqual(["payout_sanita"]);
@@ -198,6 +201,20 @@ describe("payouts-release (esecuzione con database e Stripe finti)", () => {
     rpcRisposte.payout_registra_esito = { error: { code: "XX000" } };
     const { corpo } = await invoca();
     expect(corpo).toMatchObject({ falliti: 1, trasferiti: 0 });
+  });
+
+  it("un secondo Transfer sullo stesso ordine (conflitto) non passa per riuscito", async () => {
+    rpcRisposte.payout_registra_esito = { data: "conflict" };
+    const { corpo } = await invoca();
+    expect(corpo).toMatchObject({ trasferiti: 0, falliti: 1 });
+    expect(chiamateStripe).toBe(1);
+    expect(chiamata("payout_registra_esito")).toHaveLength(1);
+  });
+
+  it("con un database che non conta i conflitti non risponde con un successo", async () => {
+    env.PAYMENTS_ENABLED = "false";
+    rpcRisposte.payout_sanita = { data: { ...SANITA_PULITA, ordini_payout_in_conflitto: undefined } };
+    expect((await invoca()).status).toBe(502);
   });
 
   it("senza il controllo di sanità non risponde con un successo", async () => {

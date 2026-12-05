@@ -131,6 +131,7 @@ const clientFinto = (_url: string, chiave: string) => {
         ordini_payout_falliti: 0,
         ordini_payout_fermi: 0,
         ordini_rimborsati_con_transfer: 0,
+        ordini_payout_in_conflitto: 0,
         rimborsi_accessori_da_riconciliare: 0,
       },
       error: null,

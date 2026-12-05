@@ -37,6 +37,7 @@ const OPTIONAL_COUNTERS = [
   "payout_ordini_falliti",
   "payout_ordini_fermi",
   "payout_rimborsati_con_transfer",
+  "payout_in_conflitto",
   "rimborsi_accessori_da_riconciliare",
 ];
 
@@ -46,6 +47,7 @@ const IRRISOLTI = [
   ["payout_ordini_falliti", "Payout di ordini falliti da risolvere"],
   ["payout_ordini_fermi", "Payout di ordini fermi in corso o incerti"],
   ["payout_rimborsati_con_transfer", "Ordini rimborsati con Transfer riuscito"],
+  ["payout_in_conflitto", "Payout di ordini in conflitto da verificare"],
   ["rimborsi_accessori_da_riconciliare", "Rimborsi Accessori da riconciliare"],
 ];
 

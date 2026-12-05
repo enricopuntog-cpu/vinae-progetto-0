@@ -386,6 +386,13 @@ wipay01_conc="$(E2E_DB_URL="$E2E_DB_URL" bash "$TESTS/wipay01_concorrenza.sh")" 
   || { printf '%s\n' "$wipay01_conc"; die "wipay01 concorrenza: fallita."; }
 printf '%s\n' "$wipay01_conc"
 summary "- $(printf '%s\n' "$wipay01_conc" | grep 'wipay01 concorrenza:' | tail -n 1)"
+# WI-EXECUTION-07 (wipay02): riconciliazione solo con la prova di un Transfer esistente; rimborso, contestazione e
+# secondo Transfer restano visibili; la griglia fa ROLLBACK, le sessioni vere committano fixture sintetiche e le rimuovono.
+run_grid "wipay02 riconciliazione payout" wipay02_riconciliazione.sql 3
+wipay02_conc="$(E2E_DB_URL="$E2E_DB_URL" bash "$TESTS/wipay02_concorrenza.sh")" \
+  || { printf '%s\n' "$wipay02_conc"; die "wipay02 concorrenza: fallita."; }
+printf '%s\n' "$wipay02_conc"
+summary "- $(printf '%s\n' "$wipay02_conc" | grep 'wipay02 concorrenza:' | tail -n 1)"
 # WI-008 (wi008c): simulazione, anteprima e lotto valutano il rapporto dei candidati una sola volta, con risultati
 # identici ai corpi precedenti (oracoli nella griglia); ROLLBACK.
 run_grid "wi008c promozione: una valutazione per chiamata, equivalenza con la logica precedente" wi008c_promozione_una_valutazione.sql 3
