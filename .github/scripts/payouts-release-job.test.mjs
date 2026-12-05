@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { runPayoutsRelease } from "./payouts-release-job.mjs";
@@ -360,4 +362,45 @@ test("VPM-FIN-001: zero incerti aperti non fa fallire il job", async () => {
     fetchImpl: async () => Response.json(payload({ prelievi_incerti_aperti: 0, prelievi_orfani_marcati: 0 })),
   });
   assert.equal(result.stato, "eseguito");
+});
+
+// Issue #322: un job verde non dice se la function è stata invocata. Il runner dichiara l'esito in un output chiuso,
+// che il workflow trasforma in step leggibili come soli metadati (nome e conclusione), senza leggere log.
+const esitoDichiarato = async (opzioni) => {
+  const cartella = mkdtempSync(join(tmpdir(), "payouts-esito-"));
+  const file = join(cartella, "output");
+  writeFileSync(file, "");
+  try {
+    await conLogCatturati({ ...opzioni, env: { ...opzioni.env, GITHUB_OUTPUT: file } }).catch(() => {});
+    return readFileSync(file, "utf8");
+  } finally {
+    rmSync(cartella, { recursive: true, force: true });
+  }
+};
+
+test("#322: scheduler non autorizzato dichiara l'invocazione saltata", async () => {
+  const env = { ...ENV, PAYOUTS_SCHEDULER_ENABLED: "false" };
+  assert.equal(await esitoDichiarato({ env, fetchImpl: vietaFetch }), "esito=saltata\n");
+});
+
+test("#322: function invocata dichiara pagamenti spenti o accesi, senza altro", async () => {
+  const spenti = payload({ payments_enabled: false, trasferiti: 0, gia_trasferiti: 0, auto_rilasciati: 0 });
+  assert.equal(
+    await esitoDichiarato({ env: ENV, fetchImpl: async () => Response.json(spenti) }),
+    "esito=pagamenti_spenti\n",
+  );
+  assert.equal(
+    await esitoDichiarato({ env: ENV, fetchImpl: async () => Response.json(payload()) }),
+    "esito=pagamenti_accesi\n",
+  );
+});
+
+test("#322: un'invocazione fallita non attesta alcun esito", async () => {
+  for (const fetchImpl of [
+    async () => new Response("no", { status: 500 }),
+    async () => Response.json(payload({ falliti: 1 })),
+    vietaFetch,
+  ]) {
+    assert.equal(await esitoDichiarato({ env: ENV, fetchImpl }), "");
+  }
 });
