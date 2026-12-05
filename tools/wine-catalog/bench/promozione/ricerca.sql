@@ -49,6 +49,45 @@ select pg_temp.misura('input enorme', repeat('produttore ', 800), repeat('vino '
 
 select caso, ms as mediana_ms, righe, livello from misure order by n;
 
+-- Un banco che riporta soltanto non ferma una regressione (la ricerca per identificativo era passata da 2 a 455 ms).
+-- Righe e livello si asseriscono per tutti i casi; un tetto di tempo, largo per un runner di CI, solo dove la misura è
+-- di pochi millisecondi. Prefisso, testo e refuso non hanno soglie: il runner non è Production.
+create function pg_temp.pretendi(p_caso text, p_righe integer, p_livello text, p_tetto_ms numeric default null)
+returns void language plpgsql as $f$
+declare m misure%rowtype;
+begin
+  select * into m from misure where caso = p_caso;
+  if not found then raise exception 'banco ricerca: caso «%» non misurato', p_caso; end if;
+  if m.righe <> p_righe or coalesce(m.livello, '') <> p_livello then
+    raise exception 'banco ricerca: «%»: % righe, livello «%»; attesi % e «%»', p_caso, m.righe, m.livello, p_righe, p_livello;
+  end if;
+  if p_tetto_ms is not null and m.ms > p_tetto_ms then
+    raise exception 'banco ricerca: «%»: % ms oltre il tetto di % ms', p_caso, m.ms, p_tetto_ms;
+  end if;
+end $f$;
+
+select pg_temp.pretendi('identificativo LWIN-7', 1, 'identificativo', 150);
+select pg_temp.pretendi('identificativo: LWIN di un record Combined', 1, 'identificativo', 150);
+select pg_temp.pretendi('identificativo: LWIN inesistente', 0, '', 150);
+select pg_temp.pretendi('esatto produttore e nome', 1, 'esatto');
+select pg_temp.pretendi('omonimi (stesso produttore e nome)', 15, 'esatto,testo');
+select pg_temp.pretendi('prefisso', 15, 'prefisso,simile');
+select pg_temp.pretendi('testo (parole sparse)', 15, 'simile,testo');
+select pg_temp.pretendi('refuso', 15, 'simile');
+select pg_temp.pretendi('nessun risultato', 0, '');
+select pg_temp.pretendi('solo produttore', 15, 'prefisso');
+select pg_temp.pretendi('termine comune a quasi tutto il catalogo', 15, 'prefisso');
+select pg_temp.pretendi('input enorme', 15, 'testo');
+
+-- Controllo positivo: l'asserzione sa fallire (righe sbagliate e tetto superato).
+do $$
+declare prove integer := 0;
+begin
+  begin perform pg_temp.pretendi('nessun risultato', 1, ''); exception when raise_exception then prove := prove + 1; end;
+  begin perform pg_temp.pretendi('identificativo LWIN-7', 1, 'identificativo', 0); exception when raise_exception then prove := prove + 1; end;
+  if prove <> 2 then raise exception 'banco ricerca: le asserzioni non sanno fallire (% su 2)', prove; end if;
+end $$;
+
 \echo 'Piani (sottoquery dei livelli, come proprietario)'
 explain (analyze, costs off, timing off, summary on)
   select w.id from catalog.wines w where w.status = 'active' and w.origin = 'promotion'

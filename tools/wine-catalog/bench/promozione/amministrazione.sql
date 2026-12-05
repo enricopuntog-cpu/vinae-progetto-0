@@ -1,0 +1,58 @@
+-- Banco della promozione: le porte che cambiano comportamento solo a catalogo PIENO (pannelli amministrativi, rilievi di
+-- qualità). Chiamate come `authenticated` con un amministratore sintetico, quindi dalla stessa strada di PostgREST, che
+-- in Production le interrompe a 8 secondi. Tutto dentro una transazione annullata. SOLO stack effimero.
+\set ON_ERROR_STOP on
+begin;
+set local statement_timeout = 0;
+
+insert into auth.users (id, instance_id, aud, role, email, created_at)
+values ('99000000-0000-4000-8000-0000000000ad', '00000000-0000-0000-0000-000000000000', 'authenticated',
+        'authenticated', 'admin@banco.test', now() - interval '60 days');
+insert into public.profiles (id, username, dob)
+values ('99000000-0000-4000-8000-0000000000ad', 'banco-admin', date '1980-01-01') on conflict (id) do nothing;
+insert into public.user_roles (user_id, role) values ('99000000-0000-4000-8000-0000000000ad', 'admin') on conflict do nothing;
+select set_config('request.jwt.claims',
+  '{"sub":"99000000-0000-4000-8000-0000000000ad","role":"authenticated"}', true) is not null as admin_impostato;
+select set_config('request.jwt.claim.sub', '99000000-0000-4000-8000-0000000000ad', true) is not null as sub_impostato;
+
+create temp table misure (n serial, caso text, ms numeric, byte_risposta bigint) on commit drop;
+grant all on misure to authenticated;
+grant usage on sequence misure_n_seq to authenticated;
+
+-- Prima esecuzione e mediana di tre: la prima somiglia di più a una cache non scaldata da quella stessa porta.
+create function pg_temp.misura(p_caso text, p_sql text, p_ruolo text default 'authenticated') returns void
+language plpgsql as $f$
+declare t0 timestamptz; t numeric[] := '{}'; v text; i integer;
+begin
+  execute format('set local role %I', p_ruolo);
+  for i in 1..3 loop
+    t0 := clock_timestamp();
+    execute p_sql into v;
+    t := t || (extract(epoch from clock_timestamp() - t0) * 1000)::numeric;
+  end loop;
+  reset role;
+  insert into misure (caso, ms, byte_risposta)
+    values (p_caso, (select round(x, 0) from unnest(t) x order by x offset 1 limit 1), octet_length(v));
+end $f$;
+
+select pg_temp.misura('pannello Controllo (azienda_admin_controllo)', 'select public.azienda_admin_controllo()::text');
+select pg_temp.misura('aggiornamento LWIN (catalogo_admin_aggiornamento)', 'select public.catalogo_admin_aggiornamento()::text');
+select pg_temp.misura('riepilogo catalogo', 'select public.catalogo_admin_riepilogo()::text');
+select pg_temp.misura('cruscotto azienda (azienda_admin_riepilogo)', 'select public.azienda_admin_riepilogo()::text');
+select pg_temp.misura('elenco vini senza filtri', 'select public.catalogo_admin_vini()::text');
+select pg_temp.misura('elenco vini attivi', 'select public.catalogo_admin_vini('''', ''active'')::text');
+select pg_temp.misura('ricerca vini per testo', 'select public.catalogo_admin_vini(''vino 90123'')::text');
+select pg_temp.misura('code di lavoro, pagina 1', 'select public.catalogo_admin_code(1, 20)::text');
+select pg_temp.misura('rilievi di qualità (worker Data Quality, tetto 30 s)', 'select brain.quality_findings()::text', 'postgres');
+
+\echo 'Misure (ms, mediana di 3; tetto di PostgREST per authenticated: 8000 ms)'
+select caso, ms as mediana_ms, byte_risposta from misure order by n;
+
+\echo 'Rilievi di qualità a catalogo pieno (codice e conteggio)'
+select r ->> 'codice' as codice, r ->> 'severita' as severita, (r ->> 'conteggio')::bigint as conteggio
+  from jsonb_array_elements(brain.quality_findings()) r;
+
+\echo 'Piano dei rilievi (blocchi letti: stima dei dati toccati)'
+explain (analyze, buffers, costs off, timing off, summary on) select brain.quality_findings();
+explain (analyze, buffers, costs off, timing off, summary on) select catalog.update_summary();
+rollback;
