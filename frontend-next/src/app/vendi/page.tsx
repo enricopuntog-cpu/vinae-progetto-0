@@ -6,6 +6,7 @@ import { ClasseNonVerificata } from "@/components/vinea/partner/ClasseNonVerific
 import { cookieSessionePresente } from "@/lib/auth/sessione-cookie";
 import { classeDelChiamante } from "@/lib/partner/classe-server";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
+import { codaRitornoVendi } from "@/lib/vendi/ritorno-vendi";
 import VendiPageClient from "./page-client";
 
 export const metadata: Metadata = {
@@ -22,7 +23,11 @@ export const metadata: Metadata = {
  * prerender: senza questo confine di Suspense l'intera pagina resterebbe
  * esclusa dalla generazione statica.
  */
-export default async function Page() {
+export default async function Page({
+  searchParams,
+}: {
+  searchParams: Promise<{ [nome: string]: string | string[] | undefined }>;
+}) {
   // Per un Partner attivo o sospeso il wizard privato non è la strada giusta:
   // cataloga bottiglie personali e le vende come privato all'8%. La
   // pubblicazione dei prodotti Partner — quantità multiple e disponibilità —
@@ -31,7 +36,11 @@ export default async function Page() {
   // Se la classe non si legge, il wizard privato non si apre a scatola chiusa.
   const classe = await classeDelChiamante(await getSupabaseServerClient());
   if (classe.tipo === "errore") {
-    return <ClasseNonVerificata titolo="Aggiungi o vendi una bottiglia" riprova="/vendi" />;
+    // «Riprova» riapre lo stesso percorso: la stessa lista chiusa del ritorno dopo l'accesso, e di un parametro
+    // ripetuto vale il primo, come per `useSearchParams` nel wizard.
+    const parametri = await searchParams;
+    const coda = codaRitornoVendi({ get: (nome) => [parametri[nome]].flat()[0] ?? null });
+    return <ClasseNonVerificata titolo="Aggiungi o vendi una bottiglia" riprova={`/vendi${coda}`} />;
   }
   if (classe.tipo === "commerciale") {
     return (

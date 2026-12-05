@@ -78,6 +78,61 @@ test.describe("Foto di /vendi secondo il percorso di arrivo @smoke @cross", () =
     await contesto.close();
   });
 
+  test("se la classe non si legge, «Riprova» conserva bottiglia e modalità, e nient'altro", async ({ browser }, info) => {
+    // WI-EXECUTION-03: il guasto è del server (`partner_me`), quindi si provoca nel database dedicato rinominando
+    // la funzione; il ripristino è nel `finally`. La console resta fuori dalla diagnostica: qui l'errore è voluto.
+    const contesto = await contestoAutenticato(browser, "venditore", opzioniDelProgetto(info));
+    const page = await contesto.newPage();
+    const destinazione = `/vendi?mode=sell&bottiglia=${bottigliaId}`;
+    const urlPulito = new RegExp(`/vendi\\?mode=sell&bottiglia=${bottigliaId}$`);
+    const avviso = page.getByTestId("classe-non-verificata");
+    const riprova = avviso.getByRole("link", { name: "Riprova" });
+    const wizard = page.getByRole("heading", { name: "Vendi la tua bottiglia" });
+    let guasto = false;
+    const classeLeggibile = (leggibile: boolean) => {
+      const [da, a] = leggibile ? ["partner_me_e2e_sospesa", "partner_me"] : ["partner_me", "partner_me_e2e_sospesa"];
+      eseguiSql(`alter function public.${da}() rename to ${a};`);
+      guasto = !leggibile;
+    };
+
+    try {
+      classeLeggibile(false);
+      await page.goto("/vendi?mode=sell&bottiglia=%2F%2Fevil.example&next=https%3A%2F%2Fevil.example");
+      await expect(riprova).toHaveAttribute("href", "/vendi?mode=sell");
+
+      await page.goto(`${destinazione}&next=%2F%2Fevil.example&utm_source=x`);
+      await expect(riprova).toHaveAttribute("href", destinazione);
+      await expect(wizard).toHaveCount(0);
+
+      // Finché il guasto dura, riprovare non apre il wizard.
+      await riprova.click();
+      await expect(page).toHaveURL(urlPulito);
+      await expect(avviso).toBeVisible();
+      await expect(wizard).toHaveCount(0);
+
+      classeLeggibile(true);
+      // La cache dello schema di PostgREST si ricarica in modo asincrono dopo il ripristino.
+      await expect(async () => {
+        if (await avviso.isVisible()) await riprova.click();
+        await expect(wizard).toBeVisible({ timeout: 2_000 });
+      }).toPass({ timeout: 30_000 });
+    } finally {
+      if (guasto) classeLeggibile(true);
+    }
+    await expect(page).toHaveURL(urlPulito);
+    await attendiCaricamento(page);
+    expect(statoManifest(await caricaSullaRoutePubblica(page))).toBe("annunci pubblicato");
+    await contesto.close();
+
+    // La meta conservata non concede nulla: la bottiglia di un altro resta rifiutata.
+    const estraneo = await contestoAutenticato(browser, "altro", opzioniDelProgetto(info));
+    const paginaEstraneo = await estraneo.newPage();
+    await paginaEstraneo.goto(destinazione);
+    await expect(paginaEstraneo.getByText("Questa bottiglia non è nella tua cantina.")).toBeVisible();
+    await expect(paginaEstraneo.locator('input[type="file"]')).toHaveCount(0);
+    await estraneo.close();
+  });
+
   test("«Metti in vendita» dalla Cantina porta la bottiglia e la foto passa dalla route pubblica", async ({ browser, diagnostica }, info) => {
     const contesto = await contestoAutenticato(browser, "venditore", opzioniDelProgetto(info));
     const page = await contesto.newPage();
