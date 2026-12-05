@@ -268,10 +268,11 @@ dall'avviatore puntuale e dall'osservatore, non dal monitor GitHub, che gira tro
 **Perché non basta toccare GitHub.** Il monitor è pianificato 48 volte al giorno e gira circa una o due volte: la
 frequenza dichiarata non è una garanzia, e un cron più fitto non è una correzione.
 
-**Disegno.** Lo stesso runner (`.github/scripts/payouts-release-job.mjs`) gira anche su un ospite con un cron proprio,
-fuori da GitHub e da Supabase. Il workflow GitHub resta come riserva, invariato, e il monitor esistente continua a
-leggerlo. Chi esegue il lavoro segnala la propria presenza (`VINEA_PRESENZA_URL`) **solo a esito sano**; un controllo
-di assenza esterno avvisa quando il segnale non arriva. Stessa cosa per l'osservatore di Sentinel.
+**Disegno.** Lo stesso runner (`.github/scripts/payouts-release-job.mjs`) passa a un ospite con un cron proprio, fuori
+da GitHub e da Supabase. **Un solo avviatore alla volta:** quando l'ospite è attivo, la variabile GitHub
+`PAYOUTS_SCHEDULER_ENABLED` non deve valere `true`; il workflow resta nel repository come ritorno, spento. Chi esegue il
+lavoro segnala la propria presenza (`VINEA_PRESENZA_URL`) **solo a esito sano**; un controllo di assenza esterno avvisa
+quando il segnale non arriva. Stessa cosa per l'osservatore di Sentinel.
 
 | Che cosa si guasta | Chi se ne accorge |
 |---|---|
@@ -281,10 +282,18 @@ di assenza esterno avvisa quando il segnale non arriva. Stessa cosa per l'osserv
 | l'osservatore stesso non gira | controllo di assenza |
 | il controllo di assenza fermo | nessuno: nessuno SLA, un solo fornitore |
 
-**Perché due invocatori sono sicuri** (letto dal codice il 5/12, non provato con invocazioni concorrenti): i prelievi
-hanno un solo esecutore (`prelievo_prepara` restituisce `non_dovuto` su `in_corso`); i payout degli ordini e i rimborsi
-riusano la stessa chiave di idempotenza, quindi il fornitore non crea un secondo trasferimento; un 409 è classificato
-`incerto` e `payout_registra_esito` non sovrascrive un `trasferito`. Caso peggiore: una corsa rossa spuria.
+**Perché mai due avviatori insieme** (letto dal codice il 5/12, non riprodotto). Un secondo Transfer è escluso dalla
+chiave di idempotenza e i prelievi hanno un solo esecutore, ma **lo stato dei payout degli ordini non è protetto**:
+`payout_prepara` ammette `in_corso`; la seconda invocazione riceve un 409 e `payout_registra_esito` scrive `fallito`;
+`ordine_contesta` ammette `fallito`; il successo della prima viene poi scritto sopra il blocco. Risultato possibile:
+ordine contestato e già trasferito. Oggi la sola concorrenza possibile è esclusa dal `concurrency` del workflow, e in
+Production il 5/12 gli ordini sono zero.
+
+**Blocchi preesistenti da chiudere prima di accendere i pagamenti** (indipendenti da questo disegno): un payout di
+ordine rimasto `fallito` o `in_corso` non rientra in `payout_coda` e nessun controllo di sanità lo conta, quindi le corse
+successive risultano verdi e segnalerebbero presenza (il commento in `payouts-release/index.ts` che dice «la prossima
+esecuzione ripropone lo stesso Transfer» non è vero per quella coda); il rimborso Accessori non ha un tetto di tempo
+sulla chiamata al fornitore. Servono una decisione su come ritentare e una migration.
 
 **Fornitore del controllo, verificato il 5/12 su pagine ufficiali.** Healthchecks.io «Hobbyist»: 20 controlli, la FAQ
 ammette il monitoraggio dell'infrastruttura aziendale, avvisi per email, server in Germania, periodo e tolleranza da
@@ -306,12 +315,18 @@ della cosa sorvegliata.
 | avviatore payout | `RAILWAY_DOCKERFILE_PATH=tools/infra/payouts-release.Dockerfile`, radice del repository, cron `30 */6 * * *`; watch paths: il Dockerfile, il runner, `tools/company-brain/lib/presenza.mjs` | `SUPABASE_URL`, `SUPABASE_ANON_KEY` (publishable), `PAYOUTS_JOB_TOKEN`, `VINEA_PRESENZA_URL`, `PAYOUTS_SCHEDULER_ENABLED=true` per ultima |
 | osservatore | immagine di `tools/company-brain/Dockerfile`, comando `bun tools/company-brain/osservatore.mjs` al posto del worker, cron `*/30 * * * *` | `VINEA_OBSERVER_DATABASE_URL` (login solo `brain_monitor_read`), `VINEA_DB_CA_PEM`, `VINEA_PRESENZA_URL` |
 
-**Prova di accensione:** un giro dell'avviatore con `payouts-release … ok enabled=false` e `presenza=consegnato`; il
-controllo diventa verde; poi si toglie il cron per una finestra e si verifica che l'avviso arrivi davvero per email.
-**Spegnimento:** `PAYOUTS_SCHEDULER_ENABLED` diverso da `true`, rimozione delle variabili e del cron.
+**Accensione, in quest'ordine:** (1) variabile GitHub `PAYOUTS_SCHEDULER_ENABLED` diversa da `true` e nessuna corsa del
+workflow in volo; (2) sull'ospite `PAYOUTS_SCHEDULER_ENABLED=true`. Prova: un giro con `payouts-release … ok
+enabled=false` e `presenza=consegnato`, controllo verde; poi si toglie il cron per una finestra e si verifica che
+l'avviso arrivi davvero per email. **Ritorno, in ordine inverso:** prima l'ospite spento (variabile e cron rimossi), poi
+la variabile GitHub di nuovo `true`.
+
+**Effetto sul monitor.** Con la variabile GitHub spenta il monitor esistente non controlla più le corse dei payout
+(`technical-heartbeat.mjs` le legge solo a variabile `true`): per i payout resta il solo controllo di assenza. Nessun
+codice del monitor cambia.
 
 **Decisioni richieste al founder:** servizio Railway (spesa a consumo), account del controllo di assenza e accettazione
 dei termini (senza DPA), dove vive il job token (oggi GitHub ed Edge Function: diventa anche Railway).
 
-**La #322 resta aperta.** Finché il founder non decide, nulla cambia. Anche dopo, il monitor GitHub continuerà a
-segnalare i ritardi della **riserva**: va deciso allora, con le evidenze dell'avviatore, che cosa deve sorvegliare.
+**La #322 resta aperta.** Finché il founder non decide, nulla cambia. Si chiude solo dopo l'accensione, con le evidenze
+della puntualità dell'ospite e dell'avviso di assenza ricevuto.

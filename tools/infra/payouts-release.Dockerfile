@@ -1,6 +1,7 @@
 # Issue #322 — avviatore puntuale di `payouts-release` su un ospite fuori da GitHub e da Supabase.
-# Predisposto e NON distribuito: nessun servizio è stato creato. Stesso runner del workflow GitHub, che resta come
-# riserva: il contenitore fa un giro e termina, la cadenza è dello schedulatore dell'ospite.
+# Predisposto e NON distribuito: nessun servizio è stato creato. Stesso runner del workflow GitHub: il contenitore fa
+# un giro e termina, la cadenza è dello schedulatore dell'ospite. UN SOLO avviatore alla volta: prima di abilitare questo,
+# la variabile GitHub PAYOUTS_SCHEDULER_ENABLED non deve valere "true" (docs/VPM_022C_OBS_01.md).
 #
 #   docker build -f tools/infra/payouts-release.Dockerfile -t vinea-payouts-avvio .
 #   docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
