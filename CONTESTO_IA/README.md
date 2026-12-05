@@ -20,6 +20,7 @@ Non contiene una seconda costituzione.
 
 Aprire soltanto ciò che serve al task:
 
+- **WI-EXECUTION-03 (5 dicembre 2026)**: stato corrente in `CHANGES.log`; hosting in [`RAILWAY_CLOUDFLARE.md`](../docs/RAILWAY_CLOUDFLARE.md) §0, monitor dei payout in [`VPM_022C_OBS_01.md`](../docs/VPM_022C_OBS_01.md), costo del primo worker in [`COMPANY_BRAIN.md`](../docs/COMPANY_BRAIN.md) §3.2. Lezioni: una sonda d'origine senza `Sec-Fetch-Site` dà un 403 falso; un monitor che legge solo l'età dell'ultima corsa perde i buchi richiusi fra due sue esecuzioni.
 - **WI-EXECUTION-02, ritorno dopo l'accesso su `/vendi` e primo worker ospitato (5 dicembre 2026)**: candidato e decisione in [`COMPANY_BRAIN.md`](../docs/COMPANY_BRAIN.md) §3.2 e §10.4. Lezione durevole: quando l'URL decide il percorso (qui `bottiglia=` sceglie l'archivio delle foto), il ritorno dall'accesso deve conservarlo, con la pagina scritta nel codice e i parametri a lista chiusa.
 - **Hosting e chiavi, stato al 4 dicembre 2026**: informativa con Railway, Cloudflare e Backblaze mergiata (#343,
   ancora bozza, non ancora sul deploy Railway); Edge Function pronte per le secret key nuove e distribuite col flag
