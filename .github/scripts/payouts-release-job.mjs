@@ -12,6 +12,7 @@
 // produzione con zero trasferimenti.
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { segnalaPresenza } from "../../tools/company-brain/lib/presenza.mjs";
 
 const OPERATION_COUNTERS = [
   "trasferiti",
@@ -178,7 +179,10 @@ export const runPayoutsRelease = async ({ env = process.env, fetchImpl = fetch }
       `gia=${payload.gia_trasferiti} bloccati=${payload.bloccati}`,
   );
   dichiaraEsito(env, payload.payments_enabled ? "pagamenti_accesi" : "pagamenti_spenti");
-  return { stato: "eseguito", payload };
+  // Solo qui, a giro riuscito e sano: ogni errore sopra lascia mancare il segnale, ed è l'allarme.
+  const presenza = await segnalaPresenza({ env, fetchImpl });
+  if (presenza !== "non_configurato") console.log(`[payouts-release] presenza=${presenza}`);
+  return { stato: "eseguito", payload, presenza };
 };
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
