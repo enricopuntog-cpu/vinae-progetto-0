@@ -282,18 +282,41 @@ quando il segnale non arriva. Stessa cosa per l'osservatore di Sentinel.
 | l'osservatore stesso non gira | controllo di assenza |
 | il controllo di assenza fermo | nessuno: nessuno SLA, un solo fornitore |
 
-**Perché mai due avviatori insieme** (letto dal codice il 5/12, non riprodotto). Un secondo Transfer è escluso dalla
-chiave di idempotenza e i prelievi hanno un solo esecutore, ma **lo stato dei payout degli ordini non è protetto**:
-`payout_prepara` ammette `in_corso`; la seconda invocazione riceve un 409 e `payout_registra_esito` scrive `fallito`;
-`ordine_contesta` ammette `fallito`; il successo della prima viene poi scritto sopra il blocco. Risultato possibile:
-ordine contestato e già trasferito. Oggi la sola concorrenza possibile è esclusa dal `concurrency` del workflow, e in
-Production il 5/12 gli ordini sono zero.
+**Un avviatore alla volta resta la regola.** Un secondo Transfer è escluso dalla chiave di idempotenza e i prelievi
+hanno un solo esecutore. Dalla migration `20261210100000` anche lo stato dei payout degli ordini è protetto
+(`payout_prepara` dà un reclamo solo, provato da `wipay01` con due sessioni vere), ma il resto del giro non è stato
+collaudato con due invocazioni sovrapposte. In Production il 5/12 gli ordini sono zero.
 
-**Blocchi preesistenti da chiudere prima di accendere i pagamenti** (indipendenti da questo disegno): un payout di
-ordine rimasto `fallito` o `in_corso` non rientra in `payout_coda` e nessun controllo di sanità lo conta, quindi le corse
-successive risultano verdi e segnalerebbero presenza (il commento in `payouts-release/index.ts` che dice «la prossima
-esecuzione ripropone lo stesso Transfer» non è vero per quella coda); il rimborso Accessori non ha un tetto di tempo
-sulla chiamata al fornitore. Servono una decisione su come ritentare e una migration.
+**Payout d'ordine irrisolti** (WI-EXECUTION-06). Esiti dopo il Transfer:
+
+| Esito | Stato | Chi lo ripropone |
+|---|---|---|
+| successo accertato | `trasferito` | nessuno |
+| rifiuto provato dal fornitore | `fallito` | nessuno |
+| senza prova (timeout, 5xx, risposta persa o non registrata) | `in_corso` | nessuno; non si contesta e non si riprende |
+| fallimento arrivato su un payout già bloccato | resta `bloccato` | nessuno; il giro lo conta fra i falliti |
+
+`payout_sanita()` (solo `service_role`) conta: gli ordini `fallito` non rimborsati per intero; gli `in_corso` incerti o
+fermi da oltre 15 minuti; gli ordini rimborsati per intero con Transfer riuscito; i rimborsi Accessori ambigui o falliti
+oltre la finestra di 23 ore. Finché un conteggio non è zero il job è rosso, **anche a pagamenti spenti**, e il segnale di
+presenza non parte. Il rosso resta finché qualcuno non risolve: un guasto nuovo va letto dai conteggi, non dal colore.
+
+**Non chiamare `payout_prepara` a mano.** La funzione accetta ancora un `fallito`, ma lo porta in `in_corso` e nessun
+esecutore consuma quel reclamo: nessun Transfer parte e l'ordine non è più contestabile.
+
+**Ancora aperto, prima di accendere i pagamenti:**
+
+1. non esiste una procedura di recupero: serve una riconciliazione verificata presso il fornitore, sul modello di
+   `prelievo_riconcilia`, per gli ordini e per i rimborsi Accessori (compresi quelli rifiutati con certezza); quando e se
+   ritentare un `fallito` è una decisione del founder;
+2. un rimborso del vino può arrivare mentre il Transfer è in volo: ora si conta, non si impedisce;
+3. la chiusura di un rimborso Accessori dipende da `charge.refunded` con l'elenco `refunds` nel corpo: da provare con la
+   versione dell'API Stripe effettivamente configurata (non verificata);
+4. `payout_registra_esito` non distingue il numero del tentativo; oggi nessun chiamante rigioca una registrazione;
+5. i rimborsi Accessori `inviato` e mai confermati non sono contati.
+
+**Ordine di rilascio:** migration prima o insieme alla Edge Function, con i pagamenti spenti. Con la Edge nuova e il
+database vecchio il giro risponde 502.
 
 **Fornitore del controllo, verificato il 5/12 su pagine ufficiali.** Healthchecks.io «Hobbyist»: 20 controlli, la FAQ
 ammette il monitoraggio dell'infrastruttura aziendale, avvisi per email, server in Germania, periodo e tolleranza da

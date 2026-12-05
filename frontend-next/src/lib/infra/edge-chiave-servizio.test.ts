@@ -125,6 +125,16 @@ const clientFinto = (_url: string, chiave: string) => {
     // La sessione è rifiutata: la prova finisce subito dopo la nascita del client.
     auth: { getUser: async () => ({ data: { user: null }, error: { message: "no" } }) },
     from: () => interrogazione,
+    // `payout_sanita`: il job dei payout la chiama anche a pagamenti spenti.
+    rpc: async () => ({
+      data: {
+        ordini_payout_falliti: 0,
+        ordini_payout_fermi: 0,
+        ordini_rimborsati_con_transfer: 0,
+        rimborsi_accessori_da_riconciliare: 0,
+      },
+      error: null,
+    }),
   };
 };
 
@@ -197,7 +207,7 @@ describe("compatibilità delle sei Edge Function con le chiavi API nuove", () =>
     PAYOUTS_JOB_TOKEN: TOKEN_JOB,
   };
   // Dopo il client: le function utente rifiutano la sessione finta; il job dei payout, che gira a pagamenti spenti,
-  // arriva fino ai due conteggi di sanità.
+  // arriva fino ai conteggi di sanità.
   const casi: Record<Funzione, { ambiente: Record<string, string>; stato: number }> = {
     "ai-pairing": { ambiente: {}, stato: 401 },
     "ai-catalogo": { ambiente: {}, stato: 401 },

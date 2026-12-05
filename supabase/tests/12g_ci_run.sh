@@ -379,6 +379,13 @@ run_grid "wiprj01 ricerca canonica: righe lette per identificativo e testo" wipr
 # Porte amministrative a catalogo pieno (wiporte01): tetto di tempo proprio e indice delle righe di fonte; sola lettura
 # del catalogo di sistema.
 run_grid "wiporte01 porte amministrative: tetto di tempo e indice" wiporte01_porte_admin_catalogo.sql 3
+# WI-EXECUTION-06 (wipay01): payout d'ordine — un reclamo solo, l'esito incerto non è fallito, gli irrisolti si contano;
+# la griglia fa ROLLBACK, la corsa fra due sessioni committa fixture sintetiche e le rimuove.
+run_grid "wipay01 payout irrisolti" wipay01_payout_irrisolti.sql 3
+wipay01_conc="$(E2E_DB_URL="$E2E_DB_URL" bash "$TESTS/wipay01_concorrenza.sh")" \
+  || { printf '%s\n' "$wipay01_conc"; die "wipay01 concorrenza: fallita."; }
+printf '%s\n' "$wipay01_conc"
+summary "- $(printf '%s\n' "$wipay01_conc" | grep 'wipay01 concorrenza:' | tail -n 1)"
 # WI-008 (wi008c): simulazione, anteprima e lotto valutano il rapporto dei candidati una sola volta, con risultati
 # identici ai corpi precedenti (oracoli nella griglia); ROLLBACK.
 run_grid "wi008c promozione: una valutazione per chiamata, equivalenza con la logica precedente" wi008c_promozione_una_valutazione.sql 3

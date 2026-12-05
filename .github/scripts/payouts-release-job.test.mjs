@@ -466,3 +466,35 @@ test("senza VINEA_PRESENZA_URL il giro non fa richieste in più", async () => {
   assert.equal(risultato.presenza, "non_configurato");
   assert.equal(chiamate.length, 1);
 });
+
+// WI-EXECUTION-06, fase D: ciò che nessuna esecuzione chiude da sola non può sembrare sano.
+const IRRISOLTI = [
+  ["payout_incerti", /esito incerto/],
+  ["payout_ordini_falliti", /Payout di ordini falliti/],
+  ["payout_ordini_fermi", /Payout di ordini fermi/],
+  ["payout_rimborsati_con_transfer", /Ordini rimborsati con Transfer/],
+  ["rimborsi_accessori_da_riconciliare", /Rimborsi Accessori da riconciliare/],
+];
+
+for (const [campo, messaggio] of IRRISOLTI) {
+  test(`${campo} maggiore di zero rende rosso il giro, anche a pagamenti spenti, e zittisce il segnale`, async () => {
+    const spenti = { payments_enabled: false, trasferiti: 0, gia_trasferiti: 0, auto_rilasciati: 0 };
+    for (const base of [{}, spenti]) {
+      const { chiamate, fetchImpl } = conPresenza(() => Response.json(payload({ ...base, [campo]: 1 })));
+      const env = { ...ENV, VINEA_PRESENZA_URL: URL_PRESENZA };
+      await assert.rejects(conLogCatturati({ env, fetchImpl }), messaggio);
+      assert.equal(chiamate.filter((url) => url === URL_PRESENZA).length, 0);
+    }
+  });
+
+  test(`${campo} a zero o assente resta sano; un valore non intero è un payload inatteso`, async () => {
+    for (const extra of [{ [campo]: 0 }, {}]) {
+      const { risultato } = await conLogCatturati({ env: ENV, fetchImpl: async () => Response.json(payload(extra)) });
+      assert.equal(risultato.stato, "eseguito");
+    }
+    await assert.rejects(
+      conLogCatturati({ env: ENV, fetchImpl: async () => Response.json(payload({ [campo]: "1" })) }),
+      /Payload inatteso/,
+    );
+  });
+}

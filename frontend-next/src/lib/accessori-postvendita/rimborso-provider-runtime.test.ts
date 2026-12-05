@@ -87,6 +87,15 @@ describe("Refund provider Stripe (esecuzione con fetch finto)", () => {
     expect(chiamate).toHaveLength(0);
   });
 
+  it("la richiesta ha un tetto di tempo e la scadenza è un esito distinto, senza secondo invio", async () => {
+    installaFetch(() => {
+      throw new DOMException("scaduta", "TimeoutError");
+    });
+    expect(await (await provider()).creaRimborso(richiesta)).toEqual({ ok: false, error: "stripe_timeout" });
+    expect(chiamate).toHaveLength(1);
+    expect(chiamate[0].init.signal).toBeInstanceOf(AbortSignal);
+  });
+
   it("errori: rete irraggiungibile, risposta illeggibile, rifiuto del fornitore (senza segreti nel messaggio)", async () => {
     installaFetch(() => {
       throw new Error("boom sk_test_finta");

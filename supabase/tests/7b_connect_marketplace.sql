@@ -401,9 +401,9 @@ begin
   select count(*) into v_conteggio from public.payouts where order_id = v_order_a;
   perform pg_temp.registra_7b(
     10, 'C — due preparazioni non creano due payout e trasferiscono il solo prezzo',
-    'una riga, stesso payout_id, amount = 10000 (non 10686)',
+    'una riga, secondo reclamo bloccato (esecuzione_in_corso), amount = 10000 (non 10686)',
     v_conteggio = 1
-      and (v_payout2 ->> 'payout_id')::uuid = v_payout_id
+      and (v_payout2 ->> 'motivo') = 'esecuzione_in_corso'
       and (v_payout ->> 'amount_cents')::integer = 10000,
     format('righe=%s amount=%s', v_conteggio, coalesce(v_payout ->> 'amount_cents', 'NULL'))
   );
