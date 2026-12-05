@@ -793,6 +793,22 @@ summary "- 7c consegna e imballaggio: $passa_7c/$totale_7c"
   || die "7c consegna e imballaggio: $passa_7c/$totale_7c."
 [ "$rc_7c" = "0" ] || die "7c consegna e imballaggio: psql uscito $rc_7c."
 
+# Price Intelligence 1A: come la 7c committa e si ripulisce da se, quindi prima delle fixture 12g. I casi hanno quattro
+# colonne, il riepilogo tre e i contatori dei residui sei: cosi si distinguono i tre insiemi di risultati.
+esiti_pi1a="$("${PSQL[@]}" -At -F $'\x1f' -f "$TESTS/price_intelligence_1a.sql")" \
+  || die "price_intelligence_1a: psql non riuscito."
+printf '%s\n' "$esiti_pi1a" \
+  | awk -F $'\x1f' '
+      NF != 4 { next }
+      $3 == "PASSA" { printf "PASS %s %s\n", $1, $2; next }
+      { printf "FAIL %s %s :: %s\n", $1, $2, $4 }'
+riepilogo_pi1a="$(printf '%s\n' "$esiti_pi1a" | awk -F $'\x1f' 'NF == 3 { print $1 "/" $3 }')"
+residui_pi1a="$(printf '%s\n' "$esiti_pi1a" | awk -F $'\x1f' 'NF == 6 { print $1 + $2 + $3 + $4 + $5 + $6 }')"
+echo "price_intelligence_1a: $riepilogo_pi1a, residui $residui_pi1a"
+summary "- price_intelligence_1a: $riepilogo_pi1a, residui $residui_pi1a"
+[ "$riepilogo_pi1a" = "32/32" ] || die "price_intelligence_1a: $riepilogo_pi1a."
+[ "$residui_pi1a" = "0" ] || die "price_intelligence_1a: residui $residui_pi1a."
+
 # 12f solleva un'eccezione al primo diniego mancato; l'ultima riga e il
 # controllo sul limite della nota di decisione.
 denials="$("${PSQL[@]}" -At -f "$TESTS/12f_club_dispute_role_denials.sql" | tail -n 1)" \

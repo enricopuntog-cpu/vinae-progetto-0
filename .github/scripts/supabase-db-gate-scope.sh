@@ -17,6 +17,7 @@ is_relevant_path() {
   case "$1" in
     supabase/migrations/* | supabase/config.toml | supabase/seed.sql \
       | supabase/tests/7c_* | supabase/tests/10b_sommelier_storico.sql \
+      | supabase/tests/price_intelligence_1a.sql \
       | supabase/tests/12e_* | supabase/tests/12f_* | supabase/tests/12g_* \
       | supabase/tests/12h_* | supabase/tests/12i_* | supabase/tests/12j_* \
       | supabase/tests/12k_* | supabase/tests/12l_* | supabase/tests/12m_* \
