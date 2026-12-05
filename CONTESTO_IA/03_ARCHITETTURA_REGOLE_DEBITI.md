@@ -2018,6 +2018,21 @@ esce verso l'utente. Migrazione `20260918102406_step_up_auth_prelievi.sql`.
   del venditore. Il vincolo sta in un trigger, così vale anche per
   `service_role`.
 
+## Payout d'ordine irrisolti e riconciliazione (5 dicembre 2026, WI-EXECUTION-06/07)
+
+- Il Transfer diretto d'ordine è il percorso **precedente al saldo Vinea**: un ordine pagato dopo la D1 viene
+  rilasciato nel saldo e `payout_coda` lo esclude. Non estenderlo: il denaro nuovo esce solo con un prelievo.
+- Un esito senza prova di rifiuto resta `in_corso` (non entra in coda, non si contesta, non si riprende) e un rifiuto
+  successivo non lo chiude. Si chiude solo con un Transfer esistente: `payout_riconcilia` (`service_role`).
+- La verifica negativa **non esiste**: dopo un `fallito` la chiave di idempotenza può essere scaduta. Serve una
+  decisione del founder su prova, attesa e ritentativo.
+- Un identificativo di Transfer chiude un solo ordine **o** un solo prelievo (trigger sui due libri, con advisory lock).
+- Un payout `trasferito` fissa `orders.payout_stato`: risolvere una contestazione non lo riporta indietro.
+- `payout_prepara` prende il pagamento con `for share skip locked`: l'evento del fornitore blocca pagamento e poi
+  ordine, il reclamo ha già l'ordine, quindi non deve aspettare. Non cambiarlo in un lock in attesa (deadlock).
+- I rimborsi del vino nascono presso il fornitore e arrivano come evento firmato: il database li registra e conta le
+  doppie uscite, non può impedirle. Runbook: `docs/PAYOUT_ORDINI_RICONCILIAZIONE_RUNBOOK.md`.
+
 ## Decisioni economiche chiuse dalla 7d (vincolanti, PR #22)
 
 La 7d non ha scritto SQL. Ha chiuso decisioni che vincolano ciò che le fasi

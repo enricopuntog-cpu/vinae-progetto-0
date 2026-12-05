@@ -304,19 +304,24 @@ presenza non parte. Il rosso resta finché qualcuno non risolve: un guasto nuovo
 **Non chiamare `payout_prepara` a mano.** La funzione accetta ancora un `fallito`, ma lo porta in `in_corso` e nessun
 esecutore consuma quel reclamo: nessun Transfer parte e l'ordine non è più contestabile.
 
+**WI-EXECUTION-07** (migration `20261211100000`): `payout_riconcilia` registra un Transfer d'ordine esistente e
+verificato (`docs/PAYOUT_ORDINI_RICONCILIAZIONE_RUNBOOK.md`); un incerto non diventa `fallito` per un rifiuto
+successivo; un secondo Transfer non sparisce; il reclamo non parte mentre un evento cambia l'incasso; sono contati
+anche i rimborsi parziali con Transfer e i conflitti (`ordini_payout_in_conflitto`, `payout_in_conflitto` nel job).
+
 **Ancora aperto, prima di accendere i pagamenti:**
 
-1. non esiste una procedura di recupero: serve una riconciliazione verificata presso il fornitore, sul modello di
-   `prelievo_riconcilia`, per gli ordini e per i rimborsi Accessori (compresi quelli rifiutati con certezza); quando e se
-   ritentare un `fallito` è una decisione del founder;
-2. un rimborso del vino può arrivare mentre il Transfer è in volo: ora si conta, non si impedisce;
+1. nessuna verifica **negativa** né recupero di un `fallito`: quale prova basta, dopo quanto e se ritentare è una
+   decisione del founder;
+2. un rimborso del vino eseguito presso il fornitore mentre il Transfer è in volo non si può fermare dal database: si
+   conta. Serve una regola operativa (runbook) o una politica di reversal;
 3. la chiusura di un rimborso Accessori dipende da `charge.refunded` con l'elenco `refunds` nel corpo: da provare con la
    versione dell'API Stripe effettivamente configurata (non verificata);
-4. `payout_registra_esito` non distingue il numero del tentativo; oggi nessun chiamante rigioca una registrazione;
-5. i rimborsi Accessori `inviato` e mai confermati non sono contati.
+4. i rimborsi Accessori ambigui non hanno una porta di recupero e quelli `inviato` e mai confermati non sono contati.
 
-**Ordine di rilascio:** migration prima o insieme alla Edge Function, con i pagamenti spenti. Con la Edge nuova e il
-database vecchio il giro risponde 502.
+**Ordine di rilascio:** le due migration (`20261210100000`, `20261211100000`) prima o insieme alla Edge Function, con i
+pagamenti spenti. Con la Edge nuova e il database vecchio il giro risponde 502; con la Edge vecchia e il database nuovo
+il job non vede i conflitti.
 
 **Fornitore del controllo, verificato il 5/12 su pagine ufficiali.** Healthchecks.io «Hobbyist»: 20 controlli, la FAQ
 ammette il monitoraggio dell'infrastruttura aziendale, avvisi per email, server in Germania, periodo e tolleranza da
