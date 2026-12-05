@@ -37,6 +37,7 @@ jobs:
       # YAML che nessuna suite può eseguire. Assente o diversa da "true", lo
       # script esce prima di leggere i secret e prima di qualsiasi richiesta.
       - name: Invoke payouts-release
+        id: invoca
         env:
           PAYOUTS_SCHEDULER_ENABLED: ${{ vars.PAYOUTS_SCHEDULER_ENABLED }}
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
@@ -45,3 +46,17 @@ jobs:
           PAYOUTS_BATCH_LIMIT: "50"
           PAYOUTS_REQUEST_TIMEOUT_MS: "45000"
         run: node .github/scripts/payouts-release-job.mjs
+
+      # Step di sola attestazione (issue #322): il job verde non dice se la function è stata invocata. Nome e conclusione
+      # di uno step sono metadati leggibili con `actions: read`, senza log né payload. Li legge technical-heartbeat.mjs.
+      - name: "Esito: invocazione saltata"
+        if: steps.invoca.outputs.esito == 'saltata'
+        run: "true"
+
+      - name: "Esito: function invocata, pagamenti spenti"
+        if: steps.invoca.outputs.esito == 'pagamenti_spenti'
+        run: "true"
+
+      - name: "Esito: function invocata, pagamenti accesi"
+        if: steps.invoca.outputs.esito == 'pagamenti_accesi'
+        run: "true"

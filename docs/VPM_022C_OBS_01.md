@@ -220,11 +220,39 @@ controllo può restare rosso a lungo: è lo stato reale della pianificazione, no
 |---|---|---|
 | 1. job non partito | `payout_heartbeat_stale` in corso, `payout_interval_exceeded` dopo | solo quando il monitor gira |
 | 2. job fallito | `payout_job_failed` (l'ultima corsa conclusa) | un rosso seguito da un verde prima del controllo non resta |
-| 3. job verde ma invocazione saltata | **non distinto**: il job esce verde con l'avviso «Payouts scheduler disabilitato» | può accadere solo se il valore visto dal job differisce da quello del monitor, per esempio una variabile dell'environment `production-payouts` (nessuna il 5/12) |
-| 4. function invocata, pagamenti spenti | job verde, riga `enabled=false` nel log del run; atteso, non è un allarme | si legge solo dal log |
+| 3. job verde ma invocazione saltata | `payout_invocation_skipped` (step «Esito: invocazione saltata», vedi sotto) | può accadere solo se il valore visto dal job differisce da quello del monitor, per esempio una variabile dell'environment `production-payouts` (nessuna il 5/12) |
+| 4. function invocata, pagamenti spenti | job verde, step «Esito: function invocata, pagamenti spenti»; riga del monitor `payout=pagamenti_spenti`; atteso, non è un allarme | l'esito è quello dichiarato dalla function, non una prova indipendente dell'interruttore |
 | 5. monitor non eseguito | nulla mentre è fermo; al ritorno restano i buchi dei payout delle ultime 36 ore | la sua assenza non è segnalata da nessuno |
 
 **Non risolto, #322 resta aperta.** La causa è l'avviatore. Servono, con autorizzazione, uno scheduler puntuale per il
 rilascio (o una frequenza dichiarata più bassa) e un controllo di mancata esecuzione su un fornitore diverso da GitHub.
 Nessun cron, soglia, variabile o interruttore è stato modificato e nessuna function è stata invocata.
 
+## Attestazione dell'invocazione (5 dicembre 2026, issue #322)
+
+Il job dei payout dichiara l'esito in un output chiuso (`saltata`, `pagamenti_spenti`, `pagamenti_accesi`) e tre step
+di sola attestazione lo rendono leggibile come **nome e conclusione di uno step**: metadati coperti da `actions: read`,
+senza log, annotazioni, payload o identificativi. Un'invocazione fallita non dichiara nulla: il job è rosso e resta
+`payout_job_failed`.
+
+Il monitor legge l'ultima corsa riuscita di `main` e quelle riuscite nelle ultime 36 ore:
+
+| Codice | Significato | Che cosa fare |
+|---|---|---|
+| `payout_invocation_skipped` | un job verde non ha invocato la function | confrontare `PAYOUTS_SCHEDULER_ENABLED` del repository con le variabili dell'environment `production-payouts` |
+| `payout_invocation_unattested` | l'ultima corsa riuscita non ha alcuno step di esito | atteso fino alla prima corsa pianificata dopo il rilascio; oltre, controllare che gli step del workflow non siano stati rinominati |
+
+Dei cinque stati: pianificazione ferma (`payout_heartbeat_stale`/`payout_interval_exceeded`), job fallito
+(`payout_job_failed`), invocazione saltata, invocazione effettiva (pagamenti spenti o accesi). **Sentinel incompleta e
+worker fermo** restano dell'osservatore del Company Brain (`COMPANY_BRAIN.md` §10.4), spento. **Osservatore fermo** non
+è coperto da nulla: monitor e osservatore girano sullo stesso scheduler che ritarda.
+
+## Mancata esecuzione del monitor: decisione richiesta (non attivata)
+
+Serve un controllo di assenza su un fornitore diverso da GitHub: il monitor chiama un indirizzo a ogni giro e il
+servizio avvisa se il segnale non arriva entro la finestra. Opzione più piccola: Healthchecks.io, piano «Hobbyist»,
+0 USD al mese per 20 controlli (pagina dei prezzi letta il 5/12; uso commerciale e canali di avviso del piano non
+dichiarati in quella pagina: da confermare prima di scegliere). Richiede dal founder: creare l'account, accettare i
+termini, inserire l'indirizzo del controllo come secret GitHub. Il segnale non contiene dati. Non copre il ritardo dei
+payout, che richiede un avviatore puntuale (decisione separata, prima dei pagamenti). Nessun account, servizio o secret
+è stato creato.

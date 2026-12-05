@@ -10,6 +10,7 @@
 // Sono indipendenti per costruzione: scheduler acceso e pagamenti spenti è la
 // combinazione che permette di provare invocazione, autenticazione e sanità in
 // produzione con zero trasferimenti.
+import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const OPERATION_COUNTERS = [
@@ -74,6 +75,13 @@ const validatePayload = (value, expectedBatch) => {
   return value;
 };
 
+// Issue #322: l'esito è un output chiuso che il workflow rende leggibile come conclusione di uno step, quindi come soli
+// metadati. Un'invocazione fallita non ne dichiara nessuno: la dice già il job rosso.
+const dichiaraEsito = (env, esito) => {
+  if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `esito=${esito}
+`);
+};
+
 export const runPayoutsRelease = async ({ env = process.env, fetchImpl = fetch } = {}) => {
   // Confronto esatto, senza `trim` e senza varianti maiuscole: la variabile è
   // assente finché qualcuno non la scrive, e ogni altro valore resta spento.
@@ -83,6 +91,7 @@ export const runPayoutsRelease = async ({ env = process.env, fetchImpl = fetch }
         'PAYOUTS_SCHEDULER_ENABLED non vale "true": nessuna invocazione, nessun payout.',
     );
     console.log("[payouts-release] disabilitato: scheduler non autorizzato");
+    dichiaraEsito(env, "saltata");
     return { stato: "disabilitato" };
   }
 
@@ -168,6 +177,7 @@ export const runPayoutsRelease = async ({ env = process.env, fetchImpl = fetch }
       `auto=${payload.auto_rilasciati} trasferiti=${payload.trasferiti} ` +
       `gia=${payload.gia_trasferiti} bloccati=${payload.bloccati}`,
   );
+  dichiaraEsito(env, payload.payments_enabled ? "pagamenti_accesi" : "pagamenti_spenti");
   return { stato: "eseguito", payload };
 };
 
