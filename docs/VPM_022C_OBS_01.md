@@ -207,3 +207,24 @@ una correzione dimostrata, perché anche l'heartbeat, che non parte al minuto ze
 **Prima di attivare i pagamenti** serve uno scheduler affidabile per il rilascio (decisione del founder): con un giro
 al giorno un rilascio può tardare oltre 24 ore. Con i pagamenti spenti non ci sono fondi in attesa di quel giro.
 La #322 si chiude solo con la risoluzione, non con un singolo controllo verde.
+
+## Intervalli persi dal monitor e che cosa distingue (5 dicembre 2026, issue #322)
+
+**Lacuna corretta.** Il monitor valutava solo l'età dell'ultimo successo nel momento in cui girava. È pianificato dallo
+stesso GitHub che ritarda i payout, quindi un buco oltre soglia aperto e richiuso fra due sue corse non risultava mai:
+dal 6/11 al 4/12 sono otto (da 13,0 a 14,6 ore). Ora `payout_interval_exceeded` segnala ogni intervallo oltre 12 ore
+fra due successi, richiuso nelle ultime 36 ore. La soglia di 12 ore non è cambiata. Con la frequenza osservata il
+controllo può restare rosso a lungo: è lo stato reale della pianificazione, non un nuovo guasto.
+
+| Stato | Che cosa si vede | Limite |
+|---|---|---|
+| 1. job non partito | `payout_heartbeat_stale` in corso, `payout_interval_exceeded` dopo | solo quando il monitor gira |
+| 2. job fallito | `payout_job_failed` (l'ultima corsa conclusa) | un rosso seguito da un verde prima del controllo non resta |
+| 3. job verde ma invocazione saltata | **non distinto**: il job esce verde con l'avviso «Payouts scheduler disabilitato» | può accadere solo se il valore visto dal job differisce da quello del monitor, per esempio una variabile dell'environment `production-payouts` (nessuna il 5/12) |
+| 4. function invocata, pagamenti spenti | job verde, riga `enabled=false` nel log del run; atteso, non è un allarme | si legge solo dal log |
+| 5. monitor non eseguito | nulla mentre è fermo; al ritorno restano i buchi dei payout delle ultime 36 ore | la sua assenza non è segnalata da nessuno |
+
+**Non risolto, #322 resta aperta.** La causa è l'avviatore. Servono, con autorizzazione, uno scheduler puntuale per il
+rilascio (o una frequenza dichiarata più bassa) e un controllo di mancata esecuzione su un fornitore diverso da GitHub.
+Nessun cron, soglia, variabile o interruttore è stato modificato e nessuna function è stata invocata.
+
