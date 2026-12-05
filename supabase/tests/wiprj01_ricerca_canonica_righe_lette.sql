@@ -94,6 +94,11 @@ begin
   select id into v_bersaglio from catalog.wines where lwin7 = '1203000';
   insert into catalog.entity_aliases (wine_id, kind, alias, alias_key, source_id, source_record_id)
     values (v_bersaglio, 'combined_lwin', '1999999', '1999999', v_src, v_rec);
+  -- Un vino confluito nel bersaglio (in più rispetto ai 4.000: non entra nelle corrispondenze di testo).
+  insert into catalog.wines (lwin7, producer_id, name, name_key, origin, status, merged_into, merge_id, source_id,
+                             source_record_id, search_key)
+    values ('1209001', v_prod, 'Qkconfluito', 'qkconfluito', 'promotion', 'merged', v_bersaglio, 1, v_src, v_rec,
+            public.vini_normalizza('Produttore Qk Qkconfluito'));
 end $$;
 
 set local session_replication_role = origin;
@@ -125,6 +130,10 @@ begin
   v := pg_temp.misura('', '', v_uuid::text);
   perform pg_temp.registra('I04', 'identificativo UUID: al massimo 10 righe lette',
     (v ->> 'n')::int = 1 and (v ->> 'vini_letti')::bigint between 1 and 10,
+    'n=' || (v ->> 'n') || ' vini_letti=' || (v ->> 'vini_letti'));
+  v := pg_temp.misura('', '', (select id::text from catalog.wines where lwin7 = '1209001'));
+  perform pg_temp.registra('I06', 'UUID di un vino confluito: restituisce il conservato, al massimo 10 righe lette',
+    (v ->> 'n')::int = 1 and v -> 'righe' -> 0 ->> 'vino_id' = v_uuid::text and (v ->> 'vini_letti')::bigint between 1 and 10,
     'n=' || (v ->> 'n') || ' vini_letti=' || (v ->> 'vini_letti'));
   v := pg_temp.misura('', '', '1888888');
   perform pg_temp.registra('I05', 'identificativo inesistente: nessuna riga e nessuna lettura di massa',
