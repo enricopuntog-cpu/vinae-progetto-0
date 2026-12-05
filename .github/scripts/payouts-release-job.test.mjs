@@ -449,7 +449,8 @@ test("nessun segnale di presenza se il giro fallisce, trova lavoro non sano o lo
     const { chiamate, fetchImpl } = conPresenza(rispostaFunzione);
     const env = { ...ENV, VINEA_PRESENZA_URL: URL_PRESENZA };
     await assert.rejects(conLogCatturati({ env, fetchImpl }));
-    assert.equal(chiamate.includes(URL_PRESENZA), false);
+    // Confronto per uguaglianza su ogni chiamata: nessuna è andata all'indirizzo del segnale.
+    assert.equal(chiamate.filter((url) => url === URL_PRESENZA).length, 0);
   }
   const spento = conPresenza(vietaFetch);
   await conLogCatturati({
