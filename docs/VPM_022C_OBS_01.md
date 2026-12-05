@@ -323,8 +323,8 @@ Dopo la revisione (`20261211110000`): un payout già tentato non rientra in coda
 5. un ordine già tentato e rientrato in attesa, o respinta la contestazione dopo il Transfer, non ha una porta che lo
    chiuda: resta contato.
 
-**Ordine di rilascio:** le tre migration (`20261210100000`, `20261211100000`, `20261211110000`) prima o insieme alla
-Edge Function, con i pagamenti spenti. Con la Edge nuova e il database vecchio il giro risponde 502; con la Edge vecchia e il database nuovo
+**Ordine di rilascio:** le quattro migration (`20261210100000`, `20261211100000`, `20261211110000`, `20261211120000`)
+prima o insieme alla Edge Function, con i pagamenti spenti. Con la Edge nuova e il database vecchio il giro risponde 502; con la Edge vecchia e il database nuovo
 il job non vede i conflitti.
 
 **Fornitore del controllo, verificato il 5/12 su pagine ufficiali.** Healthchecks.io «Hobbyist»: 20 controlli, la FAQ

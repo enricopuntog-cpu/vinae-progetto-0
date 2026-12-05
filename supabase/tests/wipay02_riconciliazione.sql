@@ -301,6 +301,38 @@ begin
 end;
 $$;
 
+-- D-bis. Un "secondo Transfer" che può essere di un'altra uscita ancora aperta (stessa destinazione e importo: un
+-- ordine scambiato) non si registra: bloccherebbe per sempre l'uscita vera.
+do $$
+declare a_ordine uuid; b_ordine uuid; r text; r_b text; p record; v_wd uuid := 'd7000000-0000-4000-d000-000000000003';
+begin
+  a_ordine := pg_temp.reclama(15, 'incerto');
+  perform pg_temp.riconcilia(a_ordine, 'tr_wipay02_15');
+  b_ordine := pg_temp.reclama(16, 'incerto');
+  set local session_replication_role = replica;
+  update public.payouts set destination_account_id = 'acct_wipay02_15' where order_id = b_ordine;
+  set local session_replication_role = origin;
+  r := pg_temp.riconcilia(a_ordine, 'tr_wipay02_16');
+  select * into p from public.payouts where order_id = a_ordine;
+  r_b := pg_temp.riconcilia(b_ordine, 'tr_wipay02_16');
+  insert into casi values (32, 'wipay02-32', 'con un altro ordine aperto verso la stessa destinazione e importo il secondo Transfer è rifiutato',
+    r = 'errore:P0001' and cardinality(p.transfer_in_conflitto) = 0 and r_b = 'transferred', r || ' poi ' || r_b);
+
+  -- Lo stesso con un prelievo ancora da chiarire.
+  set local session_replication_role = replica;
+  insert into public.balance_reservations (id, owner_id, amount_cents, scopo, idempotency_key)
+  values (v_wd, 'd7000000-0000-4000-9000-000000000015', 4500, 'prelievo', 'wipay02-riserva-3');
+  insert into public.balance_withdrawals (id, owner_id, amount_cents, stato, reservation_id, provider,
+    destination_account_id, idempotency_key)
+  values (v_wd, 'd7000000-0000-4000-9000-000000000015', 4500, 'in_corso', v_wd, 'stripe', 'acct_wipay02_15',
+    'wipay02-prelievo-3');
+  set local session_replication_role = origin;
+  r := pg_temp.riconcilia(a_ordine, 'tr_wipay02_15b');
+  insert into casi values (33, 'wipay02-33', 'e così con un prelievo aperto verso la stessa destinazione e importo',
+    r = 'errore:P0001', r);
+end;
+$$;
+
 -- E. Rimborso mentre il Transfer è in corso o incerto.
 do $$
 declare o uuid; fermi int; doppie int; r text; a jsonb;

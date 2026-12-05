@@ -81,8 +81,8 @@ Scrivi ciò che **leggi sul Transfer**, non ciò che copi dalla riga del payout:
 | `transferred` | payout e ordine `trasferito`; un solo evento. Non parte alcun Transfer nuovo |
 | `transferred_conflict` | registrato, **ma** l'ordine è contestato, rimborsato, già nel saldo o un evento sta cambiando l'incasso: gestisci il conflitto |
 | `duplicate` | già registrato con lo stesso identificativo; non scrive nulla |
-| `conflict` | l'ordine aveva già un **altro** Transfer: il secondo è registrato in `transfer_in_conflitto` e il job resta rosso. Controlla l'identificativo prima di inviarlo: non esiste una porta che lo cancelli |
-| errore | prova incoerente (ordine, importo, valuta, destinazione, provider, formato), Transfer già associato a un altro ordine o prelievo, o nessun tentativo |
+| `conflict` | l'ordine aveva già un **altro** Transfer: il secondo è registrato in `transfer_in_conflitto` e il job resta rosso. Controlla l'identificativo **e l'ordine** prima di inviarlo: non esiste una porta che lo cancelli |
+| errore | prova incoerente (ordine, importo, valuta, destinazione, provider, formato), Transfer già associato a un altro ordine o prelievo, nessun tentativo, o secondo Transfer mentre un'altra uscita aperta (payout o prelievo) ha stessa destinazione e importo: chiudi prima quella |
 
 La riconciliazione non tocca contestazione, motivo, stato dell'ordine o rimborsi.
 
