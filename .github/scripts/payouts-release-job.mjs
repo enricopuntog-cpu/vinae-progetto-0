@@ -184,14 +184,13 @@ export const runPayoutsRelease = async ({ env = process.env, fetchImpl = fetch }
   if (payload.rimborsi_accessori_falliti > 0) {
     throw new Error(`Rimborsi Accessori falliti: ${payload.rimborsi_accessori_falliti}`);
   }
-  for (const [campo, messaggio] of IRRISOLTI) {
-    if ((payload[campo] ?? 0) > 0) throw new Error(`${messaggio}: ${payload[campo]}`);
-  }
+  // Tutti insieme: un conteggio senza porta di chiusura resta per sempre e non deve nascondere quelli successivi.
+  const aperti = IRRISOLTI.filter(([campo]) => (payload[campo] ?? 0) > 0)
+    .map(([campo, messaggio]) => `${messaggio}: ${payload[campo]}`);
   if (payload.trattenuti_scaduti_oltre_24h > 0) {
-    throw new Error(
-      `Sanita scheduler fallita: ${payload.trattenuti_scaduti_oltre_24h} ordini trattenuti oltre 24h`,
-    );
+    aperti.push(`Sanita scheduler fallita: ${payload.trattenuti_scaduti_oltre_24h} ordini trattenuti oltre 24h`);
   }
+  if (aperti.length > 0) throw new Error(aperti.join("; "));
 
   console.log(
     `[payouts-release] ok enabled=${payload.payments_enabled} batch=${payload.batch_limit} ` +

@@ -21,7 +21,7 @@ COMPRATORE='d7c00000-0000-4000-a000-000000000001'
 VENDITORE='d7c00000-0000-4000-9000-000000000001'
 PRELIEVO='d7c00000-0000-4000-d000-000000000001'
 ordine() { echo "d7c00000-0000-4000-8000-00000000000$1"; }
-ORDINI="'$(ordine 1)','$(ordine 2)','$(ordine 3)','$(ordine 4)'"
+ORDINI="'$(ordine 1)','$(ordine 2)','$(ordine 3)','$(ordine 4)','$(ordine 5)'"
 OUT="$(mktemp -d)"
 conta_residui="select (select count(*) from public.orders where id in (${ORDINI})) + (select count(*) from public.payouts where order_id in (${ORDINI})) + (select count(*) from public.profiles where id in ('${COMPRATORE}', '${VENDITORE}')) + (select count(*) from public.balance_withdrawals where id = '${PRELIEVO}') + (select count(*) from public.payment_provider_events where event_id like 'evt_wipay02c%')"
 [ "$(sql "$conta_residui")" = "0" ] || die "fixture wipay02 gia presenti: prova rifiutata." 2
@@ -64,7 +64,7 @@ insert into public.balance_withdrawals (id, owner_id, amount_cents, stato, reser
   destination_account_id, idempotency_key)
 values ('${PRELIEVO}', '${VENDITORE}', 4500, 'in_corso', '${PRELIEVO}', 'stripe', 'acct_wipay02c', 'wipay02c-prelievo');
 SQL
-  for n in 1 2 3 4; do
+  for n in 1 2 3 4 5; do
     cat <<SQL
 insert into public.bottle_units (id, wine_id, formato, owner_id)
 values ('d7c00000-0000-4000-b000-00000000000${n}', gen_random_uuid(), '0,75 L', '${VENDITORE}');
@@ -164,6 +164,21 @@ wait || true
 verifica "il prelievo sovrapposto non prende il Transfer dell'ordine" "$prelievo" "rifiutato"
 verifica "il Transfer risulta attribuito una volta sola" \
   "$(sql "select (select count(*) from public.payouts where provider_transfer_id = 'tr_wipay02c_4') + (select count(*) from public.balance_withdrawals where provider_transfer_id = 'tr_wipay02c_4')")" "1"
+
+# 5. Riconciliazione mentre un evento di rimborso ha già la riga di pagamento: non aspetta e non dice "pulito".
+sql "$(reclama 5)" >/dev/null
+"${PSQL[@]}" -At >"$OUT/a" 2>&1 <<SQL &
+begin;
+select 'pagamento' from public.payments where order_id = '$(ordine 5)' for update;
+select pg_sleep(3);
+select 'ordine' from public.orders where id = '$(ordine 5)' for update;
+commit;
+SQL
+sleep 1
+sql "$(riconcilia 5 tr_wipay02c_5)" >"$OUT/b" 2>&1 || true
+wait || true
+verifica "con l'incasso in aggiornamento la riconciliazione segnala il conflitto" "$(cat "$OUT/b")" "transferred_conflict"
+verifica "e l'evento arriva fino all'ordine senza deadlock" "$(grep -c '^ordine$' "$OUT/a" || true)" "1"
 
 echo "wipay02 concorrenza: ${passati}/${totale}"
 [ "$passati" = "$totale" ] || die "wipay02 concorrenza: ${passati}/${totale}"

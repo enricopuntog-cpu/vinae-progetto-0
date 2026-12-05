@@ -20,8 +20,11 @@ begin
   insert into public.profiles (id, username) values (v_venditore, 'wipay02_v' || p_n);
   insert into public.profiles (id, username)
   values ('d7000000-0000-4000-a000-000000000001', 'wipay02_compratore') on conflict (id) do nothing;
+  -- Un vino vero: completare l'ordine risolvendo una contestazione registra un'osservazione di prezzo.
+  insert into public.wines (id, slug, produttore, nome, annata, regione, tipo)
+  values (v_unita, 'wipay02-vino-' || p_n, 'Prova', 'wipay02-' || p_n, 2020, 'Prova', 'Rosso');
   insert into public.bottle_units (id, wine_id, formato, owner_id)
-  values (v_unita, gen_random_uuid(), '0,75 L', v_venditore);
+  values (v_unita, v_unita, '0,75 L', v_venditore);
   insert into public.listings (id, seller_id, bottle_unit_id, slug, prezzo_cents)
   values (v_annuncio, v_venditore, v_unita, 'wipay02-' || p_n, 4500);
   insert into public.orders (id, listing_id, buyer_id, seller_id, seller_bottle_unit_id, stato, payout_stato,
@@ -129,8 +132,17 @@ begin
     payload is not null and payload::text !~ '(tr_|acct_|verificato)', coalesce(payload::text, 'assente'));
   insert into casi values (5, 'wipay02-5', 'un successo tardivo con lo stesso identificativo è un duplicato',
     pg_temp.registra(o, true, 'tr_wipay02_1') = 'duplicate', '');
-  insert into casi values (6, 'wipay02-6', 'un secondo identificativo dall''operatore è rifiutato',
-    pg_temp.riconcilia(o, 'tr_wipay02_1b') = 'errore:P0001', '');
+  r := pg_temp.riconcilia(o, 'tr_wipay02_1b');
+  r2 := pg_temp.riconcilia(o, 'tr_wipay02_1b');
+  select * into p from public.payouts where order_id = o;
+  insert into casi values (6, 'wipay02-6', 'un secondo Transfer trovato dall''operatore si registra come conflitto, una volta',
+    r = 'conflict' and r2 = 'conflict' and p.provider_transfer_id = 'tr_wipay02_1'
+      and to_jsonb(p)->'transfer_in_conflitto' = '["tr_wipay02_1b"]'::jsonb,
+    r || ',' || r2 || ' ' || coalesce((to_jsonb(p)->'transfer_in_conflitto')::text, 'assente'));
+  o := pg_temp.reclama(12, 'incerto');
+  r := pg_temp.riconcilia(o, 'tr_wipay02_1b');
+  insert into casi values (27, 'wipay02-27', 'anche un Transfer in conflitto non si attribuisce a un altro ordine',
+    r = 'errore:P0001' and pg_temp.stati(o) = 'in_corso/in_corso', r);
 end;
 $$;
 
@@ -214,6 +226,46 @@ begin
   insert into casi values (15, 'wipay02-15', 'respinta la contestazione, il payout resta trasferito e fuori coda',
     pg_temp.stati(o) = 'trasferito/trasferito' and not exists (select 1 from public.payout_coda(500) q(id) where q.id = o),
     pg_temp.stati(o));
+  insert into casi values (28, 'wipay02-28', 'respinta la contestazione l''ordine non è completato: il conflitto resta contato',
+    pg_temp.sanita('ordini_payout_in_conflitto') = conflitti + 1
+      and (select stato <> 'completato' from public.orders where id = o),
+    coalesce(pg_temp.sanita('ordini_payout_in_conflitto')::text, 'campo assente'));
+end;
+$$;
+
+-- C-bis. Un rifiuto provato non torna in coda passando da una contestazione; risolta a favore del venditore.
+do $$
+declare o uuid; o2 uuid; a jsonb; falliti int; conflitti int; r text;
+begin
+  falliti := pg_temp.sanita('ordini_payout_falliti');
+  o := pg_temp.reclama(13, 'rifiutato');
+  perform pg_temp.contesta(o);
+  set local session_replication_role = replica;
+  insert into public.disputes (order_id, aperta_da, motivo, descrizione, venditore_scadenza_at)
+  values (o, 'd7000000-0000-4000-a000-000000000001', 'prova', 'prova sintetica', now() + interval '3 days');
+  set local session_replication_role = origin;
+  perform public.ordine_contestazione_risolvi(o, 'risolta', 'prova sintetica');
+  a := public.payout_prepara(o);
+  insert into casi values (29, 'wipay02-29', 'dopo contestazione risolta un payout già tentato non si riprende né si riaccoda',
+    a->>'esito' = 'bloccato' and a->>'motivo' = 'tentativo_precedente'
+      and not exists (select 1 from public.payout_coda(500) q(id) where q.id = o),
+    a::text || ' ' || pg_temp.stati(o));
+  insert into casi values (30, 'wipay02-30', 'e resta contato: nessun fondo fermo in silenzio',
+    pg_temp.sanita('ordini_payout_falliti') = falliti + 1, pg_temp.sanita('ordini_payout_falliti')::text);
+
+  -- Contestazione risolta dopo la riconciliazione: l'ordine è completato e il conflitto esce dal conteggio.
+  o2 := pg_temp.reclama(14, 'rifiutato');
+  perform pg_temp.contesta(o2);
+  conflitti := pg_temp.sanita('ordini_payout_in_conflitto');
+  r := pg_temp.riconcilia(o2, 'tr_wipay02_14');
+  set local session_replication_role = replica;
+  insert into public.disputes (order_id, aperta_da, motivo, descrizione, venditore_scadenza_at)
+  values (o2, 'd7000000-0000-4000-a000-000000000001', 'prova', 'prova sintetica', now() + interval '3 days');
+  set local session_replication_role = origin;
+  perform public.ordine_contestazione_risolvi(o2, 'risolta', 'prova sintetica');
+  insert into casi values (31, 'wipay02-31', 'risolta la contestazione di un Transfer riconciliato, il conflitto si chiude',
+    r = 'transferred_conflict' and pg_temp.sanita('ordini_payout_in_conflitto') = conflitti
+      and pg_temp.stati(o2) = 'trasferito/trasferito', r || ' ' || pg_temp.stati(o2));
 end;
 $$;
 

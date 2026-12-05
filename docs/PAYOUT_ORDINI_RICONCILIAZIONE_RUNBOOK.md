@@ -11,11 +11,14 @@ sono zero.
 
 | `orders.payout_stato` | Significato | Ripreso da un job | Contestabile |
 | --- | --- | --- | --- |
-| `in_attesa` | rilascio deciso, nessun tentativo | sì | sì |
+| `in_attesa` | rilascio deciso | sì, **solo** se non c'è mai stato un tentativo | sì |
 | `in_corso` | reclamato; **o** esito incerto | **no** | no |
 | `fallito` | rifiuto **provato** dal fornitore | no | sì |
 | `trasferito` | Transfer esistente | no | no |
 | `bloccato` | contestazione o rimborso | no | — |
+
+Un ordine già tentato che rientra in `in_attesa` o `trattenuto` (contestazione risolta o respinta dopo un rifiuto) **non
+rientra in coda** e `payout_prepara` risponde `tentativo_precedente`: nessun secondo Transfer parte da solo.
 
 ## Come ti accorgi
 
@@ -24,10 +27,12 @@ Il job dei payout fallisce a ogni giro, anche a pagamenti spenti, finché uno di
 
 | Messaggio del job | Conteggio | Che cosa fare |
 | --- | --- | --- |
-| Payout di ordini falliti da risolvere | `ordini_payout_falliti` | decisione del founder: nessun ritentativo automatico |
+| Payout di ordini falliti da risolvere | `ordini_payout_falliti` | rifiutati, o già tentati e rientrati in attesa: decisione del founder, nessun ritentativo automatico |
 | Payout di ordini fermi in corso o incerti | `ordini_payout_fermi` | verifica presso il fornitore, poi riconcilia |
 | Ordini rimborsati con Transfer riuscito | `ordini_rimborsati_con_transfer` | denaro uscito due volte: escala |
 | Payout di ordini in conflitto da verificare | `ordini_payout_in_conflitto` | vedi «Conflitti» |
+
+Il messaggio del job elenca tutti i conteggi aperti, separati da `;`.
 
 ## Elenco degli irrisolti (sola lettura)
 
@@ -39,9 +44,10 @@ from public.orders o
 join public.payouts p on p.order_id = o.id
 left join public.payments y on y.order_id = o.id
 where o.payout_stato in ('in_corso', 'fallito')
+   or (o.payout_stato in ('in_attesa', 'trattenuto') and o.balance_released_at is null)
    or cardinality(p.transfer_in_conflitto) > 0
-   or (o.payout_stato = 'trasferito' and (o.stato = 'rimborsato' or o.contestato_at is not null
-       or y.amount_refunded_cents > 0))
+   or (o.payout_stato = 'trasferito' and (o.stato <> 'completato' or o.contestato_at is not null
+       or o.balance_released_at is not null or y.amount_refunded_cents > 0))
 order by p.updated_at;
 ```
 
@@ -49,7 +55,8 @@ order by p.updated_at;
 
 1. Dashboard Stripe → **Transfers**, filtra per la destinazione del payout e per data.
 2. Cerca il Transfer con **metadata `order_id` uguale all'id dell'ordine**. Controlla importo, valuta e destinazione.
-3. Se compaiono **due** Transfer per lo stesso ordine: **fermati**, non riconciliare, escala.
+3. Se compaiono **due** Transfer per lo stesso ordine: è denaro uscito due volte. Registrali entrambi (la seconda
+   chiamata risponde `conflict`) ed escala: nessuna porta li recupera.
 
 > **NON VERIFICATO in Stripe Test Mode.** Il comportamento di Stripe descritto qui viene dalla documentazione e non è
 > mai stato provato contro il fornitore.
@@ -72,9 +79,10 @@ Scrivi ciò che **leggi sul Transfer**, non ciò che copi dalla riga del payout:
 | Esito | Significato |
 | --- | --- |
 | `transferred` | payout e ordine `trasferito`; un solo evento. Non parte alcun Transfer nuovo |
-| `transferred_conflict` | registrato, **ma** l'ordine è contestato, rimborsato o già nel saldo: gestisci il conflitto |
+| `transferred_conflict` | registrato, **ma** l'ordine è contestato, rimborsato, già nel saldo o un evento sta cambiando l'incasso: gestisci il conflitto |
 | `duplicate` | già registrato con lo stesso identificativo; non scrive nulla |
-| errore | prova incoerente (ordine, importo, valuta, destinazione, provider, formato), Transfer già associato a un altro ordine o prelievo, nessun tentativo, o ordine già trasferito con un **altro** identificativo (in questo caso fermati e indaga) |
+| `conflict` | l'ordine aveva già un **altro** Transfer: il secondo è registrato in `transfer_in_conflitto` e il job resta rosso. Controlla l'identificativo prima di inviarlo: non esiste una porta che lo cancelli |
+| errore | prova incoerente (ordine, importo, valuta, destinazione, provider, formato), Transfer già associato a un altro ordine o prelievo, o nessun tentativo |
 
 La riconciliazione non tocca contestazione, motivo, stato dell'ordine o rimborsi.
 
@@ -114,12 +122,14 @@ suo evento arrivi, non si può fermare dal database.
 `ordini_payout_in_conflitto` conta:
 
 - un Transfer registrato su un ordine **contestato**: la contestazione va decisa. Il conflitto esce dal conteggio solo
-  quando `contestato_at` viene azzerato (`moderazione_contestazione_risolvi` con `risolta` o `respinta`): l'ordine resta
-  `trasferito` e non rientra in coda. La sola decisione registrata con `moderazione_contestazione_decidi` non scrive
-  sull'ordine, quindi il conteggio resta;
+  con `moderazione_contestazione_risolvi` e esito `risolta` (ordine `completato`). Con `respinta` l'ordine torna
+  `consegnato` ma il denaro è già uscito: non può più completarsi da solo e resta contato. La sola decisione registrata
+  con `moderazione_contestazione_decidi` non scrive sull'ordine, quindi il conteggio resta. In ogni caso l'ordine resta
+  `trasferito` e non rientra in coda;
+- un Transfer su un ordine non `completato` né `rimborsato`: stato incoerente, escala;
 - un Transfer su un ordine già accreditato nel saldo Vinea: escala;
-- un **secondo** Transfer riferito dall'esecutore (`payouts.transfer_in_conflitto`): denaro uscito due volte. Non
-  esiste una porta che lo archivi: il job resta rosso finché non si decide come recuperare.
+- un **secondo** Transfer, riferito dall'esecutore o dall'operatore (`payouts.transfer_in_conflitto`): denaro uscito
+  due volte. Non esiste una porta che lo archivi: il job resta rosso finché non si decide come recuperare.
 
 ## Che cosa NON fare
 

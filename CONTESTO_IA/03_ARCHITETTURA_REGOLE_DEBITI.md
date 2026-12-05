@@ -2028,6 +2028,8 @@ esce verso l'utente. Migrazione `20260918102406_step_up_auth_prelievi.sql`.
   decisione del founder su prova, attesa e ritentativo.
 - Un identificativo di Transfer chiude un solo ordine **o** un solo prelievo (trigger sui due libri, con advisory lock).
 - Un payout `trasferito` fissa `orders.payout_stato`: risolvere una contestazione non lo riporta indietro.
+- Le righe `payouts` nascono solo da un reclamo: una riga su un ordine rientrato in `in_attesa` è un secondo tentativo e
+  `payout_prepara` lo rifiuta (`tentativo_precedente`). Non riaprirlo senza una procedura di recupero approvata.
 - `payout_prepara` prende il pagamento con `for share skip locked`: l'evento del fornitore blocca pagamento e poi
   ordine, il reclamo ha già l'ordine, quindi non deve aspettare. Non cambiarlo in un lock in attesa (deadlock).
 - I rimborsi del vino nascono presso il fornitore e arrivano come evento firmato: il database li registra e conta le

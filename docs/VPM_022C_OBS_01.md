@@ -308,6 +308,8 @@ esecutore consuma quel reclamo: nessun Transfer parte e l'ordine non è più con
 verificato (`docs/PAYOUT_ORDINI_RICONCILIAZIONE_RUNBOOK.md`); un incerto non diventa `fallito` per un rifiuto
 successivo; un secondo Transfer non sparisce; il reclamo non parte mentre un evento cambia l'incasso; sono contati
 anche i rimborsi parziali con Transfer e i conflitti (`ordini_payout_in_conflitto`, `payout_in_conflitto` nel job).
+Dopo la revisione (`20261211110000`): un payout già tentato non rientra in coda passando da una contestazione
+(`tentativo_precedente`), l'operatore può registrare un secondo Transfer, e il job elenca tutti i conteggi aperti.
 
 **Ancora aperto, prima di accendere i pagamenti:**
 
@@ -317,10 +319,12 @@ anche i rimborsi parziali con Transfer e i conflitti (`ordini_payout_in_conflitt
    conta. Serve una regola operativa (runbook) o una politica di reversal;
 3. la chiusura di un rimborso Accessori dipende da `charge.refunded` con l'elenco `refunds` nel corpo: da provare con la
    versione dell'API Stripe effettivamente configurata (non verificata);
-4. i rimborsi Accessori ambigui non hanno una porta di recupero e quelli `inviato` e mai confermati non sono contati.
+4. i rimborsi Accessori ambigui non hanno una porta di recupero e quelli `inviato` e mai confermati non sono contati;
+5. un ordine già tentato e rientrato in attesa, o respinta la contestazione dopo il Transfer, non ha una porta che lo
+   chiuda: resta contato.
 
-**Ordine di rilascio:** le due migration (`20261210100000`, `20261211100000`) prima o insieme alla Edge Function, con i
-pagamenti spenti. Con la Edge nuova e il database vecchio il giro risponde 502; con la Edge vecchia e il database nuovo
+**Ordine di rilascio:** le tre migration (`20261210100000`, `20261211100000`, `20261211110000`) prima o insieme alla
+Edge Function, con i pagamenti spenti. Con la Edge nuova e il database vecchio il giro risponde 502; con la Edge vecchia e il database nuovo
 il job non vede i conflitti.
 
 **Fornitore del controllo, verificato il 5/12 su pagine ufficiali.** Healthchecks.io «Hobbyist»: 20 controlli, la FAQ

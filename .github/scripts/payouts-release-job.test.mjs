@@ -499,3 +499,15 @@ for (const [campo, messaggio] of IRRISOLTI) {
     );
   });
 }
+
+// Un conflitto senza porta di chiusura resta per sempre: non deve nascondere ciò che arriva dopo.
+test("più conteggi irrisolti compaiono tutti nello stesso errore", async () => {
+  const fetchImpl = async () =>
+    Response.json(payload({ payout_rimborsati_con_transfer: 1, payout_in_conflitto: 2, trattenuti_scaduti_oltre_24h: 3 }));
+  await assert.rejects(conLogCatturati({ env: ENV, fetchImpl }), (errore) => {
+    assert.match(errore.message, /Ordini rimborsati con Transfer riuscito: 1/);
+    assert.match(errore.message, /Payout di ordini in conflitto da verificare: 2/);
+    assert.match(errore.message, /3 ordini trattenuti oltre 24h/);
+    return true;
+  });
+});
