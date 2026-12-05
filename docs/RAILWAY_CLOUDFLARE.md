@@ -10,6 +10,18 @@ Stato al 30 novembre 2026. **La migrazione non è conclusa: il dominio è ancora
 Questa sezione **supera** le affermazioni di stato datate 30/11 più sotto e quelle del 3/12 che sostituisce;
 procedura e motivi restano validi.
 
+**Aggiornamento del 5/12 (WI-EXECUTION-03), supera le due voci su Railway e sull'informativa qui sotto:**
+
+- `vinea-web` è fissato su `b1464aa5fde674623d7d4a2c756c4d2c6d4cdbe7` (deploy `d166bf42`, SUCCESS il 5/12 03:32 UTC).
+  Ritorno: deploy `6e584bf6` (`8bb55b5`). Aggiornato col connettore, ripetendo il collegamento della sorgente con il
+  nuovo `commitSha`; Root Directory, healthcheck, limiti e regione invariati; nessun dominio né TCP proxy.
+- `/legale` nomina Railway e Cloudflare (resta bozza): la condizione 1 del cutover è soddisfatta.
+- La sonda sull'upload va fatta **come un browser**: con `Origin` del sito **e** `Sec-Fetch-Site: same-origin`,
+  parametri validi e nessuna sessione risponde 401; da un'origine estranea 403. Senza `Sec-Fetch-Site` il confronto è
+  con `AUTH_REDIRECT_ORIGIN` (l'apice) e risponde 403: non è un guasto.
+- La callback senza codice rimanda all'apice, come previsto fino al cutover.
+- Condizione 2 (upload pubblico riuscito) **ancora aperta**.
+
 **Verificato il 4/12, in sola lettura o con richieste anonime:**
 
 - Railway: invariato. `vinea-web` serve `057944a` (deploy `90caed92` del 3/12); i merge `967ebf7` e `ac88064` **non**

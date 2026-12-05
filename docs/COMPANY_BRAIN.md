@@ -147,7 +147,7 @@ propria mancata esecuzione: serve ancora un controllo esterno di assenza (§10.4
 |---|---|
 | Risorsa | un servizio Railway nel progetto esistente, con le impostazioni qui sopra, e un login d'agente |
 | Primo worker | **Data Quality**: conteggi e riferimenti, nessun dato personale, nessuna scrittura sui domini; utile dopo il popolamento. Prima prova con `--max 1` (§8.4), senza `pg_cron` |
-| Costo | Hobby: 5 $ al mese con 5 $ di consumo inclusi, oltre si paga il consumo ([prezzi](https://docs.railway.com/pricing)); il consumo attuale del progetto non è stato letto, quindi l'extra non è stimato |
+| Costo | Hobby: 5 $ al mese con 5 $ di consumo inclusi ([prezzi](https://docs.railway.com/pricing)). Metriche lette il 5/12 su 48 ore: `vinea-web` 0,07 GB e 0,0003 vCPU medi, `vinea-tunnel` 0,03 GB e 0,005 vCPU, cioè circa 1,1 $ al mese a listino. **Stima, non fattura:** con limiti 0,5 vCPU e 512 MB, un giro ogni 15 minuti lungo al più 60 secondi (ipotesi) aggiunge al massimo circa 1 $ al mese, dentro il credito incluso. La pagina Usage non è stata letta |
 | Isolamento | utente non root, immagine con i soli moduli del worker, login minimo, limiti di CPU e memoria; **mancano** file system in sola lettura, `cap-drop`, `no-new-privileges`, `pids-limit` |
 | Spegnimento | §8.6 «Agente»: `brain.disable_agent`, `alter role <login> nologin`, rimozione di variabile e cron |
 
