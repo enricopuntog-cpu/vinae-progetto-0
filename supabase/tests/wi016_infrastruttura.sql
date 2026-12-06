@@ -257,7 +257,7 @@ select pg_temp.rec(14, 'superficie: nessun privilegio client sulle intenzioni e 
   not has_table_privilege('authenticated', 'catalog.contribution_intents', 'SELECT')
   and not has_table_privilege('service_role', 'catalog.contribution_intents', 'SELECT')
   and not has_function_privilege('authenticated', 'catalog.contribution_consent(uuid, text, jsonb, uuid, text)', 'EXECUTE')
-  and not has_function_privilege('anon', 'public.cellar_bottiglie_aggiungi(text, text, integer, text, text, text, integer, text, public.bottle_unit_visibilita, text[], integer, timestamptz, text, text)', 'EXECUTE')
+  and not has_function_privilege('anon', 'public.cellar_bottiglie_aggiungi(text, text, integer, text, text, text, integer, text, public.bottle_unit_visibilita, text[], integer, timestamptz, text, text, text, text)', 'EXECUTE')
   and (select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace
         and p.proname in ('cellar_bottiglie_aggiungi', 'cellar_bottiglia_aggiungi', 'scorte_partner_aggiungi')) = 3
   and pg_temp.utente($q$select public.scorte_partner_aggiungi('P', 'N', 2019, 'Piemonte', 'Rosso', '0,75 L', 1, 'wi016-partner-0001', '{}'::text[], 'partner')::text$q$, 'b') = 'P0001');
