@@ -431,7 +431,7 @@ begin
     'U+2060, U+FEFF e il trattino morbido nella dichiarazione sono rifiutati',
     w like 'P0001|%caratteri non ammessi%' and v like 'P0001|%caratteri non ammessi%' and v2 like 'P0001|%caratteri non ammessi%',
     format('%s ## %s ## %s', left(w, 50), left(v, 50), left(v2, 50)));
-end $;
+end $$;
 
 select id, descrizione, passed, detail from esiti_12zzza order by id;
 

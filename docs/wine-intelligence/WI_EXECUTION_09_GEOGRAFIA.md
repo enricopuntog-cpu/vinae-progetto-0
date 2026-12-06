@@ -123,8 +123,8 @@ lo staging LWIN non è esposto (nessun grant, nessuna vista). Il gate DB include
 
 ## Decisioni residue
 
-1. Completare in seguito la provenienza **canonica** di una scheda utente (oggi si dichiara solo come nota personale): serve
-   una porta che riempia solo i campi NULL, solo per il creatore, con la stessa risoluzione. Non costruita.
+1. Correggere la provenienza **canonica** di una scheda utente già completa (oggi la completa solo chi arriva quando manca, da NULL a valore): serve una porta di
+   correzione per il creatore, con la stessa risoluzione. Non costruita.
 2. Selettore di paese nel flusso Partner (oggi `elenco()` storico, e le porte Partner non accettano ancora `p_paese`: la Mosella
    resterebbe ambigua) e nel filtro di Esplora (oggi per nome).
 3. Una bottiglia già in Cantina senza paese o regione non è precontrollata all'ingresso del wizard di vendita: il blocco arriva dalla guardia
