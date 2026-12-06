@@ -80,6 +80,26 @@ begin
   end;
 end $f$;
 
+-- Come `val`, ma per istruzioni che non restituiscono righe (scritture): '' se riesce, altrimenti
+-- `SQLSTATE|messaggio`.
+create function pg_temp.scrivi(p_uid uuid, p_role text, p_sql text)
+returns text
+language plpgsql as $f$
+begin
+  begin
+    perform set_config('request.jwt.claim.sub', coalesce(p_uid::text, ''), true);
+    perform set_config('request.jwt.claims',
+      jsonb_strip_nulls(jsonb_build_object('sub', p_uid, 'role', p_role))::text, true);
+    execute format('set local role %I', p_role);
+    execute p_sql;
+    execute 'reset role';
+    return '';
+  exception when others then
+    execute 'reset role';
+    return sqlstate || '|' || sqlerrm;
+  end;
+end $f$;
+
 -- Una bottiglia in Cantina dalla porta pubblica, con i parametri geografici.
 create function pg_temp.aggiungi(
   p_uid uuid, p_produttore text, p_nome text, p_annata integer,
@@ -261,9 +281,9 @@ begin
     v like 'P0001|%', left(v, 100));
 
   -- 24. Il database non permette una scheda con regione e senza paese, ne una coppia incoerente, ne una scheda staff senza regione.
-  v  := pg_temp.val(null, 'postgres', $q$insert into public.wines (slug, produttore, nome, annata, paese, regione, tipo) values ('geo09-inc-1', 'P', 'V', 2020, 'FR', 'Toscana', 'Rosso')$q$);
-  v2 := pg_temp.val(null, 'postgres', $q$insert into public.wines (slug, produttore, nome, annata, tipo) values ('geo09-staff-1', 'P', 'V2', 2020, 'Rosso')$q$);
-  v3 := pg_temp.val(null, 'postgres', $q$insert into public.wines (slug, produttore, nome, annata, regione, tipo) values ('geo09-der-1', 'P', 'V3', 2020, 'Basilicata', 'Rosso')$q$);
+  v  := pg_temp.scrivi(null, 'postgres', $q$insert into public.wines (slug, produttore, nome, annata, paese, regione, tipo) values ('geo09-inc-1', 'P', 'V', 2020, 'FR', 'Toscana', 'Rosso')$q$);
+  v2 := pg_temp.scrivi(null, 'postgres', $q$insert into public.wines (slug, produttore, nome, annata, tipo) values ('geo09-staff-1', 'P', 'V2', 2020, 'Rosso')$q$);
+  v3 := pg_temp.scrivi(null, 'postgres', $q$insert into public.wines (slug, produttore, nome, annata, regione, tipo) values ('geo09-der-1', 'P', 'V3', 2020, 'Basilicata', 'Rosso')$q$);
   insert into esiti_12zzza values (24,
     'FR+Toscana rifiutata dalla chiave composita (23503); scheda staff senza regione rifiutata (23514); la regione sola deriva il paese',
     v like '23503|%' and v2 like '23514|%' and v3 = ''
@@ -272,11 +292,11 @@ begin
 
   -- 25. Annunci: nessuna pubblicazione su un vino senza paese e regione; la bozza si.
   w := pg_temp.aggiungi(u2, 'Produttore Vendita', 'Vino Incompleto', 2014, '', null, 'geo09-sell-0001');
-  v := pg_temp.val(null, 'postgres', format(
+  v := pg_temp.scrivi(null, 'postgres', format(
     $q$insert into public.listings (slug, seller_id, bottle_unit_id, stato, prezzo_cents, immagini, published_at)
        select 'geo09-annuncio-1', %L::uuid, b.id, 'attivo', 5000, array['annunci/geo09.webp'], now()
        from public.bottle_units b where b.wine_id = %L::uuid$q$, u2, w));
-  v2 := pg_temp.val(null, 'postgres', format(
+  v2 := pg_temp.scrivi(null, 'postgres', format(
     $q$insert into public.listings (slug, seller_id, bottle_unit_id, stato, prezzo_cents)
        select 'geo09-bozza-1', %L::uuid, b.id, 'bozza', 5000
        from public.bottle_units b where b.wine_id = %L::uuid$q$, u2, w));
@@ -286,11 +306,11 @@ begin
 
   -- 26. Un annuncio su un vino con paese e regione continua a essere possibile (nessun requisito nuovo per chi vende).
   w := pg_temp.aggiungi(u2, 'Produttore Vendita', 'Vino Completo', 2014, 'Toscana', 'IT', 'geo09-sell-0002');
-  v := pg_temp.val(null, 'postgres', format(
+  v := pg_temp.scrivi(null, 'postgres', format(
     $q$insert into public.listings (slug, seller_id, bottle_unit_id, stato, prezzo_cents)
        select 'geo09-bozza-2', %L::uuid, b.id, 'bozza', 5000
        from public.bottle_units b where b.wine_id = %L::uuid$q$, u2, w));
-  v2 := pg_temp.val(null, 'postgres', $q$update public.listings set stato = 'in_revisione' where slug = 'geo09-bozza-2'$q$);
+  v2 := pg_temp.scrivi(null, 'postgres', $q$update public.listings set stato = 'in_revisione' where slug = 'geo09-bozza-2'$q$);
   insert into esiti_12zzza values (26,
     'un vino con paese e regione si pubblica come prima: bozza e passaggio in revisione',
     v = '' and v2 not like '%servono Paese e Regione%', format('bozza=%s ## revisione=%s', left(v, 60), left(v2, 80)));
@@ -298,12 +318,12 @@ begin
   -- 27. Privilegi: nessuna scrittura client sulla tassonomia, nessuna porta sul risolutore.
   insert into esiti_12zzza values (27,
     'authenticated e anon non scrivono paesi, regioni e alias; non eseguono il risolutore ne il nucleo dei lotti',
-    pg_temp.val(u1, 'authenticated', $q$insert into public.wine_countries (iso, nome) values ('ZZ', 'Zzz')$q$) like '42501|%'
-      and pg_temp.val(u1, 'authenticated', $q$insert into public.wine_regions (paese, nome) values ('IT', 'Zzz')$q$) like '42501|%'
-      and pg_temp.val(u1, 'authenticated', $q$update public.wine_regions set ordine = 1$q$) like '42501|%'
-      and pg_temp.val(u1, 'authenticated', $q$delete from public.wine_region_aliases$q$) like '42501|%'
-      and pg_temp.val(u1, 'authenticated', $q$insert into public.wine_country_aliases (iso, alias, fonte) values ('IT', 'Zzz', 'LWIN')$q$) like '42501|%'
-      and pg_temp.val(null, 'anon', $q$insert into public.wine_regions (paese, nome) values ('IT', 'Zzz')$q$) like '42501|%'
+    pg_temp.scrivi(u1, 'authenticated', $q$insert into public.wine_countries (iso, nome) values ('ZZ', 'Zzz')$q$) like '42501|%'
+      and pg_temp.scrivi(u1, 'authenticated', $q$insert into public.wine_regions (paese, nome) values ('IT', 'Zzz')$q$) like '42501|%'
+      and pg_temp.scrivi(u1, 'authenticated', $q$update public.wine_regions set ordine = 1$q$) like '42501|%'
+      and pg_temp.scrivi(u1, 'authenticated', $q$delete from public.wine_region_aliases$q$) like '42501|%'
+      and pg_temp.scrivi(u1, 'authenticated', $q$insert into public.wine_country_aliases (iso, alias, fonte) values ('IT', 'Zzz', 'LWIN')$q$) like '42501|%'
+      and pg_temp.scrivi(null, 'anon', $q$insert into public.wine_regions (paese, nome) values ('IT', 'Zzz')$q$) like '42501|%'
       and pg_temp.val(u1, 'authenticated', $q$select count(*) from private.geografia_risolvi('IT', 'Toscana')$q$) like '42501|%'
       and not has_function_privilege('authenticated',
         'private.inventario_lotto_crea(uuid, public.inventario_classe, uuid, text, text, integer, text, text, text, integer, public.bottle_unit_visibilita, text[], integer, timestamptz, text, text, text)', 'EXECUTE')

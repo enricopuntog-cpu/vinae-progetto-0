@@ -111,7 +111,7 @@ describe("WineRegionsService — lettura", () => {
     ]);
   });
 
-  // WI-EXECUTION-09: la tassonomia ora e mondiale (290 regioni di 42 paesi). `elenco()` serve il flusso Partner, che
+  // WI-EXECUTION-09: la tassonomia ora e mondiale (290 regioni di 46 paesi). `elenco()` serve il flusso Partner, che
   // non ha ancora un selettore di paese: resta sulle voci con posizione curata (ordine < 1000, le 17 storiche).
   // Il selettore a due livelli di /vendi e il filtro di /esplora leggono `geografia()`.
   it("legge solo le voci storiche con posizione curata, e un nome omonimo compare una volta", async () => {
