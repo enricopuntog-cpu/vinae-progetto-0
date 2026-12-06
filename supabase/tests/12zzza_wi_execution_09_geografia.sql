@@ -326,11 +326,12 @@ begin
 
   -- 29. Un solo vincolo: chiave composita validata, regione annullabile, controllo di coerenza.
   insert into esiti_12zzza values (29,
-    'la chiave composita (paese, regione) esiste ed e VALIDATA; wines.regione e annullabile; il vincolo di coerenza esiste',
+    'la chiave composita (paese, regione) esiste ed e VALIDATA; wines.regione e annullabile; il trigger che ricava il paese esiste',
     (select string_agg(c.convalidated::text, ',' order by c.conname) from pg_constraint c
        where c.conrelid = 'public.wines'::regclass and c.conname in ('wines_paese_fkey', 'wines_paese_regione_fkey')) = 'true,true'
       and not exists (select 1 from pg_constraint c where c.conrelid = 'public.wines'::regclass and c.conname = 'wines_regione_fkey')
-      and exists (select 1 from pg_constraint c where c.conrelid = 'public.wines'::regclass and c.conname = 'wines_geografia_coerente')
+      and not exists (select 1 from pg_constraint c where c.conrelid = 'public.wines'::regclass and c.conname = 'wines_geografia_coerente')
+      and exists (select 1 from pg_trigger t where t.tgrelid = 'public.wines'::regclass and t.tgname = 'wines_geografia_deriva' and not t.tgisinternal)
       and (select is_nullable from information_schema.columns where table_schema = 'public' and table_name = 'wines' and column_name = 'regione') = 'YES',
     '');
 
