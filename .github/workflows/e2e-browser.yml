@@ -90,7 +90,7 @@ jobs:
       - name: Install Playwright browsers
         working-directory: frontend-next
         run: |
-          if [ "$SUITE" = "completa" ] || [[ "$SUITE" == ux-* ]]; then
+          if [ "$SUITE" = "completa" ] || [[ "$SUITE" == ux-* ]] || [ "$SUITE" = "geografia" ]; then
             bun x playwright install --with-deps chromium webkit
           else
             bun x playwright install --with-deps chromium
