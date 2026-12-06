@@ -412,10 +412,14 @@ begin
 
   -- 37. Transizioni di un annuncio gia pubblicato: la guardia non le blocca, e la scheda non perde la regione.
   w := pg_temp.aggiungi(u2, 'Produttore Vendita', 'Vino Transizioni', 2013, 'Toscana', 'IT', 'geo09-tr-0001');
+  -- L'annuncio «gia pubblicato» nasce con i trigger spenti (fotografie e flussi di pubblicazione non sono l'oggetto
+  -- di questo caso): le transizioni successive passano invece da tutti i trigger.
+  set local session_replication_role = replica;
   v := pg_temp.scrivi(null, 'postgres', format(
     $q$insert into public.listings (slug, seller_id, bottle_unit_id, stato, prezzo_cents, immagini, published_at)
        select 'geo09-tr-1', %L::uuid, b.id, 'attivo', 5000, array['annunci/geo09.webp'], now()
        from public.bottle_units b where b.wine_id = %L::uuid$q$, u2, w));
+  set local session_replication_role = origin;
   v2 := pg_temp.scrivi(null, 'postgres', $q$update public.wines set regione = null where slug like 'produttore-vendita-vino-transizioni%'$q$);
   v3 := pg_temp.scrivi(null, 'postgres', $q$update public.listings set stato = 'riservato' where slug = 'geo09-tr-1'$q$);
   insert into esiti_12zzza values (37,
