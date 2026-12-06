@@ -12,7 +12,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { Input } from "@/components/ui/input";
 import { CAMPO_ID, Field } from "./field";
 
-const pagina = readFileSync(join(import.meta.dir, "page-client.tsx"), "utf8");
+// WI-EXECUTION-09: i campi geografici vivono in `provenienza.tsx` e sono montati dal wizard. Si leggono insieme.
+const pagina =
+  readFileSync(join(import.meta.dir, "page-client.tsx"), "utf8") +
+  "\n" +
+  readFileSync(join(import.meta.dir, "provenienza.tsx"), "utf8");
 
 describe("Field del wizard /vendi", () => {
   it("la Label punta al controllo con un for uguale al suo id", () => {

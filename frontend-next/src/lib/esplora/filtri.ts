@@ -59,3 +59,18 @@ export const corrispondeRegioneETesto = (
 ): boolean =>
   (regione === REGIONE_TUTTE || vino.regione === regione) &&
   corrispondeRicercaTesto(vino, ricerca);
+
+/**
+ * WI-EXECUTION-09 — Le regioni da offrire come filtro: quelle della tassonomia che gli annunci mostrati
+ * hanno davvero, nell'ordine della tassonomia. Con le regioni di tutto il mondo in registro un pulsante per
+ * ciascuna sarebbe un muro; e un filtro senza risultati non serve. Non inventa nulla: una regione che il
+ * registro non conosce non diventa un pulsante. `null` = tassonomia non letta (il filtro resta indisponibile).
+ */
+export const regioniPresenti = (
+  regioniCanoniche: readonly string[] | null,
+  vini: readonly Pick<Wine, "regione">[],
+): string[] | null => {
+  if (regioniCanoniche === null) return null;
+  const presenti = new Set(vini.map((v) => v.regione));
+  return regioniCanoniche.filter((r) => presenti.has(r));
+};

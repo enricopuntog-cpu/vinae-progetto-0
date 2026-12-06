@@ -1,4 +1,5 @@
 import { Label } from "@/components/ui/label";
+import { cn } from "@/lib/utils";
 
 /**
  * Identificatori stabili dei controlli del wizard `/vendi` (VPM-018-UX-A11Y-01,
@@ -12,7 +13,9 @@ export const CAMPO_ID = {
   produttore: "vendi-produttore",
   nome: "vendi-nome",
   annata: "vendi-annata",
+  paese: "vendi-paese",
   regione: "vendi-regione",
+  regioneDichiarata: "vendi-regione-dichiarata",
   tipologia: "vendi-tipologia",
   formato: "vendi-formato",
   quantita: "vendi-quantita",
@@ -29,13 +32,16 @@ export function Field({
   label,
   htmlFor,
   children,
+  className,
 }: {
   label: string;
   htmlFor: string;
   children: React.ReactNode;
+  /** Posizione nella griglia del wizard (es. Regione sotto Paese su desktop). */
+  className?: string;
 }) {
   return (
-    <div className="space-y-1.5">
+    <div className={cn("space-y-1.5", className)}>
       <Label htmlFor={htmlFor} className="text-xs uppercase tracking-wide text-muted-foreground">
         {label}
       </Label>

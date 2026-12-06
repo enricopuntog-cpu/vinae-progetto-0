@@ -33,7 +33,7 @@ export function BottigliaSelezionata({
           {vino.nome} {vino.annata}
         </p>
         <p className="text-xs text-muted-foreground">
-          {vino.produttore} · {vino.regione}
+          {[vino.produttore, vino.regione].filter(Boolean).join(" · ")}
         </p>
         <p className="mt-2 text-xs">{posizione}</p>
       </div>

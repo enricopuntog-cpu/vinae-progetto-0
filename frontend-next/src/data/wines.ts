@@ -35,7 +35,10 @@ export type Wine = {
   produttore: string;
   nome: string;
   annata: number;
+  /** Stringa vuota = regione non indicata (scheda utente della Cantina personale). */
   regione: string;
+  /** Codice ISO del paese di provenienza, se noto (WI-EXECUTION-09). */
+  paese?: string;
   denominazione: string;
   tipo: "Rosso" | "Bianco" | "Bollicine" | "Rosato" | "Dolce";
   formato: string;

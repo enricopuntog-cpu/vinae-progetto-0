@@ -31,6 +31,7 @@
 
 import { codiceErrore } from "@/lib/errore-per-log";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Geografia, Paese, Regione } from "@/lib/geografia/geografia";
 import type { Result, WineRegionsService } from "./types";
 
 /** Vedi `profile-service.ts`: chi compila un annuncio non installa il progetto. */
@@ -57,12 +58,96 @@ const ORDINE: ReadonlyArray<{ colonna: string; ascendente: boolean }> = [
 
 type RigaRegione = { nome: unknown };
 
+const LETTURA_GEOGRAFIA_FALLITA = "Non è stato possibile leggere l'elenco dei paesi e delle regioni.";
+
+type Riga = Record<string, unknown>;
+const testo = (v: unknown): string | null => (typeof v === "string" && v.trim().length > 0 ? v : null);
+
+/**
+ * WI-EXECUTION-09: la tassonomia a due livelli (Paese → Regione vinicola) e i
+ * suoi alias. Quattro tabelle pubbliche in sola lettura, una richiesta ciascuna;
+ * nessuna RPC, nessuna scrittura. Un errore su una qualunque fa fallire l'intero
+ * esito: un selettore costruito a metà (regioni senza i loro sinonimi) sembrerebbe
+ * completo e non lo sarebbe.
+ */
+async function leggiGeografia(client: SupabaseClient): Promise<Result<Geografia>> {
+  const leggi = async (relazione: string, colonne: string, ordini: readonly string[]) => {
+    let query = client.from(relazione).select(colonne);
+    for (const colonna of ordini) query = query.order(colonna, { ascending: true });
+    const { data, error } = await query;
+    if (error) {
+      console.error(`[WineRegionsService] lettura ${relazione} fallita:`, codiceErrore(error));
+      return null;
+    }
+    return ((data ?? []) as unknown as (Riga | null)[]).filter((r): r is Riga => !!r && typeof r === "object");
+  };
+
+  let esiti: (Riga[] | null)[];
+  try {
+    esiti = await Promise.all([
+      leggi("wine_countries", "iso, nome", ["ordine", "nome"]),
+      leggi("wine_country_aliases", "iso, alias", ["alias"]),
+      leggi("wine_regions", "paese, nome", ["paese", "ordine", "nome"]),
+      leggi("wine_region_aliases", "paese, nome, alias", ["alias"]),
+    ]);
+  } catch (errore) {
+    console.error("[WineRegionsService] lettura geografia fallita:", codiceErrore(errore));
+    return { ok: false, error: LETTURA_GEOGRAFIA_FALLITA };
+  }
+  const [righePaesi, aliasPaesi, righeRegioni, aliasRegioni] = esiti;
+  if (!righePaesi || !aliasPaesi || !righeRegioni || !aliasRegioni) {
+    return { ok: false, error: LETTURA_GEOGRAFIA_FALLITA };
+  }
+
+  const aliasDelPaese = new Map<string, string[]>();
+  for (const r of aliasPaesi) {
+    const iso = testo(r.iso);
+    const alias = testo(r.alias);
+    if (iso && alias) aliasDelPaese.set(iso, [...(aliasDelPaese.get(iso) ?? []), alias]);
+  }
+  const paesi: Paese[] = [];
+  for (const r of righePaesi) {
+    const iso = testo(r.iso);
+    const nome = testo(r.nome);
+    // Il codice ISO e maiuscolo per costruzione (CHECK nel database): altro non e un paese.
+    if (iso && nome && /^[A-Z]{2}$/.test(iso)) paesi.push({ iso, nome, alias: aliasDelPaese.get(iso) ?? [] });
+  }
+
+  const aliasDellaRegione = new Map<string, string[]>();
+  for (const r of aliasRegioni) {
+    const paese = testo(r.paese);
+    const nome = testo(r.nome);
+    const alias = testo(r.alias);
+    if (paese && nome && alias) {
+      const chiave = `${paese}${nome}`;
+      aliasDellaRegione.set(chiave, [...(aliasDellaRegione.get(chiave) ?? []), alias]);
+    }
+  }
+  const regioni: Regione[] = [];
+  for (const r of righeRegioni) {
+    const paese = testo(r.paese);
+    const nome = testo(r.nome);
+    if (paese && nome) regioni.push({ paese, nome, alias: aliasDellaRegione.get(`${paese}${nome}`) ?? [] });
+  }
+
+  // Un registro dei paesi vuoto non e una risposta normale (lo semina la migrazione):
+  // meglio un errore che un selettore vuoto presentato come un fatto.
+  if (paesi.length === 0) return { ok: false, error: LETTURA_GEOGRAFIA_FALLITA };
+  return { ok: true, data: { paesi, regioni } };
+}
+
 export function creaWineRegionsService(client: SupabaseClient | null): WineRegionsService {
   return {
+    async geografia(): Promise<Result<Geografia>> {
+      if (!client) return { ok: false, error: LETTURA_GEOGRAFIA_FALLITA };
+      return leggiGeografia(client);
+    },
+
     async elenco(): Promise<Result<string[]>> {
       if (!client) return { ok: false, error: NOT_CONFIGURED_ERROR };
 
-      let query = client.from(TABELLA).select("nome");
+      // Solo le voci con posizione curata (ordine < 1000: le storiche, Italia e Champagne): vedi `WineRegionsService.elenco`.
+      let query = client.from(TABELLA).select("nome").lt("ordine", 1000);
       for (const { colonna, ascendente } of ORDINE) {
         query = query.order(colonna, { ascending: ascendente });
       }
@@ -83,7 +168,7 @@ export function creaWineRegionsService(client: SupabaseClient | null): WineRegio
         .map((riga) => riga.nome)
         .filter((nome): nome is string => typeof nome === "string" && nome.length > 0);
 
-      return { ok: true, data: nomi };
+      return { ok: true, data: [...new Set(nomi)] };
     },
   };
 }

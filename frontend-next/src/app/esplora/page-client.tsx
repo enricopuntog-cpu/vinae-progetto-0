@@ -23,6 +23,7 @@ import {
   corrispondeRicercaTesto,
   REGIONE_TUTTE,
   risolviRegioneIniziale,
+  regioniPresenti,
   annatePresenti,
   formatiPresenti,
   corrispondeAnnataEFormato,
@@ -76,6 +77,8 @@ export default function EsploraPageClient({
   const [regione, setRegione] = useState(() =>
     risolviRegioneIniziale(initialRegion, regioniCanoniche),
   );
+  // WI-EXECUTION-09: solo le regioni che questi annunci hanno davvero (la tassonomia è mondiale).
+  const regioniVisibili = useMemo(() => regioniPresenti(regioniCanoniche, annunci), [regioniCanoniche, annunci]);
   const [tipo, setTipo] = useState("Tutti");
   const [prezzo, setPrezzo] = useState<[number, number]>([0, 1500]);
   const [sort, setSort] = useState("recenti");
@@ -301,7 +304,7 @@ export default function EsploraPageClient({
                     >
                       Tutte
                     </button>
-                    {regioniCanoniche?.map((r) => (
+                    {regioniVisibili?.map((r) => (
                       <button
                         key={r}
                         onClick={() => setRegione(r)}
@@ -311,7 +314,7 @@ export default function EsploraPageClient({
                       </button>
                     ))}
                   </div>
-                  {regioniCanoniche === null && (
+                  {regioniVisibili === null && (
                     <p className="mt-2 text-[11px] text-muted-foreground">
                       Il registro delle regioni non è al momento disponibile: filtra
                       solo per testo, tipo e prezzo.

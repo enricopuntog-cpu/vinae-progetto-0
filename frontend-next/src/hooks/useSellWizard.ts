@@ -19,6 +19,16 @@ import { createListingService } from "@/services/listing-service";
 import { creaWineRegionsService } from "@/services/wine-regions-service";
 import { createSupabaseAiService } from "@/services/phase10/supabase-ai-service";
 import { campiDaSuggerimento } from "@/lib/phase10/catalogazione";
+import { regioniDelPaese, type Geografia } from "@/lib/geografia/geografia";
+import {
+  datiProvenienza,
+  impostaRegioneDichiarata,
+  MAX_REGIONE_DICHIARATA,
+  scegliPaese,
+  scegliRegione,
+  validitaProvenienza,
+  type SelezioneProvenienza,
+} from "@/lib/geografia/selezione";
 import { creaMotoreRicerca } from "@/lib/vendi/ricerca-vini/rpc";
 import { campiWizardDaConferma } from "@/lib/vendi/foto-etichetta/applica";
 import type { CampiConfermati } from "@/hooks/useFotoEtichetta";
@@ -184,7 +194,12 @@ export function useSellWizard({
     produttore: "",
     nome: "",
     annata: "",
+    // WI-EXECUTION-09: Paese (codice ISO) → Regione vinicola. Le due uscite esplicite
+    // («paese non identificato», «regione non presente») sono flag a parte e
+    // `regioneDichiarata` è il testo facoltativo di chi non trova la regione.
+    paese: "",
     regione: "",
+    regioneDichiarata: "",
     tipo: "Rosso",
     condizione: "Perfetto",
     conservazione: "",
@@ -318,42 +333,46 @@ export function useSellWizard({
   const cellarService = useMemo(() => createCellarService(supabase), [supabase]);
   const wineRegionsService = useMemo(() => creaWineRegionsService(supabase), [supabase]);
 
-  // Il registro distingue quattro stati: un successo vuoto non è un errore, ma
-  // nessuno dei due può abilitare la scelta. La promise nel ref garantisce una
-  // sola lettura per visita anche quando React riesegue l'effetto in sviluppo:
-  // ogni setup si collega alla stessa richiesta invece di crearne una seconda.
-  const [regioni, setRegioni] = useState<
+  // La geografia (Paese → Regione, con gli alias) si legge una volta per visita. Un
+  // errore di rete NON è una regione sconosciuta: lo stato `errore` blocca la scelta
+  // e offre di riprovare, invece di far salvare una bottiglia «senza territorio». La
+  // promise nel ref garantisce una sola lettura per tentativo anche quando React
+  // riesegue l'effetto in sviluppo; `tentativoGeografia` è il solo modo di rifarla.
+  const [geografia, setGeografia] = useState<
     | { stato: "non_richiesto" }
     | { stato: "caricamento" }
-    | { stato: "disponibili"; nomi: string[] }
-    | { stato: "vuoto" }
+    | { stato: "disponibile"; geo: Geografia }
     | { stato: "errore"; messaggio: string }
   >(daCantina ? { stato: "non_richiesto" } : { stato: "caricamento" });
-  const richiestaRegioni = useRef<ReturnType<typeof wineRegionsService.elenco> | null>(null);
+  const [tentativoGeografia, setTentativoGeografia] = useState(0);
+  const richiestaGeografia = useRef<{
+    tentativo: number;
+    promessa: ReturnType<typeof wineRegionsService.geografia>;
+  } | null>(null);
 
   useEffect(() => {
     if (daCantina) return;
 
-    richiestaRegioni.current ??= wineRegionsService.elenco();
+    if (richiestaGeografia.current?.tentativo !== tentativoGeografia) {
+      richiestaGeografia.current = { tentativo: tentativoGeografia, promessa: wineRegionsService.geografia() };
+    }
     let attivo = true;
 
-    void richiestaRegioni.current
+    void richiestaGeografia.current.promessa
       .then((esito) => {
         if (!attivo) return;
-        if (!esito.ok) {
-          setRegioni({ stato: "errore", messaggio: esito.error });
-        } else if (esito.data.length === 0) {
-          setRegioni({ stato: "vuoto" });
-        } else {
-          setRegioni({ stato: "disponibili", nomi: esito.data });
-        }
+        setGeografia(
+          esito.ok
+            ? { stato: "disponibile", geo: esito.data }
+            : { stato: "errore", messaggio: esito.error },
+        );
       })
       .catch((errore: unknown) => {
-        console.error("[vendi] lettura regioni fallita:", codiceErrore(errore));
+        console.error("[vendi] lettura geografia fallita:", codiceErrore(errore));
         if (attivo) {
-          setRegioni({
+          setGeografia({
             stato: "errore",
-            messaggio: "Non è stato possibile leggere l'elenco delle regioni.",
+            messaggio: "Non è stato possibile leggere l'elenco dei paesi e delle regioni.",
           });
         }
       });
@@ -361,13 +380,59 @@ export function useSellWizard({
     return () => {
       attivo = false;
     };
-  }, [daCantina, wineRegionsService]);
+  }, [daCantina, wineRegionsService, tentativoGeografia]);
 
-  const regioniCanoniche = useMemo(
-    () => (regioni.stato === "disponibili" ? regioni.nomi : []),
-    [regioni],
+  const riprovaGeografia = useCallback(() => {
+    setGeografia({ stato: "caricamento" });
+    setTentativoGeografia((n) => n + 1);
+  }, []);
+
+  const geo = useMemo<Geografia | null>(
+    () => (geografia.stato === "disponibile" ? geografia.geo : null),
+    [geografia],
   );
-  const regioneValida = daCantina || regioniCanoniche.includes(d.regione);
+  // Un geo vuoto è comunque un oggetto valido per i moduli puri: i suggerimenti non
+  // trovano nulla e non inventano nulla finché la geografia non è letta.
+  const geoPerSuggerimenti = useMemo<Geografia>(() => geo ?? { paesi: [], regioni: [] }, [geo]);
+
+  // Le due uscite esplicite non sono un paese né una regione: stanno in flag a parte
+  // e valgono solo mentre il valore corrispondente è vuoto (un suggerimento che
+  // compila la regione le spegne da sé).
+  const [paeseNonIdentificato, setPaeseNonIdentificato] = useState(false);
+  const [regioneNonPresente, setRegioneNonPresente] = useState(false);
+  const selezione = useMemo<SelezioneProvenienza>(
+    () => ({
+      paese: d.paese,
+      regione: d.regione,
+      paeseNonIdentificato: paeseNonIdentificato && !d.paese,
+      regioneNonPresente: regioneNonPresente && !d.regione,
+      regioneDichiarata: d.regioneDichiarata,
+    }),
+    [d.paese, d.regione, d.regioneDichiarata, paeseNonIdentificato, regioneNonPresente],
+  );
+  const applicaSelezione = useCallback((prossima: SelezioneProvenienza) => {
+    setD((s) => ({ ...s, paese: prossima.paese, regione: prossima.regione, regioneDichiarata: prossima.regioneDichiarata }));
+    setPaeseNonIdentificato(prossima.paeseNonIdentificato);
+    setRegioneNonPresente(prossima.regioneNonPresente);
+  }, []);
+  const scegliPaeseWizard = useCallback(
+    (valore: string) => applicaSelezione(scegliPaese(selezione, valore)),
+    [applicaSelezione, selezione],
+  );
+  const scegliRegioneWizard = useCallback(
+    (valore: string) => applicaSelezione(scegliRegione(selezione, valore)),
+    [applicaSelezione, selezione],
+  );
+  const impostaRegioneDichiarataWizard = useCallback(
+    (testo: string) => applicaSelezione(impostaRegioneDichiarata(selezione, testo.slice(0, MAX_REGIONE_DICHIARATA))),
+    [applicaSelezione, selezione],
+  );
+  const regioniDelPaeseScelto = useMemo(() => (geo ? regioniDelPaese(geo, d.paese) : []), [geo, d.paese]);
+  const validitaGeografica = useMemo(
+    () => validitaProvenienza(geo, selezione, { vendita: modalita === "vendita" }),
+    [geo, selezione, modalita],
+  );
+  const regioneValida = daCantina || validitaGeografica.valida;
 
   const aiService = useMemo(
     () =>
@@ -421,10 +486,10 @@ export function useSellWizard({
     if (!aiSuggerimento) return;
     setD((s) => ({
       ...s,
-      ...campiDaSuggerimento(aiSuggerimento, s, regioniCanoniche),
+      ...campiDaSuggerimento(aiSuggerimento, s, geoPerSuggerimenti),
     }));
     toast.success("Suggerimenti AI applicati");
-  }, [aiSuggerimento, regioniCanoniche]);
+  }, [aiSuggerimento, geoPerSuggerimenti]);
 
   // -- Fotografa l'etichetta (WI-002) -----------------------------------------
   //
@@ -457,20 +522,20 @@ export function useSellWizard({
     (confermati: CampiConfermati, candidato: CandidatoVino | null) => {
       daEtichettaConfermata.current = true;
       setSchedaScelta(schedaDaCandidato(candidato));
-      setD((s) => ({ ...s, ...campiWizardDaConferma(confermati, candidato, s, regioniCanoniche) }));
+      setD((s) => ({ ...s, ...campiWizardDaConferma(confermati, candidato, s, geoPerSuggerimenti) }));
       toast.success("Dati dell'etichetta applicati ai campi");
     },
-    [regioniCanoniche],
+    [geoPerSuggerimenti],
   );
 
   // Ricerca manuale (WI-006A): stessi dati confermati, stesso adattamento ai campi.
   const applicaRicercaManuale = useCallback(
     (confermati: CampiConfermati, candidato: CandidatoVino) => {
       setSchedaScelta(schedaDaCandidato(candidato));
-      setD((s) => ({ ...s, ...campiWizardDaConferma(confermati, candidato, s, regioniCanoniche) }));
+      setD((s) => ({ ...s, ...campiWizardDaConferma(confermati, candidato, s, geoPerSuggerimenti) }));
       toast.success("Dati del vino applicati ai campi");
     },
-    [regioniCanoniche],
+    [geoPerSuggerimenti],
   );
 
   // Riusa l'interfaccia di `ai-catalogo`; esiste solo con le azioni AI accese e
@@ -622,7 +687,7 @@ export function useSellWizard({
   const next = useCallback(() => {
     if (riusoInCorso) return;
     if (suIdentificazione && !regioneValida) {
-      toast.error("Scegli una Regione dall'elenco prima di continuare.");
+      toast.error(validitaGeografica.motivo ?? "Scegli Paese e Regione prima di continuare.");
       return;
     }
     if (suIdentificazione && !daCantina) {
@@ -654,6 +719,7 @@ export function useSellWizard({
     setStep((corrente) => Math.min(steps.length - 1, corrente + 1));
   }, [
     regioneValida,
+    validitaGeografica.motivo,
     statoLogistica,
     suConsegna,
     suIdentificazione,
@@ -812,7 +878,16 @@ export function useSellWizard({
       produttore: d.produttore.trim(),
       nome: d.nome.trim(),
       annata: Number(d.annata),
-      regione: d.regione.trim(),
+      // WI-EXECUTION-09: valori canonici o vuoti. «Regione non presente» e «Paese non
+      // identificato» non arrivano mai al database come testo: sono assenza.
+      ...(() => {
+        const p = datiProvenienza(selezione);
+        return {
+          regione: p.regione,
+          ...(p.paese ? { paese: p.paese } : {}),
+          ...(p.regioneDichiarata ? { regioneDichiarata: p.regioneDichiarata } : {}),
+        };
+      })(),
       tipo: d.tipo as Wine["tipo"],
       visibilita: modalita === "pubblica" ? "cantina_pubblica" : "privata",
       immagini: foto.map((f) => f.percorso),
@@ -823,7 +898,7 @@ export function useSellWizard({
         data: d.dataAcquisto,
       }),
     };
-  }, [d, foto, modalita]);
+  }, [d, foto, modalita, selezione]);
 
   /** Crea la bozza se non esiste ancora, e ne restituisce id e slug. */
   const assicuraBozza = useCallback(async () => {
@@ -1042,7 +1117,15 @@ export function useSellWizard({
     d,
     set,
     maxInVendita,
-    regioni,
+    geografia,
+    geo,
+    riprovaGeografia,
+    selezione,
+    regioniDelPaeseScelto,
+    scegliPaese: scegliPaeseWizard,
+    scegliRegione: scegliRegioneWizard,
+    impostaRegioneDichiarata: impostaRegioneDichiarataWizard,
+    validitaGeografica,
     regioneValida,
     suIdentificazione,
     impostaPrezzo,

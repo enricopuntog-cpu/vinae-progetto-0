@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { campiWizardDaConferma } from "./applica";
+import { geografiaItaliana } from "@/lib/geografia/geografia-di-prova";
 import type { CandidatoVino } from "./candidati";
 
 /** WI-008 — un vino del catalogo canonico completa il wizard senza sostituire ciò che l'utente ha già indicato. */
@@ -16,8 +17,8 @@ const CANONICO: CandidatoVino = {
   canonico: { lwin7: "1010003", codice: "1010003", paese: "Italy", territorio: "Toscana", fonteNome: null, licenza: null, attribuzione: null },
 };
 const CONFERMATI = { produttore: "gaja", nome: "sori tildin", annata: "", denominazione: "", formato: "" };
-const CORRENTI = { produttore: "gaja", nome: "sori tildin", annata: "2016", regione: "Piemonte", tipo: "Rosso", storia: "mia nota", conservazione: "cantina", formato: "1,5 L" };
-const REGIONI = ["Piemonte", "Toscana"];
+const CORRENTI = { produttore: "gaja", nome: "sori tildin", annata: "2016", paese: "IT", regione: "Piemonte", tipo: "Rosso", storia: "mia nota", conservazione: "cantina", formato: "1,5 L" };
+const REGIONI = geografiaItaliana(["Piemonte", "Toscana"]);
 
 describe("campiWizardDaConferma con un vino canonico", () => {
   it("adotta produttore e nome scelti; annata, formato, regione, tipologia e note dell'utente restano", () => {

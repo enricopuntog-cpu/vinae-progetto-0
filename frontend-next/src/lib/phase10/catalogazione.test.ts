@@ -5,12 +5,14 @@ import {
   confidenzaPercento,
   type CampiIdentificazione,
 } from "@/lib/phase10/catalogazione";
+import { geografiaItaliana } from "@/lib/geografia/geografia-di-prova";
 import type { CatalogazioneSuggerimento } from "@/services/types";
 
 const CORRENTI: CampiIdentificazione = {
   produttore: "Antinori",
   nome: "Tignanello",
   annata: "2019",
+  paese: "IT",
   regione: "Toscana",
   tipo: "Rosso",
   storia: "Regalata da mio nonno",
@@ -29,7 +31,7 @@ const VUOTO: CatalogazioneSuggerimento = {
   confidence: 0,
 };
 
-const REGIONI = ["Piemonte", "Toscana", "Veneto"] as const;
+const REGIONI = geografiaItaliana(["Piemonte", "Toscana", "Veneto"]);
 
 describe("suggerimento di catalogazione applicato ai campi", () => {
   it("riempie i campi che il modello ha valorizzato", () => {
@@ -53,6 +55,7 @@ describe("suggerimento di catalogazione applicato ai campi", () => {
       produttore: "Giacomo Conterno",
       nome: "Monfortino",
       annata: "2015",
+      paese: "IT",
       regione: "Piemonte",
       tipo: "Rosso",
       storia: "Tannino fitto, lunga persistenza.",

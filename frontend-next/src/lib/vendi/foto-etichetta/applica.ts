@@ -4,6 +4,7 @@
 // scritto e la regione entra solo se coincide con una del registro. Chiamata
 // soltanto dopo la conferma esplicita; non crea né fonde nulla nel catalogo.
 
+import type { Geografia } from "@/lib/geografia/geografia";
 import { type CampiIdentificazione, campiDaSuggerimento } from "@/lib/phase10/catalogazione";
 import { formatoValido } from "@/lib/cantina/gruppo";
 import type { CandidatoVino } from "./candidati";
@@ -22,7 +23,7 @@ export function campiWizardDaConferma(
   confermati: DatiConfermati,
   candidato: CandidatoVino | null,
   correnti: CampiIdentificazione & { formato: string },
-  regioniCanoniche: readonly string[],
+  geografia: Geografia,
 ): CampiWizardDaEtichetta {
   // Scegliere un vino già presente significa adottarne l'ortografia di
   // produttore e nome; l'annata resta quella confermata dall'utente (una
@@ -46,7 +47,10 @@ export function campiWizardDaConferma(
       confidence: 0,
     },
     correnti,
-    regioniCanoniche,
+    geografia,
+    // Il paese che la scheda canonica dichiara è un fatto verificato dalla fonte: fa da
+    // contesto alla regione, mai da sostituto di quello scelto dall'utente.
+    candidato?.canonico?.paese ?? null,
   );
   return {
     ...campi,
