@@ -43,8 +43,8 @@ const fakeClient = (risposta: Risposta) => {
     colonne.push(c);
     return chain;
   };
-  chain.lt = (colonna: string, valore: unknown) => {
-    filtri.push({ colonna, valore });
+  chain.or = (condizioni: string) => {
+    filtri.push({ colonna: "or", valore: condizioni });
     return chain;
   };
   chain.order = (colonna: string, opzioni?: { ascending?: boolean }) => {
@@ -112,12 +112,12 @@ describe("WineRegionsService — lettura", () => {
   });
 
   // WI-EXECUTION-09: la tassonomia ora e mondiale (290 regioni di 46 paesi). `elenco()` serve il flusso Partner, che
-  // non ha ancora un selettore di paese: resta sulle voci con posizione curata (ordine < 1000, le 17 storiche).
+  // non ha ancora un selettore di paese: resta sulle voci con posizione curata (le regioni italiane e Champagne).
   // Il selettore a due livelli di /vendi e il filtro di /esplora leggono `geografia()`.
-  it("legge solo le voci storiche con posizione curata, e un nome omonimo compare una volta", async () => {
+  it("legge solo le regioni italiane e Champagne, e un nome omonimo compare una volta", async () => {
     const { client, filtri } = fakeClient({ data: righe("Piemonte", "Toscana", "Piemonte"), error: null });
     expect(await creaWineRegionsService(client).elenco()).toEqual({ ok: true, data: ["Piemonte", "Toscana"] });
-    expect(filtri).toEqual([{ colonna: "ordine", valore: 1000 }]);
+    expect(filtri).toEqual([{ colonna: "or", valore: "paese.eq.IT,and(paese.eq.FR,nome.eq.Champagne)" }]);
   });
 
   it("non riordina la lista per conto suo", async () => {

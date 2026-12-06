@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "bun:test";
 import {
   nomiRegioniDistinti,
@@ -145,5 +146,44 @@ describe("nomiRegioniDistinti", () => {
     const nomi = nomiRegioniDistinti(GEO);
     expect(nomi.filter((n) => n === "Mosella")).toHaveLength(1);
     expect(nomi.slice(0, 3)).toEqual(["Piemonte", "Toscana", "Sicilia"]);
+  });
+});
+
+describe("normalizzaGeo — parità completa con la tabella di public.vini_normalizza", () => {
+  // La tabella si legge dalla migration che definisce la funzione: se qualcuno la cambia, questo test lo vede.
+  const sql = readFileSync(
+    new URL("../../../../supabase/migrations/20261121100000_wi_006b_motore_ricerca_vini.sql", import.meta.url),
+    "utf8",
+  );
+  const origine = /'(àáâãäåāèéêëēìíîïīòóôõöøōùúûüūçćčñńýÿšśžźżłđ)'/.exec(sql)?.[1] ?? "";
+  const arrivo = ["aaaaaaaeeeeeiiiiiooooooouuuuuccc", "nnyyssz", "zzld"].join("");
+
+  it("la tabella ha 43 caratteri e corrisponde 1 a 1", () => {
+    expect([...origine].length).toBe(43);
+    expect(arrivo.length).toBe(43);
+  });
+
+  it("ogni carattere, minuscolo e maiuscolo, dà lo stesso risultato del database", () => {
+    [...origine].forEach((c, i) => {
+      expect(normalizzaGeo(c)).toBe(arrivo[i]);
+      expect(normalizzaGeo(c.toUpperCase())).toBe(arrivo[i]);
+    });
+  });
+
+  it("le legature e la ß sono sostituite prima del confronto, come nel database", () => {
+    expect(normalizzaGeo("Æ œ ß")).toBe("ae oe ss");
+  });
+});
+
+describe("regione omonima di un paese", () => {
+  it("senza paese, il nome di un paese non deduce una regione (Georgia resta un paese)", () => {
+    expect(trovaRegione({ ...GEO, regioni: [...GEO.regioni, { paese: "US", nome: "Georgia", alias: [] }] }, null, "Georgia")).toEqual({
+      tipo: "sconosciuta",
+    });
+  });
+
+  it("con il paese, la stessa regione omonima si trova", () => {
+    const geo = { ...GEO, regioni: [...GEO.regioni, { paese: "US", nome: "Georgia", alias: [] }] };
+    expect(trovaRegione(geo, "US", "Georgia")).toEqual({ tipo: "trovata", paese: "US", regione: "Georgia" });
   });
 });

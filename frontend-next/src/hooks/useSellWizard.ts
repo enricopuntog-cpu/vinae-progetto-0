@@ -393,13 +393,16 @@ export function useSellWizard({
   );
   // Un geo vuoto è comunque un oggetto valido per i moduli puri: i suggerimenti non
   // trovano nulla e non inventano nulla finché la geografia non è letta.
-  const geoPerSuggerimenti = useMemo<Geografia>(() => geo ?? { paesi: [], regioni: [] }, [geo]);
-
   // Le due uscite esplicite non sono un paese né una regione: stanno in flag a parte
-  // e valgono solo mentre il valore corrispondente è vuoto (un suggerimento che
-  // compila la regione le spegne da sé).
+  // e valgono solo mentre il valore corrispondente è vuoto.
   const [paeseNonIdentificato, setPaeseNonIdentificato] = useState(false);
   const [regioneNonPresente, setRegioneNonPresente] = useState(false);
+  // Una scelta esplicita («Paese non identificato», «Regione non presente») non si sovrascrive in silenzio con un
+  // suggerimento OCR/AI/catalogo: con un'uscita attiva la geografia non partecipa alla precompilazione.
+  const geoPerSuggerimenti = useMemo<Geografia>(
+    () => (geo && !(paeseNonIdentificato || regioneNonPresente) ? geo : { paesi: [], regioni: [] }),
+    [geo, paeseNonIdentificato, regioneNonPresente],
+  );
   const selezione = useMemo<SelezioneProvenienza>(
     () => ({
       paese: d.paese,
@@ -488,8 +491,12 @@ export function useSellWizard({
       ...s,
       ...campiDaSuggerimento(aiSuggerimento, s, geoPerSuggerimenti),
     }));
-    toast.success("Suggerimenti AI applicati");
-  }, [aiSuggerimento, geoPerSuggerimenti]);
+    toast.success(
+      geo
+        ? "Suggerimenti AI applicati"
+        : "Suggerimenti AI applicati, tranne Paese e Regione: l'elenco non è ancora disponibile. Sceglili tu.",
+    );
+  }, [aiSuggerimento, geo, geoPerSuggerimenti]);
 
   // -- Fotografa l'etichetta (WI-002) -----------------------------------------
   //
@@ -523,9 +530,11 @@ export function useSellWizard({
       daEtichettaConfermata.current = true;
       setSchedaScelta(schedaDaCandidato(candidato));
       setD((s) => ({ ...s, ...campiWizardDaConferma(confermati, candidato, s, geoPerSuggerimenti) }));
-      toast.success("Dati dell'etichetta applicati ai campi");
+      toast.success(
+        geo ? "Dati dell'etichetta applicati ai campi" : "Dati dell'etichetta applicati, tranne Paese e Regione: l'elenco non è ancora disponibile.",
+      );
     },
-    [geoPerSuggerimenti],
+    [geo, geoPerSuggerimenti],
   );
 
   // Ricerca manuale (WI-006A): stessi dati confermati, stesso adattamento ai campi.
@@ -533,9 +542,11 @@ export function useSellWizard({
     (confermati: CampiConfermati, candidato: CandidatoVino) => {
       setSchedaScelta(schedaDaCandidato(candidato));
       setD((s) => ({ ...s, ...campiWizardDaConferma(confermati, candidato, s, geoPerSuggerimenti) }));
-      toast.success("Dati del vino applicati ai campi");
+      toast.success(
+        geo ? "Dati del vino applicati ai campi" : "Dati del vino applicati, tranne Paese e Regione: l'elenco non è ancora disponibile.",
+      );
     },
-    [geoPerSuggerimenti],
+    [geo, geoPerSuggerimenti],
   );
 
   // Riusa l'interfaccia di `ai-catalogo`; esiste solo con le azioni AI accese e

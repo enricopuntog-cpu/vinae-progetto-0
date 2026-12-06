@@ -93,7 +93,9 @@ export function CampiProvenienza({
 
   const segnapostoRegione = inCaricamento
     ? "Caricamento…"
-    : !selezione.paese
+    : inErrore
+      ? "Elenco non disponibile"
+      : !selezione.paese
       ? selezione.paeseNonIdentificato
         ? "Non disponibile senza Paese"
         : "Scegli prima il Paese"
@@ -176,9 +178,18 @@ export function CampiProvenienza({
             Potrai tenerla nella tua Cantina; per metterla in vendita serviranno Paese e Regione dell&apos;elenco.
           </p>
         ) : null}
-        {vendita && !validita.valida && validita.motivo ? (
-          <p className="text-[11px] text-destructive">{validita.motivo}</p>
-        ) : null}
+        {/* Il perché «Continua» è spento, sempre detto (anche in Cantina, dove il pulsante resta disabilitato e
+            nessun toast parte): zona viva per chi usa uno screen reader. */}
+        <div role="status" aria-live="polite">
+          {geo && !validita.valida && validita.motivo ? (
+            <p
+              className={cn("text-[11px]", vendita ? "text-destructive" : "text-muted-foreground")}
+              data-testid="provenienza-motivo"
+            >
+              {validita.motivo}
+            </p>
+          ) : null}
+        </div>
       </Field>
     </>
   );
@@ -221,9 +232,9 @@ function SelettorePaese({
           id={CAMPO_ID.paese}
           role="combobox"
           aria-expanded={aperto}
-          aria-controls={ID_ELENCO_PAESI}
+          aria-controls={aperto ? ID_ELENCO_PAESI : undefined}
           aria-required="true"
-          aria-haspopup="listbox"
+          aria-haspopup="dialog"
           disabled={geo === null}
           className={cn(TRIGGER, !etichetta && "text-muted-foreground")}
         >
@@ -252,7 +263,11 @@ function SelettorePaese({
               ))}
             </CommandGroup>
             <CommandGroup>
-              <CommandItem value="paese non identificato non so non lo so" onSelect={() => scegli(PAESE_NON_IDENTIFICATO)}>
+              <CommandItem
+                forceMount
+                value="paese non identificato non so non lo so"
+                onSelect={() => scegli(PAESE_NON_IDENTIFICATO)}
+              >
                 <Check
                   className={cn("mr-2 h-4 w-4", valore === PAESE_NON_IDENTIFICATO ? "opacity-100" : "opacity-0")}
                 />

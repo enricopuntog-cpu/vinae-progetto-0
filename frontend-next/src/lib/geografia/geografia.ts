@@ -101,6 +101,10 @@ export const trovaRegione = (
   const chiave = normalizzaGeo(testo);
   if (!chiave) return { tipo: "sconosciuta" };
 
+  // Senza paese, un testo che è il nome (o un alias) di un paese non è una regione: «Moldova», «Macedonia» non
+  // deducono il paese di una regione omonima.
+  if (!iso && trovaPaese(geo, testo)) return { tipo: "sconosciuta" };
+
   const candidate = geo.regioni.filter((r) => (!iso || r.paese === iso) && corrisponde(r, chiave));
   const distinte = new Set(candidate.map((r) => `${r.paese}\u001f${r.nome}`));
 

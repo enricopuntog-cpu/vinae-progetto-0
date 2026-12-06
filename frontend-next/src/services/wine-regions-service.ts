@@ -136,6 +136,9 @@ async function leggiGeografia(client: SupabaseClient): Promise<Result<Geografia>
   return { ok: true, data: { paesi, regioni } };
 }
 
+/** Il perimetro storico del flusso Partner: le regioni dell'Italia (ora venti) e Champagne. */
+const FILTRO_PARTNER = "paese.eq.IT,and(paese.eq.FR,nome.eq.Champagne)";
+
 export function creaWineRegionsService(client: SupabaseClient | null): WineRegionsService {
   return {
     async geografia(): Promise<Result<Geografia>> {
@@ -146,8 +149,8 @@ export function creaWineRegionsService(client: SupabaseClient | null): WineRegio
     async elenco(): Promise<Result<string[]>> {
       if (!client) return { ok: false, error: NOT_CONFIGURED_ERROR };
 
-      // Solo le voci con posizione curata (ordine < 1000: le storiche, Italia e Champagne): vedi `WineRegionsService.elenco`.
-      let query = client.from(TABELLA).select("nome").lt("ordine", 1000);
+      // Le regioni italiane e Champagne, come prima della tassonomia mondiale: vedi `WineRegionsService.elenco`.
+      let query = client.from(TABELLA).select("nome").or(FILTRO_PARTNER);
       for (const { colonna, ascendente } of ORDINE) {
         query = query.order(colonna, { ascending: ascendente });
       }

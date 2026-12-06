@@ -378,7 +378,60 @@ begin
       and exists (select 1 from pg_indexes where schemaname = 'public' and indexname = 'wines_regione_idx')
       and exists (select 1 from pg_indexes where schemaname = 'public' and indexname = 'wine_regions_paese_nome_key'),
     '');
-end $$;
+  -- 33-38. Correzioni dalla revisione indipendente (migration 20261212120000).
+  v := pg_temp.val(u1, 'postgres', $q$select (select g.regione from private.geografia_risolvi('IT', repeat('x', 81)) g)$q$);
+  insert into esiti_12zzza values (33,
+    'tetto di lunghezza (80) su paese e regione: errore leggibile che non ripete il testo',
+    v like 'P0001|%' and v not like '%xxxxx%'
+      and pg_temp.val(u1, 'postgres', $q$select (select g.regione from private.geografia_risolvi(repeat('y', 81), 'Toscana') g)$q$) like 'P0001|%',
+    left(v, 80));
+
+  v := pg_temp.scrivi(null, 'postgres', $q$insert into public.wine_regions (paese, nome) values ('US', 'Georgia')$q$);
+  insert into esiti_12zzza values (34,
+    'senza paese, il nome di un paese non deduce una regione omonima; con il paese la regione si trova',
+    v = ''
+      and pg_temp.val(u1, 'postgres', $q$select (select g.regione from private.geografia_risolvi(null, 'Georgia') g)$q$) like 'P0001|%'
+      and (select g.paese || '/' || g.regione from private.geografia_risolvi('US', 'Georgia') g) = 'US/Georgia',
+    v);
+
+  -- 35. Una scheda utente senza regione non occupa la tripletta: la completa chi porta un Paese e una Regione validi.
+  w := pg_temp.aggiungi(u1, 'Gaja Geo', 'Barbaresco', 2016, '', null, 'geo09-fill-0001');
+  v := pg_temp.aggiungi(u2, 'Gaja Geo', 'Barbaresco', 2016, 'Piemonte', 'IT', 'geo09-fill-0002');
+  v2 := pg_temp.aggiungi(u2, 'Gaja Geo', 'Barbaresco', 2016, 'Toscana', 'IT', 'geo09-fill-0003');
+  insert into esiti_12zzza values (35,
+    'la scheda utente senza regione viene completata (NULL -> valore) dal secondo chiamante, mai sovrascritta',
+    v = w and v2 = w and pg_temp.scheda(w) = 'IT/Piemonte',
+    coalesce(pg_temp.scheda(w), 'nessuna'));
+
+  -- 36. Una scheda staff o con regione non si cambia dalla porta utente.
+  w := pg_temp.aggiungi(u2, 'Gaja Geo', 'Sori', 2015, 'Toscana', 'IT', 'geo09-fill-0004');
+  v := pg_temp.aggiungi(u1, 'Gaja Geo', 'Sori', 2015, 'Piemonte', 'IT', 'geo09-fill-0005');
+  insert into esiti_12zzza values (36,
+    'una scheda con regione non cambia quando un altro utente porta una regione diversa',
+    v = w and pg_temp.scheda(w) = 'IT/Toscana', coalesce(pg_temp.scheda(w), 'nessuna'));
+
+  -- 37. Transizioni di un annuncio gia pubblicato: la guardia non le blocca, e la scheda non perde la regione.
+  w := pg_temp.aggiungi(u2, 'Produttore Vendita', 'Vino Transizioni', 2013, 'Toscana', 'IT', 'geo09-tr-0001');
+  v := pg_temp.scrivi(null, 'postgres', format(
+    $q$insert into public.listings (slug, seller_id, bottle_unit_id, stato, prezzo_cents, immagini, published_at)
+       select 'geo09-tr-1', %L::uuid, b.id, 'attivo', 5000, array['annunci/geo09.webp'], now()
+       from public.bottle_units b where b.wine_id = %L::uuid$q$, u2, w));
+  v2 := pg_temp.scrivi(null, 'postgres', $q$update public.wines set regione = null where slug like 'produttore-vendita-vino-transizioni%'$q$);
+  v3 := pg_temp.scrivi(null, 'postgres', $q$update public.listings set stato = 'riservato' where slug = 'geo09-tr-1'$q$);
+  insert into esiti_12zzza values (37,
+    'con un annuncio in corso la scheda non puo perdere paese e regione; attivo -> riservato resta possibile',
+    v = '' and v2 like 'P0001|%annuncio in corso%' and v3 = '',
+    format('%s ## %s ## %s', left(v, 60), left(v2, 80), left(v3, 60)));
+
+  -- 38. Caratteri invisibili nella dichiarazione (escape e insieme completo).
+  w := pg_temp.aggiungi(u1, 'Marani Geo', 'Rkatsiteli', 2020, '', 'GE', 'geo09-inv-0001', 'Zona ' || chr(8288) || 'x');
+  v := pg_temp.aggiungi(u1, 'Marani Geo', 'Rkatsiteli', 2020, '', 'GE', 'geo09-inv-0002', 'Zona ' || chr(65279) || 'x');
+  v2 := pg_temp.aggiungi(u1, 'Marani Geo', 'Rkatsiteli', 2020, '', 'GE', 'geo09-inv-0003', 'Zona ' || chr(173) || 'x');
+  insert into esiti_12zzza values (38,
+    'U+2060, U+FEFF e il trattino morbido nella dichiarazione sono rifiutati',
+    w like 'P0001|%caratteri non ammessi%' and v like 'P0001|%caratteri non ammessi%' and v2 like 'P0001|%caratteri non ammessi%',
+    format('%s ## %s ## %s', left(w, 50), left(v, 50), left(v2, 50)));
+end $;
 
 select id, descrizione, passed, detail from esiti_12zzza order by id;
 

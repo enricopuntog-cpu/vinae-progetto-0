@@ -1,7 +1,7 @@
 # WI-EXECUTION-09 — Geografia internazionale e bottiglia sconosciuta
 
 Stato: **sul ramo `claude/wi-execution-09-geografia`, non mergiato, non applicato in Production** (6 dicembre 2026).
-Ledger Production atteso dopo l'integrazione: 172 (`20261212100000`, `20261212110000`).
+Ledger Production atteso dopo l'integrazione: 173 (`20261212100000`, `20261212110000`, `20261212120000`).
 
 ## Il difetto
 
@@ -81,8 +81,30 @@ attribuzione resta quella di [`SOURCE_REGISTRY.md`](SOURCE_REGISTRY.md). Nessun 
   sulla scheda). Il requisito non cambia, ma ora lo difende il database: `listings_geografia_guard` rifiuta un annuncio
   `in_revisione`/`attivo`/`riservato` su una scheda senza paese e regione, e il wizard lo dice prima. La bozza e il
   percorso personale restano possibili.
-- Il flusso **Partner** (inventario commerciale) continua a richiedere la regione; `WineRegionsService.elenco()` resta sulle
-  17 voci storiche (ordine < 1000) finché il Partner non avrà il suo selettore di paese.
+- Il flusso **Partner** (inventario commerciale) continua a richiedere la regione; `WineRegionsService.elenco()` resta sul
+  perimetro storico (le venti regioni italiane e Champagne) finché il Partner non avrà il suo selettore di paese.
+
+## Correzioni dalla revisione indipendente (migration `20261212120000`)
+
+La revisione (sicurezza/DB e frontend, sola lettura) non ha trovato P0. Corretto in una migration nuova, senza toccare le due già nel ramo:
+
+- **Scheda utente senza regione che occupa la tripletta**: chi porta dopo un Paese e una Regione validi la completa
+  (`private.catalogo_vino_utente_completa`), solo da NULL a valore, solo su schede `utente`, mai sovrascrivendo; con un altro paese non si tocca.
+- **Annunci**: la guardia vale all'ingresso; un annuncio già pubblicato sulla stessa bottiglia cambia stato (riserva, rilascio,
+  ripristino) senza essere bloccato. In più, una scheda con un annuncio in revisione/attivo/riservato non può perdere paese o regione
+  (trigger `wines_geografia_non_annullabile`, vale anche per chi scrive con privilegi).
+- **Input**: tetto di 80 caratteri su paese e regione prima di normalizzarli, messaggio che non ripete il testo; senza paese, il nome di
+  un paese non deduce una regione omonima (Moldova, Macedonia, Georgia); filtro dei caratteri invisibili della dichiarazione scritto con
+  escape e insieme completo (U+2060–2064, FEFF, 00AD, 061C, 2028–202E, 2066–2069).
+- **Frontend**: il motivo per cui «Continua» è spento è sempre scritto sotto la Regione (anche in Cantina); un'uscita esplicita («Paese non
+  identificato», «Regione non presente») non si sovrascrive con un suggerimento; con l'elenco non ancora caricato il toast dice che Paese e
+  Regione non sono stati applicati; `elenco()` per il Partner copre tutte le venti regioni italiane; parità di `normalizzaGeo` provata
+  su tutti i 43 caratteri della tabella del database.
+- **Limite noto, non corretto di proposito**: `vini_normalizza` non traduce ș ț ă ő ű ě ř ů ą ę ğ ı ş né «æ» in «ae» in tutte le varianti
+  oltre quelle già coperte; la funzione fa parte dell'impronta di promozione di DATA READY e non si tocca qui. Un nome con quei caratteri si
+  confronta con la grafia già normalizzata del seed.
+- **Nota di prodotto da confermare**: con il consenso al catalogo, la dichiarazione personale diventa il testo di regione della proposta al
+  curatore (non un dato approvato).
 
 ## Dati precedenti e compatibilità
 
@@ -103,5 +125,8 @@ lo staging LWIN non è esposto (nessun grant, nessuna vista). Il gate DB include
 
 1. Completare in seguito la provenienza **canonica** di una scheda utente (oggi si dichiara solo come nota personale): serve
    una porta che riempia solo i campi NULL, solo per il creatore, con la stessa risoluzione. Non costruita.
-2. Selettore di paese nel flusso Partner (oggi `elenco()` storico) e nel filtro di Esplora (oggi per nome).
-3. Promuovere a regione le denominazioni escluse di maggior interesse, e portare in seed i nomi italiani di altri paesi.
+2. Selettore di paese nel flusso Partner (oggi `elenco()` storico, e le porte Partner non accettano ancora `p_paese`: la Mosella
+   resterebbe ambigua) e nel filtro di Esplora (oggi per nome).
+3. Una bottiglia già in Cantina senza paese o regione non è precontrollata all'ingresso del wizard di vendita: il blocco arriva dalla guardia
+   del database, con il suo messaggio.
+4. Promuovere a regione le denominazioni escluse di maggior interesse, e portare in seed i nomi italiani di altri paesi.

@@ -30,11 +30,19 @@ const riquadro = async (page: Page, selettore: string) => {
   return box;
 };
 
-/** Compila produttore, nome e annata, poi percorre il wizard fino all'aggiunta in Cantina privata. */
+/**
+ * Percorre il wizard fino all'aggiunta in Cantina privata. Ogni giro aspetta che compaia «Continua» o il pulsante
+ * finale: subito dopo la scelta di una tendina Radix il resto della pagina è ancora `aria-hidden` e un conteggio
+ * immediato direbbe zero pulsanti.
+ */
 const aggiungiInCantina = async (page: Page): Promise<void> => {
   const continua = page.getByRole("button", { name: /Continua/ });
-  for (let passo = 0; passo < 8 && (await continua.count()) > 0; passo++) await continua.click();
   const finale = page.getByRole("button", { name: "Aggiungi alla cantina privata", exact: true });
+  for (let passo = 0; passo < 8; passo++) {
+    await expect(continua.or(finale)).toBeVisible();
+    if (await finale.isVisible()) break;
+    await continua.click();
+  }
   await expect(finale).toBeVisible();
   await finale.click();
   await page.waitForURL(/\/cantina/);
@@ -123,12 +131,16 @@ test.describe("Geografia internazionale @cross", () => {
   test("senza paese non si prosegue, e il messaggio dice cosa fare", async ({ browser, diagnostica }, info) => {
     const { contesto, page } = await apriIdentificazioneSemplice(browser, info, diagnostica);
     await compila(page, `Senza paese ${etichetta}`);
-    await page.getByRole("button", { name: /Continua/ }).click();
-    await expect(page.getByRole("heading", { name: "Identificazione", exact: true })).toBeVisible();
-    await expect(page.getByText(/Scegli il Paese di provenienza/).first()).toBeVisible();
+    const continua = page.getByRole("button", { name: /Continua/ });
+    // «Continua» resta spento e il motivo è scritto sotto la Regione, non solo in un toast.
+    await expect(continua).toBeDisabled();
+    await expect(page.getByTestId("provenienza-motivo")).toContainText("Scegli il Paese di provenienza");
     await scegliPaese(page, "Italia");
-    await page.getByRole("button", { name: /Continua/ }).click();
-    await expect(page.getByText(/Scegli la Regione vinicola/).first()).toBeVisible();
+    await expect(continua).toBeDisabled();
+    await expect(page.getByTestId("provenienza-motivo")).toContainText("Scegli la Regione vinicola");
+    await scegliRegione(page, "Piemonte");
+    await expect(continua).toBeEnabled();
+    await expect(page.getByTestId("provenienza-motivo")).toHaveCount(0);
     await contesto.close();
   });
 });
