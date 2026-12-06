@@ -259,3 +259,106 @@ dichiarati in quella pagina: da confermare prima di scegliere). Richiede dal fou
 termini, inserire l'indirizzo del controllo come secret GitHub. Il segnale non contiene dati. Non copre il ritardo dei
 payout, che richiede un avviatore puntuale (decisione separata, prima dei pagamenti). Nessun account, servizio o secret
 è stato creato.
+
+**Superato dal capitolo seguente** (stesso giorno): le condizioni del piano sono state verificate e il segnale parte
+dall'avviatore puntuale e dall'osservatore, non dal monitor GitHub, che gira troppo di rado per fare da riferimento.
+
+## Avviatore puntuale e controllo di assenza (5 dicembre 2026, issue #322): predisposto, non attivato
+
+**Perché non basta toccare GitHub.** Il monitor è pianificato 48 volte al giorno e gira circa una o due volte: la
+frequenza dichiarata non è una garanzia, e un cron più fitto non è una correzione.
+
+**Disegno.** Lo stesso runner (`.github/scripts/payouts-release-job.mjs`) passa a un ospite con un cron proprio, fuori
+da GitHub e da Supabase. **Un solo avviatore alla volta:** quando l'ospite è attivo, la variabile GitHub
+`PAYOUTS_SCHEDULER_ENABLED` non deve valere `true`; il workflow resta nel repository come ritorno, spento. Chi esegue il
+lavoro segnala la propria presenza (`VINEA_PRESENZA_URL`) **solo a esito sano**; un controllo di assenza esterno avvisa
+quando il segnale non arriva. Stessa cosa per l'osservatore di Sentinel.
+
+| Che cosa si guasta | Chi se ne accorge |
+|---|---|
+| l'ospite non avvia, l'invocazione fallisce, restano prelievi incerti o trattenuti oltre 24 ore | controllo di assenza (nessun segnale) |
+| Supabase fermo | controllo di assenza: l'invocazione fallisce |
+| Sentinel o i worker fermi | osservatore rosso, quindi nessun segnale |
+| l'osservatore stesso non gira | controllo di assenza |
+| il controllo di assenza fermo | nessuno: nessuno SLA, un solo fornitore |
+
+**Un avviatore alla volta resta la regola.** Un secondo Transfer è escluso dalla chiave di idempotenza e i prelievi
+hanno un solo esecutore. Dalla migration `20261210100000` anche lo stato dei payout degli ordini è protetto
+(`payout_prepara` dà un reclamo solo, provato da `wipay01` con due sessioni vere), ma il resto del giro non è stato
+collaudato con due invocazioni sovrapposte. In Production il 5/12 gli ordini sono zero.
+
+**Payout d'ordine irrisolti** (WI-EXECUTION-06). Esiti dopo il Transfer:
+
+| Esito | Stato | Chi lo ripropone |
+|---|---|---|
+| successo accertato | `trasferito` | nessuno |
+| rifiuto provato dal fornitore | `fallito` | nessuno |
+| senza prova (timeout, 5xx, risposta persa o non registrata) | `in_corso` | nessuno; non si contesta e non si riprende |
+| fallimento arrivato su un payout già bloccato | resta `bloccato` | nessuno; il giro lo conta fra i falliti |
+
+`payout_sanita()` (solo `service_role`) conta: gli ordini `fallito` non rimborsati per intero; gli `in_corso` incerti o
+fermi da oltre 15 minuti; gli ordini rimborsati per intero con Transfer riuscito; i rimborsi Accessori ambigui o falliti
+oltre la finestra di 23 ore. Finché un conteggio non è zero il job è rosso, **anche a pagamenti spenti**, e il segnale di
+presenza non parte. Il rosso resta finché qualcuno non risolve: un guasto nuovo va letto dai conteggi, non dal colore.
+
+**Non chiamare `payout_prepara` a mano.** La funzione accetta ancora un `fallito`, ma lo porta in `in_corso` e nessun
+esecutore consuma quel reclamo: nessun Transfer parte e l'ordine non è più contestabile.
+
+**WI-EXECUTION-07** (migration `20261211100000`): `payout_riconcilia` registra un Transfer d'ordine esistente e
+verificato (`docs/PAYOUT_ORDINI_RICONCILIAZIONE_RUNBOOK.md`); un incerto non diventa `fallito` per un rifiuto
+successivo; un secondo Transfer non sparisce; il reclamo non parte mentre un evento cambia l'incasso; sono contati
+anche i rimborsi parziali con Transfer e i conflitti (`ordini_payout_in_conflitto`, `payout_in_conflitto` nel job).
+Dopo la revisione (`20261211110000`): un payout già tentato non rientra in coda passando da una contestazione
+(`tentativo_precedente`), l'operatore può registrare un secondo Transfer, e il job elenca tutti i conteggi aperti.
+
+**Ancora aperto, prima di accendere i pagamenti:**
+
+1. nessuna verifica **negativa** né recupero di un `fallito`: quale prova basta, dopo quanto e se ritentare è una
+   decisione del founder;
+2. un rimborso del vino eseguito presso il fornitore mentre il Transfer è in volo non si può fermare dal database: si
+   conta. Serve una regola operativa (runbook) o una politica di reversal;
+3. la chiusura di un rimborso Accessori dipende da `charge.refunded` con l'elenco `refunds` nel corpo: da provare con la
+   versione dell'API Stripe effettivamente configurata (non verificata);
+4. i rimborsi Accessori ambigui non hanno una porta di recupero e quelli `inviato` e mai confermati non sono contati;
+5. un ordine già tentato e rientrato in attesa, o respinta la contestazione dopo il Transfer, non ha una porta che lo
+   chiuda: resta contato.
+
+**Ordine di rilascio:** le quattro migration (`20261210100000`, `20261211100000`, `20261211110000`, `20261211120000`)
+prima o insieme alla Edge Function, con i pagamenti spenti. Con la Edge nuova e il database vecchio il giro risponde 502; con la Edge vecchia e il database nuovo
+il job non vede i conflitti.
+
+**Fornitore del controllo, verificato il 5/12 su pagine ufficiali.** Healthchecks.io «Hobbyist»: 20 controlli, la FAQ
+ammette il monitoraggio dell'infrastruttura aziendale, avvisi per email, server in Germania, periodo e tolleranza da
+60 secondi; **non firma DPA**, conserva IP e user agent del segnale, nessuno SLA
+([prezzi](https://healthchecks.io/pricing/), [FAQ](https://healthchecks.io/faq/),
+[privacy](https://healthchecks.io/privacy/)). Alternative: Sentry Crons (DPA pubblico, un solo controllo gratuito);
+UptimeRobot esclude gli heartbeat dal piano gratuito; Better Stack e Cronitor presentano il gratuito per progetti
+personali. Raccomandazione: Healthchecks.io, due controlli (payout: periodo 6 ore, tolleranza 1 ora; osservatore:
+periodo 30 minuti, tolleranza 30 minuti).
+
+**Ospite.** Cron di Railway nel progetto esistente: può slittare di alcuni minuti, intervallo minimo 5 minuti, salta il
+giro se il precedente è ancora attivo, compreso nel consumo del piano Hobby
+([documentazione](https://docs.railway.com/reference/cron-jobs)). `pg_cron` è stato scartato: la risposta di `pg_net`
+è asincrona e conservata 6 ore, i controlli del runner andrebbero riscritti in SQL e starebbe sullo stesso fornitore
+della cosa sorvegliata.
+
+| Servizio | Impostazioni | Variabili (le inserisce il founder) |
+|---|---|---|
+| avviatore payout | `RAILWAY_DOCKERFILE_PATH=tools/infra/payouts-release.Dockerfile`, radice del repository, cron `30 */6 * * *`; watch paths: il Dockerfile, il runner, `tools/company-brain/lib/presenza.mjs` | `SUPABASE_URL`, `SUPABASE_ANON_KEY` (publishable), `PAYOUTS_JOB_TOKEN`, `VINEA_PRESENZA_URL`, `PAYOUTS_SCHEDULER_ENABLED=true` per ultima |
+| osservatore | immagine di `tools/company-brain/Dockerfile`, comando `bun tools/company-brain/osservatore.mjs` al posto del worker, cron `*/30 * * * *` | `VINEA_OBSERVER_DATABASE_URL` (login solo `brain_monitor_read`), `VINEA_DB_CA_PEM`, `VINEA_PRESENZA_URL` |
+
+**Accensione, in quest'ordine:** (1) variabile GitHub `PAYOUTS_SCHEDULER_ENABLED` diversa da `true` e nessuna corsa del
+workflow in volo; (2) sull'ospite `PAYOUTS_SCHEDULER_ENABLED=true`. Prova: un giro con `payouts-release … ok
+enabled=false` e `presenza=consegnato`, controllo verde; poi si toglie il cron per una finestra e si verifica che
+l'avviso arrivi davvero per email. **Ritorno, in ordine inverso:** prima l'ospite spento (variabile e cron rimossi), poi
+la variabile GitHub di nuovo `true`.
+
+**Effetto sul monitor.** Con la variabile GitHub spenta il monitor esistente non controlla più le corse dei payout
+(`technical-heartbeat.mjs` le legge solo a variabile `true`): per i payout resta il solo controllo di assenza. Nessun
+codice del monitor cambia.
+
+**Decisioni richieste al founder:** servizio Railway (spesa a consumo), account del controllo di assenza e accettazione
+dei termini (senza DPA), dove vive il job token (oggi GitHub ed Edge Function: diventa anche Railway).
+
+**La #322 resta aperta.** Finché il founder non decide, nulla cambia. Si chiude solo dopo l'accensione, con le evidenze
+della puntualità dell'ospite e dell'avviso di assenza ricevuto.

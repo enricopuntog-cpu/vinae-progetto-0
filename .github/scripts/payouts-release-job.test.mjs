@@ -404,3 +404,110 @@ test("#322: un'invocazione fallita non attesta alcun esito", async () => {
     assert.equal(await esitoDichiarato({ env: ENV, fetchImpl }), "");
   }
 });
+
+// Issue #322 — segnale di presenza: solo dopo un'invocazione riuscita e sana, mai al posto dell'esito.
+const URL_PRESENZA = "https://presenza.test/ping/segreto-sintetico-del-test";
+const conPresenza = (risposta, rispostaPresenza = () => new Response("OK")) => {
+  const chiamate = [];
+  const fetchImpl = async (url, options) => {
+    chiamate.push(String(url));
+    if (String(url) === URL_PRESENZA) return rispostaPresenza(options);
+    return risposta();
+  };
+  return { chiamate, fetchImpl };
+};
+
+test("dopo un giro riuscito e sano parte un solo segnale di presenza, e l'indirizzo non finisce nei log", async () => {
+  const { chiamate, fetchImpl } = conPresenza(() => Response.json(payload()));
+  const env = { ...ENV, VINEA_PRESENZA_URL: URL_PRESENZA };
+  const { risultato, log } = await conLogCatturati({ env, fetchImpl });
+  assert.equal(risultato.stato, "eseguito");
+  assert.equal(risultato.presenza, "consegnato");
+  assert.equal(chiamate.filter((url) => url === URL_PRESENZA).length, 1);
+  assert.equal(chiamate.at(-1), URL_PRESENZA);
+  assert.match(log, /presenza=consegnato/);
+  assert.equal(log.includes("segreto-sintetico"), false);
+});
+
+test("un segnale di presenza fallito non rende fallito il giro riuscito", async () => {
+  const { fetchImpl } = conPresenza(() => Response.json(payload()), () => {
+    throw new Error("rete assente");
+  });
+  const env = { ...ENV, VINEA_PRESENZA_URL: URL_PRESENZA };
+  const { risultato } = await conLogCatturati({ env, fetchImpl });
+  assert.equal(risultato.stato, "eseguito");
+  assert.equal(risultato.presenza, "non_consegnato");
+});
+
+test("nessun segnale di presenza se il giro fallisce, trova lavoro non sano o lo scheduler è spento", async () => {
+  for (const rispostaFunzione of [
+    () => new Response("no", { status: 502 }),
+    () => Response.json(payload({ falliti: 1 })),
+    () => Response.json(payload({ trattenuti_scaduti_oltre_24h: 2 })),
+    () => Response.json(payload({ prelievi_incerti_aperti: 1 })),
+  ]) {
+    const { chiamate, fetchImpl } = conPresenza(rispostaFunzione);
+    const env = { ...ENV, VINEA_PRESENZA_URL: URL_PRESENZA };
+    await assert.rejects(conLogCatturati({ env, fetchImpl }));
+    // Confronto per uguaglianza su ogni chiamata: nessuna è andata all'indirizzo del segnale.
+    assert.equal(chiamate.filter((url) => url === URL_PRESENZA).length, 0);
+  }
+  const spento = conPresenza(vietaFetch);
+  await conLogCatturati({
+    env: { VINEA_PRESENZA_URL: URL_PRESENZA, PAYOUTS_SCHEDULER_ENABLED: "false" },
+    fetchImpl: spento.fetchImpl,
+  });
+  assert.equal(spento.chiamate.length, 0);
+});
+
+test("senza VINEA_PRESENZA_URL il giro non fa richieste in più", async () => {
+  const { chiamate, fetchImpl } = conPresenza(() => Response.json(payload()));
+  const { risultato } = await conLogCatturati({ env: ENV, fetchImpl });
+  assert.equal(risultato.presenza, "non_configurato");
+  assert.equal(chiamate.length, 1);
+});
+
+// WI-EXECUTION-06, fase D: ciò che nessuna esecuzione chiude da sola non può sembrare sano.
+const IRRISOLTI = [
+  ["payout_incerti", /esito incerto/],
+  ["payout_ordini_falliti", /Payout di ordini falliti/],
+  ["payout_ordini_fermi", /Payout di ordini fermi/],
+  ["payout_rimborsati_con_transfer", /Ordini rimborsati con Transfer/],
+  ["payout_in_conflitto", /Payout di ordini in conflitto/],
+  ["rimborsi_accessori_da_riconciliare", /Rimborsi Accessori da riconciliare/],
+];
+
+for (const [campo, messaggio] of IRRISOLTI) {
+  test(`${campo} maggiore di zero rende rosso il giro, anche a pagamenti spenti, e zittisce il segnale`, async () => {
+    const spenti = { payments_enabled: false, trasferiti: 0, gia_trasferiti: 0, auto_rilasciati: 0 };
+    for (const base of [{}, spenti]) {
+      const { chiamate, fetchImpl } = conPresenza(() => Response.json(payload({ ...base, [campo]: 1 })));
+      const env = { ...ENV, VINEA_PRESENZA_URL: URL_PRESENZA };
+      await assert.rejects(conLogCatturati({ env, fetchImpl }), messaggio);
+      assert.equal(chiamate.filter((url) => url === URL_PRESENZA).length, 0);
+    }
+  });
+
+  test(`${campo} a zero o assente resta sano; un valore non intero è un payload inatteso`, async () => {
+    for (const extra of [{ [campo]: 0 }, {}]) {
+      const { risultato } = await conLogCatturati({ env: ENV, fetchImpl: async () => Response.json(payload(extra)) });
+      assert.equal(risultato.stato, "eseguito");
+    }
+    await assert.rejects(
+      conLogCatturati({ env: ENV, fetchImpl: async () => Response.json(payload({ [campo]: "1" })) }),
+      /Payload inatteso/,
+    );
+  });
+}
+
+// Un conflitto senza porta di chiusura resta per sempre: non deve nascondere ciò che arriva dopo.
+test("più conteggi irrisolti compaiono tutti nello stesso errore", async () => {
+  const fetchImpl = async () =>
+    Response.json(payload({ payout_rimborsati_con_transfer: 1, payout_in_conflitto: 2, trattenuti_scaduti_oltre_24h: 3 }));
+  await assert.rejects(conLogCatturati({ env: ENV, fetchImpl }), (errore) => {
+    assert.match(errore.message, /Ordini rimborsati con Transfer riuscito: 1/);
+    assert.match(errore.message, /Payout di ordini in conflitto da verificare: 2/);
+    assert.match(errore.message, /3 ordini trattenuti oltre 24h/);
+    return true;
+  });
+});

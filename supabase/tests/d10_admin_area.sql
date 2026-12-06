@@ -537,7 +537,7 @@ select pg_temp.registra(24, 'DENARO',
     select string_agg(stato::text, ',' order by idempotency_key)
     from public.payouts where order_id::text like 'd10a4%'
   $$) = 'bloccato,bloccato,bloccato,bloccato',
-  'payout_prepara riprende la riga da se: la porta non la tocca');
+  'la porta non la tocca; dopo 20261211110000 una riga gia tentata non si riprende da sola');
 
 select pg_temp.registra(25, 'DENARO',
   'Nessun movimento inventato: zero pagamenti e zero trasferimenti creati',

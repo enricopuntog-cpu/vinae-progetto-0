@@ -76,6 +76,17 @@ type Esito = {
   prelievi_orfani_marcati: number;
   /** Stock: prelievi in `esito_incerto` di qualunque età, finché nessuno li riconcilia. */
   prelievi_incerti_aperti: number;
+  /** Transfer di ordini di questa esecuzione il cui esito non è provato: l'ordine resta `in_corso`. */
+  payout_incerti: number;
+  /** Stock (`payout_sanita`): ordini `fallito` e `in_corso` fermi; nessuna coda li ripropone. */
+  payout_ordini_falliti: number;
+  payout_ordini_fermi: number;
+  /** Stock: ordini rimborsati, anche in parte, il cui Transfer risulta riuscito. Denaro uscito due volte. */
+  payout_rimborsati_con_transfer: number;
+  /** Stock: più Transfer per un ordine, o Transfer su un ordine contestato o già accreditato nel saldo. */
+  payout_in_conflitto: number;
+  /** Stock: rimborsi Accessori ambigui o falliti oltre la finestra di idempotenza, non più ritentati. */
+  rimborsi_accessori_da_riconciliare: number;
   ricavi_accessori_rilasciati: number;
   rimborsi_accessori_inviati: number;
   rimborsi_accessori_bloccati: number;
@@ -184,6 +195,24 @@ const contaPrelieviIncerti = async (supabase: SupabaseClient): Promise<number> =
   return count;
 };
 
+/** Ciò che nessuna esecuzione chiuderà da sola: contato a ogni giro, anche con i pagamenti spenti. */
+const leggiSanitaPayout = async (supabase: SupabaseClient, esito: Esito): Promise<void> => {
+  const { data, error } = await supabase.rpc("payout_sanita");
+  const conteggi = data as Record<string, unknown> | null;
+  const campi = [
+    ["payout_ordini_falliti", "ordini_payout_falliti"],
+    ["payout_ordini_fermi", "ordini_payout_fermi"],
+    ["payout_rimborsati_con_transfer", "ordini_rimborsati_con_transfer"],
+    ["payout_in_conflitto", "ordini_payout_in_conflitto"],
+    ["rimborsi_accessori_da_riconciliare", "rimborsi_accessori_da_riconciliare"],
+  ] as const;
+  if (error || !conteggi || campi.some(([, nome]) => !Number.isInteger(conteggi[nome]))) {
+    console.error("[payouts-release] sanita dei payout non disponibile", { code: error?.code });
+    throw new Error("sanita_non_disponibile");
+  }
+  for (const [campo, nome] of campi) esito[campo] = conteggi[nome] as number;
+};
+
 const rilascia = async (
   supabase: SupabaseClient,
   orderId: string,
@@ -216,17 +245,21 @@ const rilascia = async (
     idempotencyKey: preparazione.idempotency_key!,
   });
 
-  const { error: registrazioneError } = await supabase.rpc("payout_registra_esito", {
-    p_payout_id: preparazione.payout_id,
-    p_ok: transfer.ok,
-    p_provider_transfer_id: transfer.ok ? transfer.data.transferId : null,
-    p_errore: transfer.ok ? null : transfer.error,
-  });
+  const { data: registrazione, error: registrazioneError } = await supabase.rpc(
+    "payout_registra_esito",
+    {
+      p_payout_id: preparazione.payout_id,
+      p_ok: transfer.ok,
+      p_provider_transfer_id: transfer.ok ? transfer.data.transferId : null,
+      p_errore: transfer.ok ? null : transfer.error,
+      // Solo un rifiuto PROVATO. L'assenza di classificazione è un'incertezza.
+      p_rifiutato: !transfer.ok && transfer.esito === "rifiutato",
+    },
+  );
   if (registrazioneError) {
-    // Il denaro può essere partito senza che il nostro stato lo registri. La
-    // riparazione non si tenta qui: la chiave di idempotenza è derivata
-    // dall'ordine, quindi la prossima esecuzione ripropone lo stesso Transfer e
-    // il fornitore lo rifiuta come duplicato invece di pagarlo due volte.
+    // Il denaro può essere partito senza che il nostro stato lo registri. L'ordine resta
+    // `in_corso`: nessuna coda lo ripropone, non si contesta e `payout_sanita` lo conta
+    // finché qualcuno non lo verifica presso il fornitore.
     console.error("[payouts-release] registrazione esito fallita", {
       orderId,
       payoutId: preparazione.payout_id,
@@ -236,8 +269,29 @@ const rilascia = async (
     return;
   }
 
-  if (transfer.ok) esito.trasferiti += 1;
-  else esito.falliti += 1;
+  if (registrazione === "conflict") {
+    // Il database aveva già un altro Transfer per questo ordine: il denaro può essere uscito due volte.
+    console.error("[payouts-release] ANOMALIA: secondo Transfer sullo stesso ordine", {
+      orderId,
+      payoutId: preparazione.payout_id,
+    });
+    esito.falliti += 1;
+    return;
+  }
+  if (transfer.ok) {
+    esito.trasferiti += 1;
+    return;
+  }
+  if (registrazione === "uncertain") {
+    console.error("[payouts-release] esito del trasferimento incerto: ordine fermo", {
+      orderId,
+      errore: transfer.error,
+    });
+    esito.payout_incerti += 1;
+    return;
+  }
+  // `failed` e anche `ignored` (blocco intervenuto mentre il Transfer era in volo): mai in silenzio.
+  esito.falliti += 1;
 };
 
 /**
@@ -441,6 +495,12 @@ Deno.serve(async (request) => {
     prelievi_incerti: 0,
     prelievi_orfani_marcati: 0,
     prelievi_incerti_aperti: 0,
+    payout_incerti: 0,
+    payout_ordini_falliti: 0,
+    payout_ordini_fermi: 0,
+    payout_rimborsati_con_transfer: 0,
+    payout_in_conflitto: 0,
+    rimborsi_accessori_da_riconciliare: 0,
     ricavi_accessori_rilasciati: 0,
     rimborsi_accessori_inviati: 0,
     rimborsi_accessori_bloccati: 0,
@@ -451,6 +511,7 @@ Deno.serve(async (request) => {
     try {
       esito.trattenuti_scaduti_oltre_24h = await contaTrattenutiScaduti(supabase);
       esito.prelievi_incerti_aperti = await contaPrelieviIncerti(supabase);
+      await leggiSanitaPayout(supabase, esito);
     } catch {
       return json({ error: "Controllo di sanita non disponibile." }, 502);
     }
@@ -533,6 +594,7 @@ Deno.serve(async (request) => {
   try {
     esito.trattenuti_scaduti_oltre_24h = await contaTrattenutiScaduti(supabase);
     esito.prelievi_incerti_aperti = await contaPrelieviIncerti(supabase);
+    await leggiSanitaPayout(supabase, esito);
   } catch {
     return json({ error: "Controllo di sanita non disponibile." }, 502);
   }

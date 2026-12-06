@@ -17,6 +17,7 @@ is_relevant_path() {
   case "$1" in
     supabase/migrations/* | supabase/config.toml | supabase/seed.sql \
       | supabase/tests/7c_* | supabase/tests/10b_sommelier_storico.sql \
+      | supabase/tests/price_intelligence_1a.sql \
       | supabase/tests/12e_* | supabase/tests/12f_* | supabase/tests/12g_* \
       | supabase/tests/12h_* | supabase/tests/12i_* | supabase/tests/12j_* \
       | supabase/tests/12k_* | supabase/tests/12l_* | supabase/tests/12m_* \
@@ -26,6 +27,7 @@ is_relevant_path() {
       | supabase/tests/12x_* | supabase/tests/12y_* | supabase/tests/12z* \
       | supabase/tests/wi004_* | supabase/tests/wi005b_* | supabase/functions/ai-sommelier/* \
       | supabase/tests/wi008* | supabase/tests/wi010_* | supabase/tests/wi01[1-9]* | supabase/tests/wi020* \
+      | supabase/tests/wiporte01_* | supabase/tests/wipay0* \
       | tools/company-brain/* \
       | frontend-next/src/lib/autenticita/* \
       | supabase/functions/_shared/sommelier-contesto.ts | supabase/functions/_shared/ai-* \
