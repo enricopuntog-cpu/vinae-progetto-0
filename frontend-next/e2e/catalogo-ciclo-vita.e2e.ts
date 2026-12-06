@@ -5,6 +5,7 @@ import { eseguiSql, ripristinaFixture } from "./support/db";
 import { attendiCaricamento } from "./support/pagina";
 import { expect, test } from "./support/test";
 import { PRODUTTORE_E2E, etichettaCorsa, leggiDalDatabase, preparaBottigliaInCantina, uuid, type BottigliaPreparata } from "./support/vino";
+import { scegliProvenienza } from "./support/provenienza";
 import { apriIdentificazione } from "./support/wizard-ricerca";
 
 /**
@@ -176,8 +177,7 @@ test.describe.serial("Catalogo vivo: dalla Cantina alla scheda senza LWIN, con r
     await page.getByLabel("Produttore", { exact: true }).fill(PRODUTTORE_E2E);
     await page.getByLabel("Nome / Etichetta", { exact: true }).fill(nomeWizard);
     await page.getByLabel("Annata", { exact: true }).fill("2019");
-    await page.getByLabel("Regione (obbligatoria)").click();
-    await page.getByRole("option", { name: "Piemonte", exact: true }).click();
+    await scegliProvenienza(page, "Italia", "Piemonte");
     const continua = page.getByRole("button", { name: /Continua/ });
     for (const titolo of ["Condizioni", "Provenienza e conservazione"]) {
       await continua.click();

@@ -184,6 +184,8 @@ export function CampiProvenienza({
   );
 }
 
+const ID_ELENCO_PAESI = "vendi-paese-elenco";
+
 /** Le stesse classi del `SelectTrigger`: il Paese ricercabile ha l'aspetto degli altri selettori. */
 const TRIGGER =
   "flex h-9 w-full items-center justify-between whitespace-nowrap rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm ring-offset-background cursor-pointer focus:outline-none focus:ring-1 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1";
@@ -219,6 +221,7 @@ function SelettorePaese({
           id={CAMPO_ID.paese}
           role="combobox"
           aria-expanded={aperto}
+          aria-controls={ID_ELENCO_PAESI}
           aria-required="true"
           aria-haspopup="listbox"
           disabled={geo === null}
@@ -228,7 +231,7 @@ function SelettorePaese({
           <ChevronDown className="h-4 w-4 opacity-50" />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-[var(--radix-popover-trigger-width)] min-w-[16rem] p-0">
+      <PopoverContent id={ID_ELENCO_PAESI} align="start" className="w-[var(--radix-popover-trigger-width)] min-w-[16rem] p-0">
         {/* Il confronto è quello del database: senza accenti né maiuscole, anche sugli alias («Germany» trova Germania). */}
         <Command
           filter={(voce, ricerca) => (normalizzaGeo(voce).includes(normalizzaGeo(ricerca)) ? 1 : 0)}

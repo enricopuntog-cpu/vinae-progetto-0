@@ -8,6 +8,7 @@ import { ripristinaFixture } from "./support/db";
 import { attendiCaricamento, problemiAccessibilita, senzaScorrimentoOrizzontale } from "./support/pagina";
 import { risolviBersaglio } from "./support/stack";
 import { expect, test } from "./support/test";
+import { scegliPaese } from "./support/provenienza";
 import { etichettaCorsa, preparaBottigliaInCantina } from "./support/vino";
 
 /**
@@ -191,6 +192,7 @@ test.describe("UX-FIX-03 wizard /vendi @cross", () => {
         await page.locator("#vendi-produttore").fill("Cantina di prova");
         await page.locator("#vendi-nome").fill("Vino di prova");
         await page.locator("#vendi-annata").fill("2016");
+        await scegliPaese(page, "Italia");
         await page.locator("#vendi-regione").click();
         await page.getByRole("option").first().click();
       }
@@ -224,6 +226,9 @@ test.describe("UX-FIX-03 wizard /vendi @cross", () => {
     }
     await expect(identificazione).toBeVisible();
 
+    // La regione dipende dal paese: finche il paese non e scelto il selettore resta chiuso.
+    await expect(page.locator("#vendi-regione")).toBeDisabled();
+    await scegliPaese(page, "Italia");
     const selettore = page.locator("#vendi-regione");
     await expect(selettore).toBeEnabled();
     await expect(selettore).toHaveAttribute("aria-expanded", "false");
