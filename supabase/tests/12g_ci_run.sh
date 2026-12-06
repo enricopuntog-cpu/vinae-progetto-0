@@ -748,6 +748,9 @@ run_grid "12zy Catalogo enologico canonico" 12zy_wi_001c_canonical_catalog.sql 3
 # WI-001C-FIX-01: audit del login dell'importatore (grafo transitivo delle appartenenze, grant diretti, proprieta) su ruoli reali
 # creati nella transazione; il testo della query e identico a LOGIN_AUDIT_SQL (tools/wine-catalog/lib/cloud-guards.mjs).
 run_grid "12zz Audit del login dell'importatore" 12zz_wi_001c_fix01_login_audit.sql 3
+# WI-EXECUTION-09: geografia internazionale (paese+regione, alias, chiave composita) e bottiglia sconosciuta nella Cantina personale.
+# Transazione chiusa da ROLLBACK, utenti `.test` e dati sintetici; nessun accesso a database remoti.
+run_grid "12zzza Geografia internazionale e bottiglia sconosciuta" 12zzza_wi_execution_09_geografia.sql 3
 # WI-001C-FIX-01 (D-3): serializzazione delle fusioni su DUE sessioni reali (barriera su pg_locks, nessuna fixture committata).
 conc_12zzf="$(E2E_DB_URL="$E2E_DB_URL" bash "$TESTS/12zz_wi_001c_fix01_concorrenza.sh")" \
   || { printf '%s\n' "$conc_12zzf"; die "12zz concorrenza fusioni: fallita."; }
