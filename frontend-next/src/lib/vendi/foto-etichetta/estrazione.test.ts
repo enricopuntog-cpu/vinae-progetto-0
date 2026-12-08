@@ -13,6 +13,13 @@ describe("estraiCampiDaTestoOcr", () => {
     expect(c.formato).toBe("0,75 L");
   });
 
+  it("WI-EXECUTION-14: riconosce anche tenute estere («Quinta», «Herdade») come produttore, non come nome", () => {
+    const c = estraiCampiDaTestoOcr("QUINTA FONTE SABBIA\nCielo Aperto\n2016\n750 ml");
+    expect(c.produttore).toBe("Quinta Fonte Sabbia");
+    expect(c.nome).toBe("Cielo Aperto");
+    expect(estraiCampiDaTestoOcr("Herdade do Sol Nascente\nVinha Velha\n2018").produttore).toBe("Herdade do Sol Nascente");
+  });
+
   it("usa «imbottigliato da» per il produttore quando c'è", () => {
     const c = estraiCampiDaTestoOcr("Barolo\nProdotto e imbottigliato da Azienda Fittizia S.r.l.\n2016");
     expect(c.produttore).toBe("Azienda Fittizia");
