@@ -57,7 +57,7 @@ $f$ select count(*) from brain.events $f$;
 
 -- Rilievi sintetici al posto di quelli del catalogo (reale). L'originale torna con il ROLLBACK.
 -- (1) prima prova con la funzione VERA su un catalogo vuoto.
-do $d$ begin perform set_config('wi011b.reale', brain.quality_cycle('wi011b')::text, true); end $d$;
+do $d$ begin perform set_config('wi011b.reale', brain.quality_cycle('wi011b')::text, true); end $d$;
 
 create or replace function brain.quality_findings()
 returns jsonb language plpgsql stable set search_path = '' as $$
