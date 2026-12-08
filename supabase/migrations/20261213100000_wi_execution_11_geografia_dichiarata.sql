@@ -417,3 +417,55 @@ revoke all on function public.scorte_partner_aggiungi(
   text, text, integer, text, text, text, integer, text, text[], text, text) from public, anon, authenticated, service_role;
 grant execute on function public.scorte_partner_aggiungi(
   text, text, integer, text, text, text, integer, text, text[], text, text) to authenticated;
+
+-- [7] Completare la provenienza di una bottiglia gia in Cantina, prima di venderla ---------------------------------------
+-- Una bottiglia della Cantina personale puo non avere Paese e Regione (e un percorso ammesso), ma per metterla in vendita
+-- servono: la guardia del database resta (listings_geografia_guard) e il wizard lo dice prima. Questa porta e il modo di
+-- completare il dato SENZA aggiungere un'altra bottiglia, con la stessa distinzione fra dato personale e dato condiviso:
+--   * il CREATORE della scheda utente la completa (NULL -> valore, mai una sovrascrittura): stato 'coincide';
+--   * chiunque altro possieda una bottiglia di quel vino conserva la propria indicazione come nota personale e la scheda
+--     condivisa non cambia: stato 'dichiarata' o 'in_conflitto'. Per vendere resta la curatela (o il creatore).
+create or replace function public.cellar_vino_provenienza_completa(
+  p_wine_slug text,
+  p_paese text,
+  p_regione text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_wine uuid;
+  v_paese text;
+  v_regione text;
+begin
+  if v_uid is null then
+    raise exception 'Devi accedere.' using errcode = '42501';
+  end if;
+  select w.id into v_wine from public.wines w where w.slug = p_wine_slug;
+  if v_wine is null or not exists (
+    select 1 from public.bottle_units bu
+    where bu.owner_id = v_uid and bu.wine_id = v_wine and bu.deleted_at is null
+  ) then
+    raise exception 'Questo vino non è nella tua Cantina.' using errcode = 'P0001';
+  end if;
+
+  perform private.rate_limit_consume('cellar:provenienza', 'user:' || v_uid::text, 20, 60);
+
+  -- Qui servono entrambi: e la provenienza che permette di vendere. Un valore non dell'elenco e un errore leggibile.
+  select g.paese, g.regione into v_paese, v_regione
+  from private.geografia_risolvi(p_paese, p_regione, false) g;
+
+  perform private.catalogo_vino_utente_completa(v_wine, v_paese, v_regione);
+  return jsonb_build_object('stato', private.catalogo_geografia_dichiara(v_wine, v_paese, v_regione));
+end;
+$$;
+
+comment on function public.cellar_vino_provenienza_completa(text, text, text) is
+  'Completa Paese e Regione di un vino della Cantina del chiamante: la scheda condivisa solo se il chiamante e il creatore '
+  '(NULL -> valore), altrimenti la scheda non cambia e l''indicazione resta una nota personale. Mai una sovrascrittura.';
+
+revoke all on function public.cellar_vino_provenienza_completa(text, text, text) from public, anon, authenticated, service_role;
+grant execute on function public.cellar_vino_provenienza_completa(text, text, text) to authenticated;

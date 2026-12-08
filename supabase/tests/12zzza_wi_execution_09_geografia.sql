@@ -560,6 +560,36 @@ begin
     not exists (select 1 from public.wine_personal_notes n where n.owner_id = u1 and n.wine_id::text = v2)
       and pg_temp.val(u1, 'authenticated', $q$select (public.scorte_partner_aggiungi('Partner Geo', 'Senza Regione', 2020, '', 'Bianco', '0,75 L', 1, 'geo11-par-0005', '{}'::text[], null, 'DE')->>'wineId')$q$) like 'P0001|%',
     '');
+
+  -- 51-55. WI-EXECUTION-11 / A.6: completare la provenienza di una bottiglia gia in Cantina, prima di venderla.
+  w := pg_temp.aggiungi(u2, 'Cantina Vendita', 'Senza Regione', 2017, '', null, 'geo11-ven-0001');
+  insert into esiti_12zzza values (51,
+    'un altro utente con una bottiglia di quella scheda non la completa: nota personale, scheda invariata, stato "dichiarata"',
+    pg_temp.aggiungi(u1, 'Cantina Vendita', 'Senza Regione', 2017, '', null, 'geo11-ven-0002') = w
+      and pg_temp.val(u1, 'authenticated', $q$select public.cellar_vino_provenienza_completa((select slug from public.wines where produttore = 'Cantina Vendita'), 'FR', 'Bordeaux')->>'stato'$q$) = 'dichiarata'
+      and pg_temp.scheda(w) = '-/-' and pg_temp.nota(u1, w) = 'FR/Bordeaux',
+    pg_temp.scheda(w) || ' ' || pg_temp.nota(u1, w));
+
+  v := pg_temp.val(u2, 'authenticated', $q$select public.cellar_vino_provenienza_completa((select slug from public.wines where produttore = 'Cantina Vendita'), 'IT', 'Toscana')->>'stato'$q$);
+  insert into esiti_12zzza values (52,
+    'il creatore completa la propria scheda dalla Cantina (stato coincide) e poi puo metterla in vendita; una seconda correzione non sovrascrive',
+    v = 'coincide' and pg_temp.scheda(w) = 'IT/Toscana'
+      and pg_temp.val(u2, 'authenticated', $q$select public.cellar_vino_provenienza_completa((select slug from public.wines where produttore = 'Cantina Vendita'), 'IT', 'Piemonte')->>'stato'$q$) = 'in_conflitto'
+      and pg_temp.scheda(w) = 'IT/Toscana',
+    v || ' ' || pg_temp.scheda(w));
+
+  insert into esiti_12zzza values (53,
+    'senza una bottiglia di quel vino la porta rifiuta (P0001); senza Regione rifiuta (P0001); paese non dell''elenco rifiuta',
+    pg_temp.val(u2, 'authenticated', $q$select public.cellar_vino_provenienza_completa('slug-che-non-esiste', 'IT', 'Toscana')::text$q$) like 'P0001|%'
+      and pg_temp.val(u2, 'authenticated', $q$select public.cellar_vino_provenienza_completa((select slug from public.wines where produttore = 'Cantina Vendita'), 'IT', '')::text$q$) like 'P0001|%'
+      and pg_temp.val(u2, 'authenticated', $q$select public.cellar_vino_provenienza_completa((select slug from public.wines where produttore = 'Cantina Vendita'), 'ZZ', 'Toscana')::text$q$) like 'P0001|%',
+    '');
+
+  insert into esiti_12zzza values (54,
+    'anon non esegue la porta; un utente senza bottiglie di quel vino non puo toccarlo',
+    pg_temp.val(null, 'anon', $q$select public.cellar_vino_provenienza_completa((select slug from public.wines where produttore = 'Cantina Vendita'), 'IT', 'Toscana')::text$q$) like '42501|%'
+      and pg_temp.val('e0900000-0000-4000-8000-000000000003', 'authenticated', $q$select public.cellar_vino_provenienza_completa((select slug from public.wines where produttore = 'Cantina Vendita'), 'IT', 'Toscana')::text$q$) not like '{%',
+    '');
 end $$;
 
 select id, descrizione, passed, detail from esiti_12zzza order by id;
