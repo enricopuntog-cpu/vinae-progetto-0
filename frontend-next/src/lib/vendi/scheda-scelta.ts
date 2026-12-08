@@ -8,13 +8,31 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { CandidatoVino } from "@/lib/vendi/foto-etichetta/candidati";
 import { scegliSchedaCatalogo } from "@/lib/cantina/selezione-catalogo";
 import { codiceErrore } from "@/lib/errore-per-log";
-import { eCodiceScheda } from "@/lib/wine-intelligence/codice-scheda";
+import type { CandidatoCodice } from "@/lib/barcode/lookup";
+import { eCodiceScheda, UUID_SCHEDA } from "@/lib/wine-intelligence/codice-scheda";
 
-export type SchedaScelta = { codice: string; produttore: string; nome: string };
+/** Da quale percorso dell'identificazione è arrivata la scelta: serve a dirlo all'utente, non cambia il codice. */
+export type OrigineScheda = "ricerca" | "etichetta" | "codice_barre";
 
-export function schedaDaCandidato(candidato: CandidatoVino | null): SchedaScelta | null {
+export type SchedaScelta = { codice: string; produttore: string; nome: string; origine?: OrigineScheda };
+
+export function schedaDaCandidato(candidato: CandidatoVino | null, origine?: OrigineScheda): SchedaScelta | null {
   const codice = candidato?.canonico?.codice;
-  return candidato && eCodiceScheda(codice) ? { codice, produttore: candidato.produttore, nome: candidato.nome } : null;
+  return candidato && eCodiceScheda(codice)
+    ? { codice, produttore: candidato.produttore, nome: candidato.nome, ...(origine ? { origine } : {}) }
+    : null;
+}
+
+/**
+ * WI-EXECUTION-14 — il candidato del codice a barre porta all'identità canonica per UUID (`vini_per_codice`), anche
+ * senza LWIN. Senza un UUID valido non c'è collegamento: il codice a barre resta una precompilazione. L'affidabilità
+ * dell'associazione (verificata o dichiarata) NON entra nella scelta: la scelta è personale e non la promuove.
+ */
+export function schedaDaCodice(candidato: CandidatoCodice): SchedaScelta | null {
+  const codice = candidato.vinoId;
+  return typeof codice === "string" && UUID_SCHEDA.test(codice)
+    ? { codice, produttore: candidato.produttore, nome: candidato.nome, origine: "codice_barre" }
+    : null;
 }
 
 const uguale = (a: string, b: string): boolean =>
@@ -26,6 +44,14 @@ export function schedaAncoraValida(
   correnti: { produttore: string; nome: string },
 ): SchedaScelta | null {
   return scheda && uguale(scheda.produttore, correnti.produttore) && uguale(scheda.nome, correnti.nome) ? scheda : null;
+}
+
+/** La scelta fatta e poi lasciata cadere perché produttore o nome sono cambiati: serve a dirlo, mai a ripristinarla da sola. */
+export function schedaDecaduta(
+  scheda: SchedaScelta | null,
+  correnti: { produttore: string; nome: string },
+): SchedaScelta | null {
+  return scheda && !schedaAncoraValida(scheda, correnti) ? scheda : null;
 }
 
 /** Solo un LWIN-7 è un campo ammesso nella proposta: un identificativo nativo resta nella scelta personale. */

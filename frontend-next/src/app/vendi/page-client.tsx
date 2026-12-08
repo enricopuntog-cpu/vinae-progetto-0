@@ -43,6 +43,7 @@ import { FotoGriglia } from "@/components/vinea/FotoGriglia";
 import { MAX_FOTO } from "@/lib/annunci/foto-modifica";
 import { FotoEtichettaPanel } from "./foto-etichetta-panel";
 import { RicercaManuale } from "./ricerca-manuale";
+import { RicercaCaratteristiche } from "./ricerca-caratteristiche";
 import { LookupCodiceBarre } from "@/components/vinea/LookupCodiceBarre";
 import { BetaActionNotice } from "@/components/vinea/BetaActionNotice";
 import { BottleSelector } from "@/app/vendi/bottle-selector";
@@ -180,9 +181,11 @@ function WizardVendi() {
     sorgenteEtichetta,
     applicaEtichetta,
     applicaRicercaManuale,
+    cercaCaratteristiche,
     portaCodici,
     applicaCodiceBarre,
     schedaScelta,
+    schedaPersa,
     condizioneDichiarata,
     dichiaraCondizione,
     supabase,
@@ -583,7 +586,12 @@ function WizardVendi() {
               applica={applicaRicercaManuale}
             />
 
+            {cercaCaratteristiche ? (
+              <RicercaCaratteristiche cerca={cercaCaratteristiche} applica={applicaRicercaManuale} />
+            ) : null}
+
             {schedaScelta ? <SchedaSceltaNota scheda={schedaScelta} proposta={proposteAttive} /> : null}
+            {!schedaScelta && schedaPersa ? <SchedaSceltaNota scheda={schedaPersa} decaduta /> : null}
 
             <div className="grid gap-3 md:grid-cols-2">
               <Field label="Produttore" htmlFor={CAMPO_ID.produttore}>

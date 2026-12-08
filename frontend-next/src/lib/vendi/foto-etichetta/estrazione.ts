@@ -31,7 +31,7 @@ const NON_NOME =
   /(%\s*vol|\bvol\.?\b|\balc\b|contiene|solfiti|sulphites|allergen|\bml\b|\bcl\b|\bprodotto\b|\bproduct of\b|\bproduit\b|imbottigliat|bottled|mis en bouteille|\bitalia\b|\bitaly\b|\bwine of\b|\bvino\b(?!\s+\p{L})|lotto|\bl\.\s?\d|riciclabile|ambiente|disperdere|gravidanza|pregnan|\bwww\.|@|\.com\b|\b\d{5}\b)/iu;
 
 const PAROLE_PRODUTTORE =
-  /\b(azienda agricola|az\.?\s?agr\.?|societ[àa] agricola|tenut[ae]|cantin[ae]|fattoria|castello|podere|casa vinicola|cascina|marchesi|conti|domaine|ch[âa]teau|bodega|weingut|vigneti|vignaioli|cooperativa)\b/iu;
+  /\b(azienda agricola|az\.?\s?agr\.?|societ[àa] agricola|tenut[ae]|cantin[ae]|fattoria|castello|podere|casa vinicola|cascina|marchesi|conti|domaine|ch[âa]teau|bodegas?|weingut|quinta|herdade|maison|azienda vinicola|vigneti|vignaioli|cooperativa)\b/iu;
 
 const DENOMINAZIONE = /\b(DOCG|DOC|IGT|IGP|DOP|AOC|AOP)\b/;
 

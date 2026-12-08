@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { risolviCodice } from "@/lib/barcode/lookup";
+import { schedaDaCodice } from "@/lib/vendi/scheda-scelta";
 import { candidatoDaRigaCodice, creaPortaCatalogo, formatoDaMl, FUNZIONE_CODICI } from "@/lib/barcode/porta-catalogo";
 
 const riga = (extra: Record<string, unknown> = {}) => ({
@@ -70,6 +71,14 @@ describe("creaPortaCatalogo", () => {
     expect(esito.ok && esito.data).toHaveLength(1);
     const chiamate = (c as unknown as { chiamate: Array<{ fn: string; args: unknown }> }).chiamate;
     expect(chiamate).toEqual([{ fn: FUNZIONE_CODICI, args: { p_codice: "04006381333931" } }]);
+  });
+  it("WI-EXECUTION-14: il candidato porta l'UUID dell'identità canonica e collega la scheda anche senza LWIN", async () => {
+    const esito = await creaPortaCatalogo(client({ data: [riga()] })).cercaPerChiave("04006381333931");
+    expect(esito.ok && esito.data[0]?.vinoId).toBe("11111111-1111-4111-8111-111111111111");
+    const scheda = esito.ok ? schedaDaCodice(esito.data[0]!) : null;
+    expect(scheda).toEqual({
+      codice: "11111111-1111-4111-8111-111111111111", produttore: "Produttore Sintetico", nome: "Vino Sintetico", origine: "codice_barre",
+    });
   });
   it("errore, limite di frequenza o rete caduta non sono risultati", async () => {
     expect((await creaPortaCatalogo(client({ error: { code: "rate_limit_exceeded" } })).cercaPerChiave("04006381333931")).ok).toBe(false);

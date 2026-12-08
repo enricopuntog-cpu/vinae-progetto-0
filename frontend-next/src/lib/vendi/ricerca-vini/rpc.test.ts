@@ -195,7 +195,7 @@ describe("integrazione con la valutazione e il contratto", () => {
     const r = aRisultatoRicerca(v);
     expect(r.identita).toEqual({
       id: "tignanello-2019", produttore: "Antinori", nome: "Tignanello", regione: "Toscana",
-      denominazione: "IGT", tipo: "Rosso", codiceLwin: null,
+      denominazione: "IGT", tipo: "Rosso", codiceLwin: null, idCanonico: null,
     });
     expect(r.annata).toBe(2019);
     expect(r.formato).toBe("0,75 L");
