@@ -1,7 +1,9 @@
+import { passwordFixture } from "./support/api";
+import { ripristinaFixture } from "./support/db";
 import { attendiCaricamento, senzaScorrimentoOrizzontale } from "./support/pagina";
 import { scegliPaese, scegliRegione } from "./support/provenienza";
 import { expect, test } from "./support/test";
-import { PRODUTTORE_E2E, etichettaCorsa, leggiDalDatabase } from "./support/vino";
+import { PRODUTTORE_E2E, etichettaCorsa, leggiDalDatabase, preparaBottigliaInCantina, pubblicaAnnuncioVino } from "./support/vino";
 import { istantanea } from "./support/wi020";
 import { apriIdentificazione } from "./support/wizard-ricerca";
 import type { Page } from "@playwright/test";
@@ -20,6 +22,11 @@ import type { Page } from "@playwright/test";
  */
 
 const etichetta = etichettaCorsa();
+
+// Autonoma: la suite non dipende dagli spec che la precedono per avere gli utenti di prova.
+test.beforeAll(() => {
+  ripristinaFixture(passwordFixture());
+});
 
 const apriIdentificazioneSemplice = async (browser: Parameters<typeof apriIdentificazione>[0], info: Parameters<typeof apriIdentificazione>[2], diagnostica: Parameters<typeof apriIdentificazione>[3]) =>
   apriIdentificazione(browser, "venditore", info, diagnostica);
@@ -218,6 +225,58 @@ test.describe("Geografia internazionale: inserimento in Cantina", () => {
     await scegliPaese(page, "Italia");
     await scegliPaese(page, "Francia");
     await expect(page.locator("#vendi-regione")).not.toContainText("Bordeaux");
+    await contesto.close();
+  });
+});
+
+/**
+ * WI-EXECUTION-11 · A.5 / A.6: la vendita di una bottiglia con provenienza incompleta si ferma prima del database
+ * e si completa dalla porta autorizzata; Esplora filtra per Paese (URL compatibili con quelli esistenti).
+ */
+test.describe("Geografia dichiarata: vendita da Cantina e filtro per Paese @cross", () => {
+  test("bottiglia con provenienza incompleta: la vendita è intercettata, si completa, poi si può procedere", async ({ browser, diagnostica }, info) => {
+    const nome = `Geo da vendere ${etichetta}`;
+    const { contesto, page } = await apriIdentificazioneSemplice(browser, info, diagnostica);
+    await compila(page, nome);
+    await page.getByRole("combobox", { name: "Paese di provenienza" }).click();
+    await page.getByRole("option", { name: "Paese non identificato" }).click();
+    await aggiungiInCantina(page);
+    expect(scheda(nome)).toBe("-/-");
+
+    const bottiglia = leggiDalDatabase(
+      `select b.id from public.bottle_units b join public.wines w on w.id = b.wine_id where w.nome = '${nome}' limit 1;`,
+    );
+    await page.goto(`/vendi?mode=sell&bottiglia=${bottiglia}`);
+    await attendiCaricamento(page);
+    const pannello = page.getByTestId("provenienza-mancante");
+    await expect(pannello).toBeVisible();
+    await expect(pannello.getByRole("button", { name: "Salva la provenienza" })).toBeDisabled();
+    await istantanea(page, info, "geografia-11-vendita-provenienza-mancante");
+
+    await pannello.getByRole("combobox").first().click();
+    await page.getByPlaceholder("Cerca un paese…").fill("Italia");
+    await page.getByRole("option", { name: "Italia", exact: true }).click();
+    await pannello.getByRole("combobox", { name: "Regione vinicola" }).click();
+    await page.getByRole("option", { name: "Piemonte", exact: true }).click();
+    await pannello.getByRole("button", { name: "Salva la provenienza" }).click();
+    await expect(page.getByTestId("provenienza-mancante")).toHaveCount(0);
+    // L'utente e il creatore della scheda: la scheda ora porta Paese e Regione canonici.
+    expect(scheda(nome)).toBe("IT/Piemonte");
+    await contesto.close();
+  });
+
+  test("Esplora: il filtro per Paese tiene solo gli annunci di quel Paese", async ({ browser, diagnostica }, info) => {
+    const nome = `Geo esplora ${etichetta}`;
+    const bottiglia = await preparaBottigliaInCantina("venditore", { nome });
+    await pubblicaAnnuncioVino("venditore", bottiglia.bottleUnitIds[0]!, 4300);
+    const { contesto, page } = await apriIdentificazioneSemplice(browser, info, diagnostica);
+    await page.goto("/esplora?paese=IT");
+    await attendiCaricamento(page);
+    await expect(page.getByText(nome).first()).toBeVisible();
+    await page.goto("/esplora?paese=FR");
+    await attendiCaricamento(page);
+    await expect(page.getByText(nome)).toHaveCount(0);
+    await senzaScorrimentoOrizzontale(page);
     await contesto.close();
   });
 });

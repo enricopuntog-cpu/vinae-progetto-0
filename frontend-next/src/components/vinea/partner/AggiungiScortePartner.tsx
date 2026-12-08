@@ -51,6 +51,9 @@ export function AggiungiScortePartner() {
   });
   // WI-EXECUTION-11: la stessa tassonomia della Cantina (Paese -> Regione); la regione resta obbligatoria per il Partner.
   const [geo, setGeo] = useState<Geografia | null>(null);
+  // Lettura dell'elenco fallita: si dice, e si puo riprovare (prima restava «Caricamento…» per sempre).
+  const [geoErrore, setGeoErrore] = useState(false);
+  const [tentativoGeo, setTentativoGeo] = useState(0);
   const regioni = regioniDelPaese(geo ?? { paesi: [], regioni: [] }, campi.paese);
   const [inCorso, setInCorso] = useState(false);
   // WI-016: con le proposte spente il comando non compare; il consenso non è mai preselezionato.
@@ -64,7 +67,13 @@ export function AggiungiScortePartner() {
     void creaWineRegionsService(getSupabaseClient())
       .geografia()
       .then((esito) => {
-        if (attivo && esito.ok) setGeo(esito.data);
+        if (!attivo) return;
+        if (esito.ok) {
+          setGeo(esito.data);
+          setGeoErrore(false);
+        } else {
+          setGeoErrore(true);
+        }
       });
     void proposteDisponibili(getSupabaseClient()).then((disponibili) => {
       if (attivo) setProposteAttive(disponibili);
@@ -72,7 +81,7 @@ export function AggiungiScortePartner() {
     return () => {
       attivo = false;
     };
-  }, []);
+  }, [tentativoGeo]);
 
   const invia = async () => {
     const annata = Number(campi.annata);
@@ -169,9 +178,17 @@ export function AggiungiScortePartner() {
           geo={geo}
           valore={campi.paese}
           onScegli={(iso) => setCampi((c) => ({ ...c, paese: iso, regione: "" }))}
-          segnaposto={geo ? "Scegli il Paese" : "Caricamento…"}
+          segnaposto={geo ? "Scegli il Paese" : geoErrore ? "Elenco non disponibile" : "Caricamento…"}
           ammettiNonIdentificato={false}
         />
+        {geoErrore && !geo ? (
+          <p className="text-xs text-destructive" role="alert">
+            L&apos;elenco dei paesi non si è caricato.{" "}
+            <button type="button" className="underline" onClick={() => setTentativoGeo((n) => n + 1)}>
+              Riprova
+            </button>
+          </p>
+        ) : null}
       </div>
       <div className="space-y-1">
         <Label>Regione</Label>

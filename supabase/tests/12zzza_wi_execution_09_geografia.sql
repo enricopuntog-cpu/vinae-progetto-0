@@ -26,6 +26,9 @@
 -- Tutto avviene in una transazione chiusa da ROLLBACK. Nel gate CI la esegue
 -- `12g_ci_run.sh`, prima delle fixture 12g.
 --
+-- WI-EXECUTION-11 (casi 35 e 39-55): un altro utente non completa la scheda condivisa (solo il creatore), la sua dichiarazione
+-- resta nota privata, il conflitto non sovrascrive, Partner con Paese, porta di completamento dalla Cantina.
+--
 -- Output: una riga per invariante `id, descrizione, passed, detail`.
 
 begin;
@@ -493,11 +496,11 @@ begin
       and pg_temp.scheda(w) = 'FR/Bordeaux' and v = 'in_conflitto' and pg_temp.nota(u2, w) = 'IT/Toscana',
     v || ' ' || coalesce(pg_temp.scheda(w), '-') || ' ' || pg_temp.nota(u2, w));
 
-  -- 43. Una dichiarazione successiva dello stesso proprietario non sovrascrive la prima.
+  -- 43. La dichiarazione piu recente dello stesso proprietario sostituisce la precedente (dato privato suo); la scheda resta com'e.
   v := pg_temp.stato(u2, 'Domaine Omonimo', 'Cuvee Doppia', 2018, 'Piemonte', 'IT', 'geo11-omo-0003');
   insert into esiti_12zzza values (43,
-    'la seconda dichiarazione dello stesso proprietario non sovrascrive la prima (IT/Toscana resta)',
-    pg_temp.nota(u2, w) = 'IT/Toscana',
+    'la seconda dichiarazione dello stesso proprietario sostituisce la prima nella sua nota (IT/Piemonte), la scheda resta FR/Bordeaux',
+    pg_temp.nota(u2, w) = 'IT/Piemonte' and pg_temp.scheda(w) = 'FR/Bordeaux',
     pg_temp.nota(u2, w));
 
   -- 44. La dichiarazione resta privata: l'altro utente non legge la nota; nessuna bottiglia dichiarata-senza-differenza crea nota.
@@ -556,8 +559,8 @@ begin
     v = 'in_conflitto' and pg_temp.scheda(v2) = 'DE/Mosella', v);
 
   insert into esiti_12zzza values (50,
-    'Partner: nessuna nota personale nasce dall''inventario commerciale e la regione resta obbligatoria',
-    not exists (select 1 from public.wine_personal_notes n where n.owner_id = u1 and n.wine_id::text = v2)
+    'Partner: la sua indicazione in conflitto resta come nota privata (FR/Mosella) e la regione resta obbligatoria',
+    pg_temp.nota(u1, v2) = 'FR/Mosella'
       and pg_temp.val(u1, 'authenticated', $q$select (public.scorte_partner_aggiungi('Partner Geo', 'Senza Regione', 2020, '', 'Bianco', '0,75 L', 1, 'geo11-par-0005', '{}'::text[], null, 'DE')->>'wineId')$q$) like 'P0001|%',
     '');
 
@@ -590,6 +593,16 @@ begin
     pg_temp.val(null, 'anon', $q$select public.cellar_vino_provenienza_completa((select slug from public.wines where produttore = 'Cantina Vendita'), 'IT', 'Toscana')::text$q$) like '42501|%'
       and pg_temp.val('e0900000-0000-4000-8000-000000000003', 'authenticated', $q$select public.cellar_vino_provenienza_completa((select slug from public.wines where produttore = 'Cantina Vendita'), 'IT', 'Toscana')::text$q$) not like '{%',
     '');
+  -- 55. La nota personale e il Paese dichiarato restano coerenti: con la regione dichiarata invariata il Paese resta;
+  -- cambiandola a mano il vecchio Paese non resta attaccato a un testo diverso.
+  v := pg_temp.val(u1, 'authenticated', $q$select public.cellar_nota_vino_salva((select slug from public.wines where produttore = 'Cantina Vendita'), '{}'::text[], null, null, '', null, false, '', 'Bordeaux', 'prova')::text$q$);
+  v2 := pg_temp.nota(u1, w);
+  v3 := pg_temp.val(u1, 'authenticated', $q$select public.cellar_nota_vino_salva((select slug from public.wines where produttore = 'Cantina Vendita'), '{}'::text[], null, null, '', null, false, '', 'Una zona scritta a mano', 'prova')::text$q$);
+  insert into esiti_12zzza values (55,
+    'cellar_nota_vino_salva: regione invariata, il Paese dichiarato resta (FR/Bordeaux); regione cambiata, il Paese si azzera',
+    v = '' and v2 = 'FR/Bordeaux' and v3 = '' and pg_temp.nota(u1, w) = '-',
+    v || '|' || v2 || '|' || v3 || '|' || pg_temp.nota(u1, w));
+
 end $$;
 
 select id, descrizione, passed, detail from esiti_12zzza order by id;

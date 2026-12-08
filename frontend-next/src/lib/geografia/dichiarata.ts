@@ -30,11 +30,11 @@ export function messaggioGeografiaDichiarata(
       return null;
     case "dichiarata":
       return partner
-        ? "La scheda condivisa di questo vino non ha ancora una provenienza: resta com'è, la verificherà la curatela."
+        ? "La scheda condivisa di questo vino non ha ancora una provenienza e resta com'è. La tua indicazione è salvata come nota privata del tuo account e arriva al catalogo solo se acconsenti alla proposta."
         : "La scheda condivisa di questo vino non ha ancora una provenienza. La tua indicazione è salvata come nota personale: non modifica la scheda.";
     case "in_conflitto":
       return partner
-        ? "La scheda condivisa di questo vino riporta un'altra provenienza: la scheda non è cambiata. Se il dato che conosci è corretto, proponilo al catalogo."
+        ? "La scheda condivisa di questo vino riporta un'altra provenienza: la scheda non è cambiata e la tua indicazione è salvata come nota privata. Arriva al catalogo solo se acconsenti alla proposta nell'inserimento delle scorte."
         : "La scheda condivisa di questo vino riporta un'altra provenienza. La tua indicazione è salvata come nota personale e la scheda non è cambiata; se acconsenti, un curatore la rivede.";
   }
 }

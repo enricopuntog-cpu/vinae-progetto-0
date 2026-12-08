@@ -28,8 +28,12 @@ describe("messaggioGeografiaDichiarata", () => {
     expect(messaggioGeografiaDichiarata("in_conflitto")).toContain("nota personale");
     expect(messaggioGeografiaDichiarata("dichiarata")).toContain("non modifica la scheda");
   });
-  it("il Partner non ha una nota personale: il messaggio non la promette", () => {
-    expect(messaggioGeografiaDichiarata("in_conflitto", { partner: true })).not.toContain("nota personale");
-    expect(messaggioGeografiaDichiarata("dichiarata", { partner: true })).not.toContain("nota personale");
+  it("il Partner: la nota è privata e al catalogo arriva solo con il consenso (nessuna verifica promessa)", () => {
+    for (const stato of ["in_conflitto", "dichiarata"] as const) {
+      const m = messaggioGeografiaDichiarata(stato, { partner: true })!;
+      expect(m).toContain("nota privata");
+      expect(m).toContain("solo se acconsenti");
+      expect(m).not.toContain("la verificherà");
+    }
   });
 });

@@ -580,7 +580,7 @@ export default function EsploraPageClient({
             {geografia?.paesi.find((p) => p.iso === paese)?.nome ?? paese}
           </Badge>
         )}
-        {regione !== "Tutte" && <Badge variant="outline" className="border-salvia/25 bg-salvia/10 text-salvia-scuro">{regione}</Badge>}
+        {regione !== REGIONE_TUTTE && <Badge variant="outline" className="border-salvia/25 bg-salvia/10 text-salvia-scuro">{regione}</Badge>}
         {tipo !== "Tutti" && <Badge variant="outline" className="border-salvia/25 bg-salvia/10 text-salvia-scuro">{tipo}</Badge>}
       </div>
 

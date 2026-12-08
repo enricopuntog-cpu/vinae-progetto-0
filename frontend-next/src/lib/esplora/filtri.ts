@@ -103,9 +103,9 @@ export const regioniPresentiPerPaese = (
   paese: string,
 ): Regione[] | null => {
   if (geo === null) return null;
-  const presenti = new Set(vini.map((v) => `${v.paese ?? ""}${v.regione}`));
+  const presenti = new Set(vini.map((v) => `${v.paese ?? ""}\u001f${v.regione}`));
   return geo.regioni.filter(
-    (r) => (paese === PAESE_TUTTI || r.paese === paese) && presenti.has(`${r.paese}${r.nome}`),
+    (r) => (paese === PAESE_TUTTI || r.paese === paese) && presenti.has(`${r.paese}\u001f${r.nome}`),
   );
 };
 

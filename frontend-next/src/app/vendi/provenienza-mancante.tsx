@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { regioniDelPaese, type Geografia } from "@/lib/geografia/geografia";
-import { creaProvenienzaService, messaggioProvenienza } from "@/services/provenienza-service";
+import { creaProvenienzaService, messaggioProvenienza, type StatoProvenienza } from "@/services/provenienza-service";
 import { creaWineRegionsService } from "@/services/wine-regions-service";
 import { SelettorePaese } from "@/app/vendi/provenienza";
 
@@ -24,6 +24,10 @@ export function ProvenienzaMancante({
   onSalvata: () => void | Promise<void>;
 }) {
   const [geo, setGeo] = useState<Geografia | null>(null);
+  const [geoErrore, setGeoErrore] = useState(false);
+  const [tentativoGeo, setTentativoGeo] = useState(0);
+  // Dopo un esito «dichiarata»/«in_conflitto» il pannello resta e dice perche non si puo ancora vendere.
+  const [inAttesa, setInAttesa] = useState<StatoProvenienza | null>(null);
   const [paese, setPaese] = useState("");
   const [regione, setRegione] = useState("");
   const [inCorso, setInCorso] = useState(false);
@@ -33,12 +37,18 @@ export function ProvenienzaMancante({
     void creaWineRegionsService(getSupabaseClient())
       .geografia()
       .then((esito) => {
-        if (attivo && esito.ok) setGeo(esito.data);
+        if (!attivo) return;
+        if (esito.ok) {
+          setGeo(esito.data);
+          setGeoErrore(false);
+        } else {
+          setGeoErrore(true);
+        }
       });
     return () => {
       attivo = false;
     };
-  }, []);
+  }, [tentativoGeo]);
 
   const regioni = geo ? regioniDelPaese(geo, paese) : [];
   const pronta = Boolean(paese) && regioni.some((r) => r.nome === regione);
@@ -53,6 +63,7 @@ export function ProvenienzaMancante({
         return;
       }
       toast.info(messaggioProvenienza(esito.data));
+      if (esito.data !== "coincide") setInAttesa(esito.data);
       await onSalvata();
     } finally {
       setInCorso(false);
@@ -83,7 +94,7 @@ export function ProvenienzaMancante({
               setPaese(iso);
               setRegione("");
             }}
-            segnaposto={geo ? "Scegli il Paese" : "Caricamento…"}
+            segnaposto={geo ? "Scegli il Paese" : geoErrore ? "Elenco non disponibile" : "Caricamento…"}
             ammettiNonIdentificato={false}
           />
         </div>
@@ -108,6 +119,21 @@ export function ProvenienzaMancante({
           </Select>
         </div>
       </div>
+      {geoErrore && !geo ? (
+        <p className="text-xs text-destructive" role="alert">
+          L&apos;elenco dei paesi non si è caricato.{" "}
+          <button type="button" className="underline" onClick={() => setTentativoGeo((n) => n + 1)}>
+            Riprova
+          </button>
+        </p>
+      ) : null}
+      {inAttesa ? (
+        <p className="text-xs font-medium text-amber-900" role="status" data-testid="provenienza-in-attesa">
+          {inAttesa === "dichiarata"
+            ? "La tua indicazione è salvata come nota personale, ma la scheda condivisa è di un altro utente e resta senza provenienza: per mettere in vendita questa bottiglia serve che la completi chi l'ha creata o la curatela."
+            : "La tua indicazione è salvata come nota personale, ma la scheda condivisa riporta un'altra provenienza e non cambia: se è quella corretta la bottiglia si può vendere, altrimenti serve la curatela."}
+        </p>
+      ) : null}
       <Button type="button" size="sm" disabled={!pronta || inCorso} onClick={salva} className="bg-bordeaux hover:bg-bordeaux/90">
         Salva la provenienza
       </Button>

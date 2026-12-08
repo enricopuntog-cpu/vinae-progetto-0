@@ -108,14 +108,15 @@ begin
   end if;
   v_stato := private.catalogo_geografia_stato(p_wine, p_paese, p_regione);
   if v_stato in ('dichiarata', 'in_conflitto') then
-    -- Una dichiarazione precedente dello stesso proprietario non si sovrascrive; il testo libero gia scritto resta.
+    -- La dichiarazione piu recente dello stesso proprietario sostituisce la precedente: e un suo dato privato, mai la scheda
+    -- condivisa. Un testo libero scritto a mano nella nota, senza un Paese dichiarato, non si tocca.
     insert into public.wine_personal_notes as n (owner_id, wine_id, paese_dichiarato, regione_dichiarata)
     values (v_uid, p_wine, p_paese, coalesce(p_regione, ''))
     on conflict (owner_id, wine_id) do update
-      set paese_dichiarato = excluded.paese_dichiarato,
-          regione_dichiarata = case when n.regione_dichiarata = '' then excluded.regione_dichiarata
-                                    else n.regione_dichiarata end
-      where n.paese_dichiarato is null;
+      set paese_dichiarato = case when n.regione_dichiarata = '' or n.paese_dichiarato is not null
+                                  then excluded.paese_dichiarato else null end,
+          regione_dichiarata = case when n.regione_dichiarata = '' or n.paese_dichiarato is not null
+                                    then excluded.regione_dichiarata else n.regione_dichiarata end;
   end if;
   return v_stato;
 end;
@@ -384,10 +385,11 @@ begin
 
   if not coalesce((v_esito ->> 'replay')::boolean, false) then
     -- La provenienza validata dal nucleo, confrontata con la scheda condivisa: se la scheda ne riporta un'altra il
-    -- Partner lo sa subito (la scheda non cambia, come per la Cantina). Nessuna nota personale per l'inventario commerciale.
+    -- Partner lo sa subito (la scheda non cambia, come per la Cantina). La sua indicazione resta come nota privata del
+    -- Partner (stessa regola della Cantina): senza, andrebbe persa senza traccia.
     select g.paese, g.regione into v_paese, v_regione
     from private.geografia_risolvi(p_paese, p_regione, false) g;
-    v_stato := private.catalogo_geografia_stato((v_esito ->> 'wineId')::uuid, v_paese, v_regione);
+    v_stato := private.catalogo_geografia_dichiara((v_esito ->> 'wineId')::uuid, v_paese, v_regione);
     if v_stato in ('dichiarata', 'in_conflitto') then
       v_esito := v_esito || jsonb_build_object('geografia', jsonb_build_object('stato', v_stato));
     end if;
@@ -444,6 +446,9 @@ begin
   if v_uid is null then
     raise exception 'Devi accedere.' using errcode = '42501';
   end if;
+  if private.utente_stato_di(v_uid) <> 'attivo'::public.utente_stato then
+    raise exception 'Il tuo account non può modificare la provenienza.' using errcode = '42501';
+  end if;
   select w.id into v_wine from public.wines w where w.slug = p_wine_slug;
   if v_wine is null or not exists (
     select 1 from public.bottle_units bu
@@ -469,3 +474,127 @@ comment on function public.cellar_vino_provenienza_completa(text, text, text) is
 
 revoke all on function public.cellar_vino_provenienza_completa(text, text, text) from public, anon, authenticated, service_role;
 grant execute on function public.cellar_vino_provenienza_completa(text, text, text) to authenticated;
+
+-- [8] La nota personale e il Paese dichiarato restano coerenti --------------------------------------------------------
+-- `cellar_nota_vino_salva` (20261120120000, congelata) non conosceva `paese_dichiarato`: cambiando a mano la regione dichiarata
+-- il vecchio Paese restava attaccato a un testo diverso. Ora, se la regione dichiarata cambia, il Paese dichiarato si azzera.
+-- Il resto del corpo e identico alla versione precedente; i privilegi (authenticated) restano quelli gia concessi.
+create or replace function public.cellar_nota_vino_salva(
+  p_wine_slug text,
+  p_abbinamenti text[],
+  p_temperatura smallint,
+  p_decantazione smallint,
+  p_calice text,
+  p_annata smallint,
+  p_non_millesimato boolean,
+  p_denominazione text,
+  p_regione text,
+  p_osservazioni text
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_wine uuid;
+  v_abb text[] := '{}';
+  v_voce text;
+  v_chiavi text[] := '{}';
+  v_calice text := btrim(coalesce(p_calice, ''), E' \t\r\n');
+  v_den text := btrim(coalesce(p_denominazione, ''), E' \t\r\n');
+  v_reg text := btrim(coalesce(p_regione, ''), E' \t\r\n');
+  v_oss text := btrim(coalesce(p_osservazioni, ''), E' \t\r\n');
+  v_nv boolean := coalesce(p_non_millesimato, false);
+begin
+  if v_uid is null then
+    raise exception 'Autenticazione richiesta.' using errcode = '42501';
+  end if;
+
+  select w.id into v_wine from public.wines w where w.slug = p_wine_slug;
+  if v_wine is null then
+    raise exception 'Vino non trovato.' using errcode = 'P0001';
+  end if;
+
+  -- Solo per i vini che si possiedono: niente annotazioni su vini altrui e
+  -- nessun modo di verificare dall'esterno se un vino esiste in una Cantina.
+  if not exists (
+    select 1 from public.bottle_units bu
+    where bu.owner_id = v_uid and bu.wine_id = v_wine and bu.deleted_at is null
+  ) then
+    raise exception 'Puoi annotare solo i vini presenti nella tua Cantina.' using errcode = 'P0001';
+  end if;
+
+  -- Abbinamenti: spazi compattati, vuoti scartati, duplicati (senza distinguere
+  -- le maiuscole) scartati, ordine d'ingresso mantenuto.
+  foreach v_voce in array coalesce(p_abbinamenti, '{}') loop
+    v_voce := btrim(regexp_replace(coalesce(v_voce, ''), '\s+', ' ', 'g'));
+    if v_voce = '' then continue; end if;
+    if v_voce ~ '[[:cntrl:]\u0080-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069]' then
+      raise exception 'Un abbinamento contiene caratteri non ammessi.' using errcode = 'P0001';
+    end if;
+    if char_length(v_voce) < 2 or char_length(v_voce) > 60 then
+      raise exception 'Ogni abbinamento deve avere da 2 a 60 caratteri.' using errcode = 'P0001';
+    end if;
+    if lower(v_voce) = any (v_chiavi) then continue; end if;
+    v_chiavi := v_chiavi || lower(v_voce);
+    v_abb := v_abb || v_voce;
+  end loop;
+  if cardinality(v_abb) > 8 then
+    raise exception 'Indica al massimo 8 abbinamenti.' using errcode = 'P0001';
+  end if;
+
+  if v_calice ~ '[[:cntrl:]\u0080-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069]' or v_den ~ '[[:cntrl:]\u0080-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069]' or v_reg ~ '[[:cntrl:]\u0080-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069]' then
+    raise exception 'Il testo contiene caratteri non ammessi.' using errcode = 'P0001';
+  end if;
+  -- Le osservazioni ammettono a capo e tab, non gli altri caratteri di controllo.
+  if v_oss ~ '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\u0080-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069]' then
+    raise exception 'Il testo contiene caratteri non ammessi.' using errcode = 'P0001';
+  end if;
+  if char_length(v_calice) > 40 or char_length(v_den) > 120
+     or char_length(v_reg) > 80 or char_length(v_oss) > 1000 then
+    raise exception 'Un testo supera la lunghezza consentita.' using errcode = 'P0001';
+  end if;
+  if p_temperatura is not null and p_temperatura not between 0 and 25 then
+    raise exception 'La temperatura deve essere compresa fra 0 e 25 gradi.' using errcode = 'P0001';
+  end if;
+  if p_decantazione is not null and p_decantazione not between 0 and 600 then
+    raise exception 'La decantazione deve essere compresa fra 0 e 600 minuti.' using errcode = 'P0001';
+  end if;
+  if p_annata is not null and p_annata not between 1800 and 2100 then
+    raise exception 'L''annata deve essere compresa fra 1800 e 2100.' using errcode = 'P0001';
+  end if;
+  if v_nv and p_annata is not null then
+    raise exception 'Scegli: o indichi un''annata o dichiari il vino non millesimato.' using errcode = 'P0001';
+  end if;
+
+  -- Nessun contenuto: la nota non esiste.
+  if cardinality(v_abb) = 0 and p_temperatura is null and p_decantazione is null
+     and v_calice = '' and p_annata is null and not v_nv
+     and v_den = '' and v_reg = '' and v_oss = '' then
+    delete from public.wine_personal_notes where owner_id = v_uid and wine_id = v_wine;
+    return;
+  end if;
+
+  insert into public.wine_personal_notes as n (
+    owner_id, wine_id, abbinamenti, temperatura_servizio_c, decantazione_minuti,
+    calice, annata_dichiarata, non_millesimato, denominazione_dichiarata,
+    regione_dichiarata, osservazioni
+  ) values (
+    v_uid, v_wine, v_abb, p_temperatura, p_decantazione,
+    v_calice, p_annata, v_nv, v_den, v_reg, v_oss
+  )
+  on conflict (owner_id, wine_id) do update set
+    abbinamenti = excluded.abbinamenti,
+    temperatura_servizio_c = excluded.temperatura_servizio_c,
+    decantazione_minuti = excluded.decantazione_minuti,
+    calice = excluded.calice,
+    annata_dichiarata = excluded.annata_dichiarata,
+    non_millesimato = excluded.non_millesimato,
+    denominazione_dichiarata = excluded.denominazione_dichiarata,
+    paese_dichiarato = case when excluded.regione_dichiarata = n.regione_dichiarata then n.paese_dichiarato else null end,
+    regione_dichiarata = excluded.regione_dichiarata,
+    osservazioni = excluded.osservazioni;
+end;
+$$;
