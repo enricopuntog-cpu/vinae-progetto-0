@@ -149,7 +149,7 @@ export function RicercaCaratteristiche({ cerca, applica }: Props) {
             </>
           ) : (
             <>
-              <Sparkles className="h-3.5 w-3.5" /> Cerca
+              <Sparkles className="h-3.5 w-3.5" /> Cerca per descrizione
             </>
           )}
         </Button>

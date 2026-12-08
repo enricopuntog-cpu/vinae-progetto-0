@@ -308,4 +308,62 @@ test.describe.serial("Ricerca canonica nel wizard: catalogo acceso solo in prova
     await letturaConclusa(page);
     await contesto.close();
   });
+
+  test("WI-EXECUTION-14: «Descrivi il vino» cerca per colore e luogo, dichiara ciò che non può usare e non scrive nulla", async ({ browser, diagnostica }, info) => {
+    impostaProiezione(true);
+    const prima = scritture();
+    const { contesto, page, richieste } = await apriIdentificazione(browser, "venditore", info, diagnostica);
+    const pannello = page.getByTestId("ricerca-caratteristiche");
+    await expect(pannello).toBeVisible();
+    // Nulla parte da solo.
+    expect(richieste.filter((r) => /vini_canonici_per_caratteristiche/.test(r.url))).toEqual([]);
+
+    await page.getByTestId("ricerca-caratteristiche-input").fill("rosso toscano 2016 corposo");
+    await page.getByTestId("ricerca-caratteristiche-cerca-btn").click();
+    const risultati = page.getByTestId("ricerca-caratteristiche-risultati");
+    await expect(risultati).toBeVisible();
+    // Colore rosso + Toscana: la sola scheda toscana del catalogo di prova (le altre due sono in Piemonte).
+    await expect(risultati.locator("label")).toHaveCount(1);
+    await expect(risultati).toContainText(nomeGemello);
+    await expect(risultati).toContainText(`LWIN ${LWIN_GEMELLO_B}`);
+    await expect(risultati).toContainText("Corrisponde per: Colore, Luogo");
+    // Ciò che è stato capito e ciò che no, in chiaro.
+    await expect(page.getByTestId("ricerca-caratteristiche-interpretazione")).toContainText("luogo Toscana");
+    await expect(page.getByTestId("ricerca-caratteristiche-equivalenze")).toContainText("«toscano» come Toscana");
+    await expect(page.getByTestId("ricerca-caratteristiche-preferenze")).toContainText("annata 2016");
+    await expect(page.getByTestId("ricerca-caratteristiche-non-interpretabili")).toContainText("gusto");
+
+    // Scegliere non applica: serve «Usa questo vino».
+    const regione = page.getByRole("combobox", { name: /Regione/ });
+    await expect(regione).not.toContainText("Toscana");
+    await risultati.locator("input").check();
+    await expect(regione).not.toContainText("Toscana");
+    await page.getByTestId("ricerca-caratteristiche-usa-btn").click();
+    await expect(page.getByTestId("ricerca-caratteristiche-applicato")).toBeVisible();
+    await expect(regione).toContainText("Toscana");
+    await expect(page.getByLabel("Nome / Etichetta", { exact: true })).toHaveValue(nomeGemello);
+    // La scelta è personale e non è un collegamento verificato: lo dice la nota della scheda scelta.
+    await expect(page.getByTestId("scheda-scelta")).toContainText("non è un collegamento verificato");
+
+    // Nessun risultato: un luogo che il catalogo non ha non allarga la ricerca al paese.
+    await page.getByTestId("ricerca-caratteristiche-input").fill("rosso friulano");
+    await page.getByTestId("ricerca-caratteristiche-cerca-btn").click();
+    await expect(page.getByTestId("ricerca-caratteristiche-nessuno-trovato")).toContainText("Non ho allargato");
+
+    // Sola descrizione non interpretabile: nessuna richiesta al server.
+    const chiamate = () => richieste.filter((r) => /vini_canonici_per_caratteristiche/.test(r.url)).length;
+    const prime = chiamate();
+    await page.getByTestId("ricerca-caratteristiche-input").fill("dolce e fruttato");
+    await page.getByTestId("ricerca-caratteristiche-cerca-btn").click();
+    await expect(page.getByTestId("ricerca-caratteristiche-nessuno-trovato")).toContainText("nulla da cercare");
+    expect(chiamate()).toBe(prime);
+
+    // Solo POST sulle RPC, nessuna scrittura sulle tabelle né funzioni edge, nessun dato scritto.
+    expect(richieste.filter((r) => /\/rest\/v1\//.test(r.url) && !/\/rest\/v1\/rpc\//.test(r.url) && r.metodo !== "GET")).toEqual([]);
+    expect(richieste.filter((r) => /\/functions\/v1\//.test(r.url))).toEqual([]);
+    expect(scritture()).toBe(prima);
+    await letturaConclusa(page);
+    impostaProiezione(false);
+    await contesto.close();
+  });
 });

@@ -25,7 +25,6 @@ function prng(seme: number) {
   };
 }
 const caso = prng(20261217);
-const scegli = <T,>(a: readonly T[]): T => a[Math.floor(caso() * a.length)];
 
 const LUOGHI = ["Valle Aurea", "Monte Serra", "Colle Bruno", "Rio Chiaro", "Pian Dorato", "Selva Alta", "Poggio Lieve", "Costa Vermiglia", "Borgo Nuvola", "Fonte Sabbia", "Bosco Fiore", "Case Rondine", "Villa Tramonto", "Torre Vigna", "Campo Lungo", "Ronco Sole", "Sasso Verde", "Prato Tondo", "Cima Argento", "Fosso Rosso"];
 const PREFISSI = ["Tenuta", "Cantina", "Azienda Agricola", "Fattoria", "Podere", "Domaine", "Château", "Bodega", "Weingut", "Quinta"];
