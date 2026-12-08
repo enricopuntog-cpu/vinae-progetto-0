@@ -141,7 +141,7 @@ end $$;
 -- ===================================================================================================
 -- 5. Lettura per l'utente: interruttore SPENTO (default) → nessuna riga; sessione assente → nessuna riga
 -- ===================================================================================================
-select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000f12","role":"authenticated"}', true);
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000f12","role":"authenticated"}', true) as _j \gset
 set local role authenticated;
 create temp table r_spento on commit drop as select * from public.vini_per_codice('4006381333931');
 reset role;
@@ -155,7 +155,7 @@ end $$;
 -- 6+. Interruttore acceso solo dentro la transazione (il ROLLBACK lo ripristina)
 -- ===================================================================================================
 update catalog.public_projection_settings set enabled = true;
-select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000f12","role":"authenticated"}', true);
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000f12","role":"authenticated"}', true) as _j \gset
 set local role authenticated;
 create temp table r_trovato on commit drop as select * from public.vini_per_codice('4006381333931');
 create temp table r_upc on commit drop as select * from public.vini_per_codice('04006381333931');
@@ -165,7 +165,7 @@ create temp table r_invalido on commit drop as select * from public.vini_per_cod
 create temp table r_interno on commit drop as select * from public.vini_per_codice('2000000000008');
 create temp table r_conf on commit drop as select * from public.vini_per_codice('14006381333938');
 reset role;
-select set_config('request.jwt.claims', '', true);
+select set_config('request.jwt.claims', '', true) as _j \gset
 set local role authenticated;
 create temp table r_anonimo on commit drop as select * from public.vini_per_codice('4006381333931');
 reset role;
@@ -217,7 +217,7 @@ begin
   insert into ctx values ('da_ritirare', (select id::text from catalog.external_identifiers where value = '03017620422003'));
 end $$;
 
-select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000f12","role":"authenticated"}', true);
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000f12","role":"authenticated"}', true) as _j \gset
 set local role authenticated;
 create temp table r_np on commit drop as select * from public.vini_per_codice('5449000000996');
 create temp table r_fuso on commit drop as select * from public.vini_per_codice('7622210449283');
@@ -232,8 +232,8 @@ begin
   perform pg_temp.rec(19, 'prima del ritiro l''associazione è visibile', (select count(*) from r_ritiro_prima) = 1);
 end $$;
 
-select catalog.gtin_unlink(pg_temp.c('da_ritirare')::bigint, 'associazione errata (test)', 'wi012f');
-select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000f12","role":"authenticated"}', true);
+select catalog.gtin_unlink(pg_temp.c('da_ritirare')::bigint, 'associazione errata (test)', 'wi012f') as _g \gset
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000f12","role":"authenticated"}', true) as _j \gset
 set local role authenticated;
 create temp table r_ritiro_dopo on commit drop as select * from public.vini_per_codice('3017620422003');
 reset role;
@@ -247,8 +247,8 @@ begin
 end $$;
 
 -- fonte revocata: le sue associazioni spariscono dai risultati; nessuna nuova associazione dalla fonte
-select catalog.source_revoke('SINT-GTIN-B', 'fonte revocata (test)', 'wi012f');
-select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000f12","role":"authenticated"}', true);
+select catalog.source_revoke('SINT-GTIN-B', 'fonte revocata (test)', 'wi012f') as _g \gset
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000f12","role":"authenticated"}', true) as _j \gset
 set local role authenticated;
 create temp table r_fonte_revocata on commit drop as select * from public.vini_per_codice('4006381333931');
 reset role;
@@ -293,7 +293,7 @@ begin
 end $$;
 
 -- limite di frequenza: oltre 40 richieste al minuto per utente il database risponde 429 (rate_limit_exceeded)
-select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000f13","role":"authenticated"}', true);
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000f13","role":"authenticated"}', true) as _j \gset
 set local role authenticated;
 do $$
 declare i integer; v_ok boolean := false; v_n integer := 0;

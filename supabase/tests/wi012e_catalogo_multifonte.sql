@@ -330,9 +330,9 @@ end $$;
 
 -- 8b. La ricerca pubblica (solo dentro la transazione, con l'interruttore acceso e poi ripristinato dal ROLLBACK)
 update catalog.public_projection_settings set enabled = true;
-select catalog.set_native_publication(pg_temp.c('wine_s001')::uuid, true, 'pubblicazione di prova', 'wi012e');
+select catalog.set_native_publication(pg_temp.c('wine_s001')::uuid, true, 'pubblicazione di prova', 'wi012e') as _g \gset
 select pg_temp.c('wine_s001') as ws \gset
-select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000e12","role":"authenticated"}', true);
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000e12","role":"authenticated"}', true) as _j \gset
 set local role authenticated;
 create temp table ricerca_pubblica on commit drop as
   select * from public.vini_canonici_cerca('Produttore Sintetico A', 'Cuvée Sintetica', 5, null);
