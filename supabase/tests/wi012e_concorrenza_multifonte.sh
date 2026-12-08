@@ -154,7 +154,9 @@ w="$(avvia_b "$(resolve S1 R-2 create "'$P1'" "'Vino Concorrente Uno'")")"
 fine
 esito "1a. due record della stessa fonte: il secondo si accoda mentre il primo e in corso (attesa su lock)" "$([ "$ok" = t ] && [ "$w" = t ] && echo t || echo f)"
 esito "1b. ...e dopo il commit del primo NON crea un secondo vino: va alla curatela (possible_duplicate)" \
-  "$(grep -q 'possible_duplicate' "$TMP/b.out" && [ "$(sql "select count(*) from catalog.wines where producer_id = '$P1'")" = 1 ] && echo t || echo f)"
+  "$(n1b="$(sql "select count(*) from catalog.wines where producer_id = '$P1'")"
+     if grep -q 'possible_duplicate' "$TMP/b.out" && [ "$n1b" = 1 ]; then echo t; else
+       echo "diagnostica 1b: vini=$n1b; uscita di B: $(tr '\n' ' ' <"$TMP/b.out" | cut -c1-400)" >&2; echo f; fi)"
 esito "1c. una sola segnalazione di possibile doppione per quel record" \
   "$([ "$(sql "select count(*) from catalog.import_findings f join catalog.sources s on s.id = f.source_id where s.code = 'CONC-$R-S1' and f.kind = 'possible_duplicate'")" = 1 ] && echo t || echo f)"
 
