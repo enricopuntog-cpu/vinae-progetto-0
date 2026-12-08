@@ -83,6 +83,12 @@ export type PublicListingRow = {
   seller_avatar_url: string;
   wine_provenienza: "staff" | "utente";
   /**
+   * WI-EXECUTION-11: codice ISO del Paese della scheda (migration 20261213110000), `null` se la scheda non lo ha.
+   * Facoltativo nel tipo: se la migration non e ancora applicata la lettura ripiega su `COLONNE_SENZA_PAESE` (la colonna
+   * manca dalla riga e il filtro Paese di Esplora si spegne).
+   */
+  wine_paese?: string | null;
+  /**
    * Booleano derivato dalla 20260825120000: vero solo se questo venditore ha
    * **entrambe** le certificazioni forti — identità e venditore — valide in
    * questo istante. La vista non espone, e non può esporre, che cosa le
@@ -133,6 +139,7 @@ const COLONNE = [
   "seller_citta",
   "seller_avatar_url",
   "wine_provenienza",
+  "wine_paese",
   "seller_verificato",
   "confezione_originale_tipo",
   "confezione_originale_foto",
@@ -147,6 +154,16 @@ const COLONNE = [
  * produrrebbe un `undefined` là dove il tipo promette un valore.
  */
 export { COLONNE as COLONNE_ANNUNCIO_PUBBLICO };
+
+/**
+ * Le stesse colonne senza `wine_paese`: ripiego di lettura per il tempo in cui il frontend e in linea e la migration
+ * `20261213110000` non e ancora applicata (PostgREST risponde 42703 a una colonna che la vista non ha). Derivata da
+ * `COLONNE`, mai ricopiata, cosi le due liste non divergono.
+ */
+export const COLONNE_SENZA_PAESE = COLONNE.split(",").filter((c) => c !== "wine_paese").join(",");
+
+/** Colonna inesistente nella vista: l'unico errore per cui ha senso ritentare senza `wine_paese`. */
+export const colonnaMancante = (error: { code?: string } | null | undefined): boolean => error?.code === "42703";
 
 /**
  * `IMMAGINE_ASSENTE`, `BUCKET_ANNUNCI` e `urlImmagine` vivono in
@@ -228,7 +245,8 @@ export function rigaAWine(riga: PublicListingRow): Wine {
     produttore: riga.produttore,
     nome: riga.nome,
     annata: riga.annata,
-    regione: riga.regione,
+    regione: riga.regione ?? "",
+    ...(riga.wine_paese ? { paese: riga.wine_paese } : {}),
     denominazione: riga.denominazione,
     tipo: riga.tipo as Wine["tipo"],
     formato: riga.formato,
@@ -350,10 +368,16 @@ export function createListingService(client: SupabaseClient | null): ListingServ
   const leggiElenco = async (): Promise<Result<Wine[]>> => {
     if (!client) return NESSUN_CLIENT;
 
-    const { data, error } = await client
+    let { data, error } = await client
       .from("public_listings")
       .select(COLONNE)
       .order("pubblicato_at", { ascending: false });
+    if (colonnaMancante(error)) {
+      ({ data, error } = await client
+        .from("public_listings")
+        .select(COLONNE_SENZA_PAESE)
+        .order("pubblicato_at", { ascending: false }));
+    }
 
     if (error) {
       segnalaErrore("elenco", error);
@@ -494,11 +518,18 @@ export function createListingService(client: SupabaseClient | null): ListingServ
     async dettaglio(slug: string): Promise<Wine | null> {
       if (!client) return null;
 
-      const { data, error } = await client
+      let { data, error } = await client
         .from("public_listings")
         .select(COLONNE)
         .eq(listingLookupField(slug), slug)
         .maybeSingle();
+      if (colonnaMancante(error)) {
+        ({ data, error } = await client
+          .from("public_listings")
+          .select(COLONNE_SENZA_PAESE)
+          .eq(listingLookupField(slug), slug)
+          .maybeSingle());
+      }
 
       if (error) {
         segnalaErrore(`dettaglio(${slug})`, error);
@@ -1032,7 +1063,7 @@ export function rigaProprietarioAWine(riga: RigaAnnuncioProprietario): Wine | nu
     produttore: vino.produttore,
     nome: vino.nome,
     annata: vino.annata,
-    regione: vino.regione,
+    regione: vino.regione ?? "",
     denominazione: vino.denominazione,
     tipo: vino.tipo as Wine["tipo"],
     formato: vino.formato,

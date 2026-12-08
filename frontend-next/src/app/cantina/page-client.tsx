@@ -90,6 +90,7 @@ import {
   type StorageSlot,
 } from "@/data/cellar";
 import { ConfineOpzionale } from "@/components/vinea/ConfineOpzionale";
+import { ScambioCantinaCollegato } from "@/components/vinea/ScambioCantinaCollegato";
 import { FindWineFromCellar } from "@/components/vinea/FoodPairing";
 import { WineMetaProvider } from "@/lib/wine-meta-context";
 import { slotsDaModuli } from "@/services/cellar-service";
@@ -365,6 +366,17 @@ function Cantina({ conSessione }: { conSessione: boolean }) {
           if (view === "3d") setView("grid");
         }}
       />
+
+      {/* WI-EXECUTION-12 D: esporta e importa la Cantina in CSV. Solo con una sessione reale: l'importazione scrive
+          dalla porta autorevole e la Cantina dimostrativa non ha un database dietro. */}
+      {authUser ? (
+        <details className="rounded-2xl border border-border bg-card px-4 py-3" data-testid="scambio-cantina-dettagli">
+          <summary className="cursor-pointer text-sm font-medium text-antracite">Importa o esporta la Cantina (CSV)</summary>
+          <div className="pt-4">
+            <ScambioCantinaCollegato />
+          </div>
+        </details>
+      ) : null}
 
       {/* WI-005B: un solo editor per tutta la pagina, aperto dalla scheda o da «Completa i dati».
           Salvare riscrive le sole annotazioni PRIVATE del proprietario: il catalogo non cambia. */}

@@ -226,7 +226,7 @@ begin
          where n.nspname = 'public' and p.proname in ('cellar_bottiglie_aggiungi', 'scorte_partner_aggiungi')) = 2
     and not has_table_privilege('authenticated', 'private.cellar_lotti', 'SELECT')
     and not has_table_privilege('authenticated', 'private.inventario_impostazioni', 'SELECT')
-    and not has_function_privilege('authenticated', 'private.inventario_lotto_crea(uuid, public.inventario_classe, uuid, text, text, integer, text, text, text, integer, public.bottle_unit_visibilita, text[], integer, timestamptz, text)', 'EXECUTE')
+    and not has_function_privilege('authenticated', 'private.inventario_lotto_crea(uuid, public.inventario_classe, uuid, text, text, integer, text, text, text, integer, public.bottle_unit_visibilita, text[], integer, timestamptz, text, text, text)', 'EXECUTE')
     and not has_function_privilege('authenticated', 'private.inventario_flag(text)', 'EXECUTE')
     and (select bool_and(c.relrowsecurity) from pg_class c
          where c.oid in ('private.cellar_lotti'::regclass, 'private.inventario_impostazioni'::regclass))

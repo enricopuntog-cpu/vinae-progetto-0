@@ -1,11 +1,13 @@
 import { describe, expect, it } from "bun:test";
 import { campiWizardDaConferma } from "./applica";
+import { geografiaItaliana } from "@/lib/geografia/geografia-di-prova";
 import type { CandidatoVino } from "./candidati";
 
 const correnti = {
   produttore: "",
   nome: "",
   annata: "",
+  paese: "",
   regione: "",
   tipo: "Rosso",
   storia: "mia storia",
@@ -33,7 +35,7 @@ const cand: CandidatoVino = {
 
 describe("campiWizardDaConferma", () => {
   it("senza candidato usa i dati confermati e non tocca regione/tipo/storia", () => {
-    const r = campiWizardDaConferma(confermati, null, correnti, ["Toscana"]);
+    const r = campiWizardDaConferma(confermati, null, correnti, geografiaItaliana(["Toscana"]));
     expect(r).toMatchObject({
       produttore: "tenuta borgo antico",
       nome: "rosso di prova",
@@ -46,7 +48,7 @@ describe("campiWizardDaConferma", () => {
   });
 
   it("con candidato adotta l'ortografia del vino ma l'annata resta quella confermata", () => {
-    const r = campiWizardDaConferma(confermati, cand, correnti, ["Toscana", "Veneto"]);
+    const r = campiWizardDaConferma(confermati, cand, correnti, geografiaItaliana(["Toscana", "Veneto"]));
     expect(r).toMatchObject({
       produttore: "Tenuta Borgo Antico",
       nome: "Rosso di Prova",
@@ -57,7 +59,7 @@ describe("campiWizardDaConferma", () => {
   });
 
   it("la regione entra solo se è del registro; un formato fuori elenco non entra", () => {
-    const r = campiWizardDaConferma({ ...confermati, formato: "7 L" }, cand, correnti, ["Veneto"]);
+    const r = campiWizardDaConferma({ ...confermati, formato: "7 L" }, cand, correnti, geografiaItaliana(["Veneto"]));
     expect(r.regione).toBe("");
     expect(r.formato).toBe("0,75 L");
   });

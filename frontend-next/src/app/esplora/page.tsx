@@ -31,9 +31,9 @@ export const metadata: Metadata = {
 const Page = async ({
   searchParams,
 }: {
-  searchParams: Promise<{ regione?: string; vino?: string | string[] }>;
+  searchParams: Promise<{ regione?: string; paese?: string; vino?: string | string[] }>;
 }) => {
-  const { regione, vino } = await searchParams;
+  const { regione, paese, vino } = await searchParams;
   const client = await getSupabaseServerClient();
   const listingService = createListingService(client);
   const wineRegionsService = creaWineRegionsService(client);
@@ -42,7 +42,7 @@ const Page = async ({
   // registro non deve respingere anche gli annunci: il filtro Regione diventa
   // indisponibile, mentre catalogo e ricerca ordinaria restano utilizzabili.
   const annunciPromise = listingService.elenco();
-  const regioniPromise = wineRegionsService.elenco().catch((errore: unknown) => {
+  const regioniPromise = wineRegionsService.geografia().catch((errore: unknown) => {
     console.error("[esplora] lettura regioni fallita:", codiceErrore(errore));
     return { ok: false as const, error: "Regioni temporaneamente non disponibili." };
   });
@@ -65,9 +65,10 @@ const Page = async ({
       <EsploraPageClient
         annunci={annunci}
         initialRegion={regione}
+        initialPaese={paese}
         // il codice lo ricontrolla la lettura della scheda: qui un valore qualunque resta un testo
         initialVino={typeof vino === "string" ? vino : undefined}
-        regioniCanoniche={esitoRegioni.ok && esitoRegioni.data.length > 0 ? esitoRegioni.data : null}
+        geografia={esitoRegioni.ok && esitoRegioni.data.regioni.length > 0 ? esitoRegioni.data : null}
       />
     </WineMetaProvider>
   );

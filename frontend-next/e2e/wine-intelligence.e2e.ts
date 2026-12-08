@@ -5,6 +5,7 @@ import { LWIN_SINGOLO, PRODUTTORE_CANONICO, creaCanonico, impostaProiezione } fr
 import { eseguiSql, ripristinaFixture } from "./support/db";
 import { attendiCaricamento, problemiAccessibilita, senzaScorrimentoOrizzontale } from "./support/pagina";
 import { expect, test } from "./support/test";
+import { scegliProvenienza } from "./support/provenienza";
 import {
   etichettaCorsa,
   leggiDalDatabase,
@@ -259,8 +260,7 @@ test.describe.serial("WI-020 · Wine Intelligence collegata @smoke @cross", () =
     await expect(nota).toBeVisible();
     await istantanea(page, info, "08-wizard-scheda-scelta");
     await page.getByLabel("Annata", { exact: true }).fill("2016");
-    await page.getByLabel("Regione (obbligatoria)").click();
-    await page.getByRole("option", { name: "Piemonte", exact: true }).click();
+    await scegliProvenienza(page, "Italia", "Piemonte");
     const continua = page.getByRole("button", { name: /Continua/ });
     await continua.click();
     await expect(page.getByTestId("condizione-dichiarata")).toContainText("condizione proposta");

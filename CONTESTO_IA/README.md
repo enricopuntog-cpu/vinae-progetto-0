@@ -21,7 +21,32 @@ Non contiene una seconda costituzione.
 Aprire soltanto ciò che serve al task:
 
 - **Wine Intelligence, WI-EXECUTION-01 (5 dicembre 2026)**: popolamento non eseguito (passi del founder mancanti); ricerca canonica corretta sul ramo `claude/wi-execution-01`, non distribuita ([`PROMOZIONE_CANONICA_RUNBOOK.md`](../docs/wine-intelligence/PROMOZIONE_CANONICA_RUNBOOK.md) §6); candidato Railway per il worker in [`COMPANY_BRAIN.md`](../docs/COMPANY_BRAIN.md) §3.2. Lezioni durevoli: oltre `join_collapse_limit` un `in (sottoquery)` non raggiunge più la tabella di base; un banco che riporta i tempi senza asserirli non ferma una regressione (si asseriscono le righe lette, con controllo positivo); con draining 0 un host manda SIGKILL e il lease resta occupato.
-- **WI-EXECUTION-07 (5 dicembre 2026)**: candidato unico e gate dei merge in `CHANGES.log`; regole durevoli dei payout in `03_ARCHITETTURA_REGOLE_DEBITI.md` e runbook `docs/PAYOUT_ORDINI_RICONCILIAZIONE_RUNBOOK.md` (entrambi sul ramo finché non è mergiato). Lezioni: una porta che registra un fatto irreversibile deve rifiutare quando può appartenere a un'altra operazione aperta; chiudere un ritentativo automatico vale anche per i percorsi indiretti (qui la contestazione risolta).
+- **WI-EXECUTION-09 (6 dicembre 2026)**: geografia internazionale Paese → Regione vinicola e bottiglia sconosciuta, sul ramo `claude/wi-execution-09-geografia` (non mergiato; ledger atteso 173). Modello, copertura, alias e residui in [`WI_EXECUTION_09_GEOGRAFIA.md`](../docs/wine-intelligence/WI_EXECUTION_09_GEOGRAFIA.md). Lezioni: una regola di coerenza tra due colonne come CHECK rompe le fixture a replica role, meglio un trigger; un conteggio Playwright subito dopo una tendina Radix vede la pagina `aria-hidden` (si aspetta il pulsante); una scheda a tripletta unica "occupata" da un record incompleto va completata NULL→valore, non lasciata; un `$` in una stringa di sostituzione JS diventa `# Router del contesto durevole Vinea
+
+Ultimo aggiornamento del router: **5 dicembre 2026**.
+
+Questa cartella conserva memoria strutturale e storia datata. Non è il bootstrap
+obbligatorio e non sostituisce le fonti vive.
+
+## Lettura obbligatoria a inizio sessione
+
+Fuori da questa cartella:
+
+1. [`../CLAUDE.md`](../CLAUDE.md) — costituzione operativa corrente;
+2. [`../CHANGES.log`](../CHANGES.log) — stato e handoff corrente;
+3. stato Git del branch/worktree.
+
+[`../AGENTS.md`](../AGENTS.md) è solo il router minimo che porta a quei file.
+Non contiene una seconda costituzione.
+
+## Lettura su richiesta
+
+Aprire soltanto ciò che serve al task:
+
+- **Wine Intelligence, WI-EXECUTION-01 (5 dicembre 2026)**: popolamento non eseguito (passi del founder mancanti); ricerca canonica corretta sul ramo `claude/wi-execution-01`, non distribuita ([`PROMOZIONE_CANONICA_RUNBOOK.md`](../docs/wine-intelligence/PROMOZIONE_CANONICA_RUNBOOK.md) §6); candidato Railway per il worker in [`COMPANY_BRAIN.md`](../docs/COMPANY_BRAIN.md) §3.2. Lezioni durevoli: oltre `join_collapse_limit` un `in (sottoquery)` non raggiunge più la tabella di base; un banco che riporta i tempi senza asserirli non ferma una regressione (si asseriscono le righe lette, con controllo positivo); con draining 0 un host manda SIGKILL e il lease resta occupato.
+.
+- **WI-EXECUTION-08 (6 dicembre 2026)**: DATA READY ancora sul founder; ricerca di 88 fonti, compatibilità del catalogo e matrice del prodotto, **solo in locale** (repository pubblico: non inviata). Stato e difetti non corretti in `CHANGES.log`. Lezioni: una fonte con licenza aperta non è una fonte di identità (le denominazioni non aggiungono vini; i registri di etichette sono a livello di etichetta); una tassonomia chiusa nel prodotto (Regione) decide quali vini si possono inserire, e va controllata prima di popolare il catalogo.
+- **WI-EXECUTION-07 (5 dicembre 2026)**: rilasciata con #355 (`7f031e9`, ledger 170, pagamenti spenti); esito in `CHANGES.log`, regole durevoli dei payout in `03_ARCHITETTURA_REGOLE_DEBITI.md`, runbook [`PAYOUT_ORDINI_RICONCILIAZIONE_RUNBOOK.md`](../docs/PAYOUT_ORDINI_RICONCILIAZIONE_RUNBOOK.md) (su `main`). Lezioni: una porta che registra un fatto irreversibile deve rifiutare quando può appartenere a un'altra operazione aperta; chiudere un ritentativo automatico vale anche per i percorsi indiretti (qui la contestazione risolta); un campo di risposta facoltativo non prova quale versione della function giri (qui: prima chiamata `service_role` a una RPC nata con la release, letta da `pg_stat_statements`).
 - **WI-EXECUTION-06 (5 dicembre 2026)**: rami da rilasciare in `CHANGES.log`. Lezioni: un payout d'ordine ha un reclamo solo e un esito non provato resta `in_corso` (supera la nota di WI-EXECUTION-05 sulle due invocazioni, valida finché il ramo non è mergiato); un conteggio di sanità deve avere anche l'uscita dei casi già risolti, altrimenti il job resta rosso per sempre.
 - **WI-EXECUTION-05 (5 dicembre 2026)**: quattro rami da mergiare dopo la finestra, elencati in `CHANGES.log`. Lezioni: il runner di CI non rivela i costi di I/O di Production (si asseriscono blocchi e scansioni, non tempi); PostgREST applica lo `statement_timeout` dichiarato sulla funzione; due invocazioni concorrenti di `payouts-release` non proteggono lo stato dei payout degli ordini.
 - **WI-EXECUTION-04 (5 dicembre 2026)**: ricerca canonica rilasciata (ledger 165), candidato DATA READY e passi aperti in `CHANGES.log`. Lezioni: un job verde non prova l'invocazione (si attesta con step condizionali, leggibili come metadati); `generic-api-key` di Gitleaks scarta valori che contengono una stopword anche senza vocali, quindi un valore sintetico casuale non deve avere lettere adiacenti; con «Automatic branching» spento una PR con migration non crea Preview.

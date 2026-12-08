@@ -459,6 +459,14 @@ run_grid "wi019 operazioni autonome" wi019_operazioni.sql 3
 # WI-020 (wi020): collegamenti della Wine Intelligence — dati approvati fino a scheda, vino collegato e Sommelier,
 # provenienza, chiusura dei task decisi, foto di autenticita consensata ed evidenze, invarianti Sentinel.
 run_grid "wi020 collegamenti Wine Intelligence" wi020_intelligence.sql 3
+# WI-EXECUTION-11 B (wi011b): ciclo di qualita separato dalla decisione sul task (anomalie nuove/persistenti/aggravate/risolte, scan non bloccato, guasto dichiarato).
+run_grid "wi011b ciclo di qualita dei dati" wi011b_ciclo_qualita.sql 3
+# WI-EXECUTION-12 / Fase C (wi012c): residui del ciclo di qualita (rilievo nuovo/peggiorato durante uno scan assegnato, conteggio invariato con elementi nuovi, ignoranza scaduta, evidenza precedente) e concorrenza reale a due connessioni.
+run_grid "wi012c residui del ciclo di qualita dei dati" wi012c_qualita_residui.sql 3
+conc_wi012c="$(E2E_DB_URL="$E2E_DB_URL" bash "$TESTS/wi012c_concorrenza_qualita.sh")" \
+  || { printf '%s\n' "$conc_wi012c"; die "wi012c concorrenza del ciclo di qualita: fallita."; }
+printf '%s\n' "$conc_wi012c"
+summary "- $(printf '%s\n' "$conc_wi012c" | tail -n 1)"
 # WI-008 (wi008d): ricerca canonica con PostgREST e Auth veri (429 al minuto, raffica parallela, serializzazione per
 # identita, isolamento, porta di sola lettura del Sommelier, fonte revocata, ripristino dopo la finestra: attende il
 # minuto successivo). Fixture committate sul catalogo VUOTO e rimosse in trap, interruttore di nuovo spento.
@@ -748,6 +756,11 @@ run_grid "12zy Catalogo enologico canonico" 12zy_wi_001c_canonical_catalog.sql 3
 # WI-001C-FIX-01: audit del login dell'importatore (grafo transitivo delle appartenenze, grant diretti, proprieta) su ruoli reali
 # creati nella transazione; il testo della query e identico a LOGIN_AUDIT_SQL (tools/wine-catalog/lib/cloud-guards.mjs).
 run_grid "12zz Audit del login dell'importatore" 12zz_wi_001c_fix01_login_audit.sql 3
+# WI-EXECUTION-09: geografia internazionale (paese+regione, alias, chiave composita) e bottiglia sconosciuta nella Cantina personale.
+# Transazione chiusa da ROLLBACK, utenti `.test` e dati sintetici; nessun accesso a database remoti.
+run_grid "12zzza Geografia internazionale e bottiglia sconosciuta" 12zzza_wi_execution_09_geografia.sql 3
+# WI-EXECUTION-12 / Fase B (12zzzb): curatela della provenienza delle schede utente condivise (porta admin, traccia, consenso, annunci intatti).
+run_grid "12zzzb Curatela della provenienza delle schede utente" 12zzzb_wi_execution_12_curatela_provenienza.sql 3
 # WI-001C-FIX-01 (D-3): serializzazione delle fusioni su DUE sessioni reali (barriera su pg_locks, nessuna fixture committata).
 conc_12zzf="$(E2E_DB_URL="$E2E_DB_URL" bash "$TESTS/12zz_wi_001c_fix01_concorrenza.sh")" \
   || { printf '%s\n' "$conc_12zzf"; die "12zz concorrenza fusioni: fallita."; }

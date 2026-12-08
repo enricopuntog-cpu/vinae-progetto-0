@@ -15,6 +15,7 @@ import {
   UtensilsCrossed,
 } from "lucide-react";
 import type { Wine } from "@/data/wines";
+import type { Geografia } from "@/lib/geografia/geografia";
 import { useCercaMeta } from "@/lib/wine-meta-context";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { createSupabaseAiService } from "@/services/phase10/supabase-ai-service";
@@ -22,7 +23,12 @@ import { risolviScelte, type SceltaRisolta } from "@/lib/phase10/abbinamento";
 import {
   corrispondeRicercaTesto,
   REGIONE_TUTTE,
-  risolviRegioneIniziale,
+  PAESE_TUTTI,
+  paesiPresenti,
+  regioniPresentiPerPaese,
+  etichettaRegione,
+  corrispondeProvenienza,
+  risolviProvenienzaIniziale,
   annatePresenti,
   formatiPresenti,
   corrispondeAnnataEFormato,
@@ -61,21 +67,33 @@ type Mode = "testo" | "abbinamento";
 export default function EsploraPageClient({
   annunci,
   initialRegion,
+  initialPaese,
   initialVino,
-  regioniCanoniche,
+  geografia,
 }: {
   annunci: Wine[];
   initialRegion?: string;
+  /** WI-EXECUTION-11: codice ISO del Paese (`?paese=`); senza, vale la sola regione come prima. */
+  initialPaese?: string;
   /** Codice di una scheda del catalogo: filtra il mercato ai soli annunci collegati. */
   initialVino?: string;
-  regioniCanoniche: string[] | null;
+  /** La stessa geografia della Cantina; `null` = non letta (il filtro geografico resta indisponibile). */
+  geografia: Geografia | null;
 }) {
   const [mode, setMode] = useState<Mode>("testo");
   const abbinamentoAttivo = AI_UI.abbinamento && mode === "abbinamento";
   const [q, setQ] = useState("");
-  const [regione, setRegione] = useState(() =>
-    risolviRegioneIniziale(initialRegion, regioniCanoniche),
+  const iniziale = useMemo(
+    () => risolviProvenienzaIniziale(geografia, initialPaese, initialRegion),
+    // i valori iniziali si leggono una volta sola: i filtri successivi sono dell'utente
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
   );
+  const [paese, setPaese] = useState(iniziale.paese);
+  const [regione, setRegione] = useState(iniziale.regione);
+  // WI-EXECUTION-09/11: solo i paesi e le regioni che questi annunci hanno davvero (la tassonomia è mondiale).
+  const paesiVisibili = useMemo(() => paesiPresenti(geografia, annunci), [geografia, annunci]);
+  const regioniVisibili = useMemo(() => regioniPresentiPerPaese(geografia, annunci, paese), [geografia, annunci, paese]);
   const [tipo, setTipo] = useState("Tutti");
   const [prezzo, setPrezzo] = useState<[number, number]>([0, 1500]);
   const [sort, setSort] = useState("recenti");
@@ -158,7 +176,7 @@ export default function EsploraPageClient({
   const filtered = useMemo(() => {
     const term = q.trim().toLocaleLowerCase("it-IT");
     let r = annunci.filter((w) => {
-      if (regione !== REGIONE_TUTTE && w.regione !== regione) return false;
+      if (!corrispondeProvenienza(w, paese, regione)) return false;
       if (tipo !== "Tutti" && w.tipo !== tipo) return false;
       if (!corrispondeAnnataEFormato(w, annata, formato)) return false;
       // filtro per vino del catalogo: finché l'insieme non è leggibile non si mostra nulla al suo posto
@@ -186,11 +204,12 @@ export default function EsploraPageClient({
     if (sort === "prezzo-desc") r = [...r].sort((a, b) => b.prezzo - a.prezzo);
     if (sort === "annata") r = [...r].sort((a, b) => a.annata - b.annata);
     return r;
-  }, [annunci, q, abbinamentoAttivo, regione, tipo, prezzo, sort, cercaMeta, annata, formato, filtroVino]);
+  }, [annunci, q, abbinamentoAttivo, paese, regione, tipo, prezzo, sort, cercaMeta, annata, formato, filtroVino]);
 
   const reset = () => {
     setQ("");
-    setRegione("Tutte");
+    setPaese(PAESE_TUTTI);
+    setRegione(REGIONE_TUTTE);
     setTipo("Tutti");
     setPrezzo([0, 1500]);
     setAnnata(ANNATE_TUTTE);
@@ -291,6 +310,35 @@ export default function EsploraPageClient({
                 <SheetTitle className="font-serif text-2xl">Filtri</SheetTitle>
               </SheetHeader>
               <div className="mt-6 space-y-6 px-4">
+                {paesiVisibili !== null && paesiVisibili.length > 0 ? (
+                  <div data-testid="esplora-filtro-paese">
+                    <p className="mb-2 text-sm font-medium">Paese</p>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        key={PAESE_TUTTI}
+                        onClick={() => {
+                          setPaese(PAESE_TUTTI);
+                          setRegione(REGIONE_TUTTE);
+                        }}
+                        className={`rounded-full border px-3 py-1 text-xs ${paese === PAESE_TUTTI ? "border-bordeaux bg-bordeaux text-crema" : "border-border bg-card"}`}
+                      >
+                        Tutti i paesi
+                      </button>
+                      {paesiVisibili.map((p) => (
+                        <button
+                          key={p.iso}
+                          onClick={() => {
+                            setPaese(p.iso);
+                            setRegione(REGIONE_TUTTE);
+                          }}
+                          className={`rounded-full border px-3 py-1 text-xs ${paese === p.iso ? "border-bordeaux bg-bordeaux text-crema" : "border-border bg-card"}`}
+                        >
+                          {p.nome}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
                 <div>
                   <p className="mb-2 text-sm font-medium">Regione</p>
                   <div className="flex flex-wrap gap-2">
@@ -301,17 +349,21 @@ export default function EsploraPageClient({
                     >
                       Tutte
                     </button>
-                    {regioniCanoniche?.map((r) => (
+                    {regioniVisibili?.map((r) => (
                       <button
-                        key={r}
-                        onClick={() => setRegione(r)}
-                        className={`rounded-full border px-3 py-1 text-xs ${regione === r ? "border-bordeaux bg-bordeaux text-crema" : "border-border bg-card"}`}
+                        key={`${r.paese}:${r.nome}`}
+                        onClick={() => {
+                          // scegliere una regione sceglie anche il suo Paese: due regioni omonime restano distinte
+                          setPaese(r.paese);
+                          setRegione(r.nome);
+                        }}
+                        className={`rounded-full border px-3 py-1 text-xs ${regione === r.nome && (paese === r.paese || paese === PAESE_TUTTI) ? "border-bordeaux bg-bordeaux text-crema" : "border-border bg-card"}`}
                       >
-                        {r}
+                        {geografia ? etichettaRegione(geografia, r, regioniVisibili) : r.nome}
                       </button>
                     ))}
                   </div>
-                  {regioniCanoniche === null && (
+                  {regioniVisibili === null && (
                     <p className="mt-2 text-[11px] text-muted-foreground">
                       Il registro delle regioni non è al momento disponibile: filtra
                       solo per testo, tipo e prezzo.
@@ -523,7 +575,12 @@ export default function EsploraPageClient({
             <UtensilsCrossed className="mr-1 h-3 w-3" /> Abbinamento: {q}
           </Badge>
         )}
-        {regione !== "Tutte" && <Badge variant="outline" className="border-salvia/25 bg-salvia/10 text-salvia-scuro">{regione}</Badge>}
+        {paese !== PAESE_TUTTI && (
+          <Badge variant="outline" className="border-salvia/25 bg-salvia/10 text-salvia-scuro">
+            {geografia?.paesi.find((p) => p.iso === paese)?.nome ?? paese}
+          </Badge>
+        )}
+        {regione !== REGIONE_TUTTE && <Badge variant="outline" className="border-salvia/25 bg-salvia/10 text-salvia-scuro">{regione}</Badge>}
         {tipo !== "Tutti" && <Badge variant="outline" className="border-salvia/25 bg-salvia/10 text-salvia-scuro">{tipo}</Badge>}
       </div>
 

@@ -4,6 +4,7 @@ import {
   REGIONE_TUTTE,
   risolviRegioneIniziale,
   corrispondeRegioneETesto,
+  regioniPresenti,
 } from "@/lib/esplora/filtri";
 
 // I filtri accettano la proiezione `VinoRicercabile`, non un `Wine` intero:
@@ -116,5 +117,28 @@ describe("Esplora filter helpers", () => {
         corrispondeRegioneETesto(vinoEsempio, REGIONE_TUTTE, "tignanello")
       ).toBe(true);
     });
+  });
+});
+// WI-EXECUTION-09 — con 290 regioni in tassonomia il filtro non può essere un muro di pulsanti:
+// si offrono le regioni che gli annunci mostrati hanno davvero, nell'ordine della tassonomia.
+describe("regioniPresenti", () => {
+  const CANONICHE = ["Piemonte", "Toscana", "Bordeaux", "Borgogna", "Mosella", "California"] as const;
+
+  it("restituisce solo le regioni che compaiono negli annunci, nell'ordine canonico", () => {
+    const annunci = [{ regione: "Borgogna" }, { regione: "Piemonte" }, { regione: "Borgogna" }, { regione: "California" }];
+    expect(regioniPresenti(CANONICHE, annunci)).toEqual(["Piemonte", "Borgogna", "California"]);
+  });
+
+  it("non inventa regioni: un annuncio con una regione fuori tassonomia non ne crea il pulsante", () => {
+    expect(regioniPresenti(CANONICHE, [{ regione: "Atlantide" }, { regione: "" }])).toEqual([]);
+  });
+
+  it("senza tassonomia (lettura fallita) non c'è nulla da offrire", () => {
+    expect(regioniPresenti(null, [{ regione: "Piemonte" }])).toBeNull();
+  });
+
+  it("nessun annuncio: nessun pulsante, ma la tassonomia resta valida per l'URL", () => {
+    expect(regioniPresenti(CANONICHE, [])).toEqual([]);
+    expect(risolviRegioneIniziale("Bordeaux", CANONICHE)).toBe("Bordeaux");
   });
 });

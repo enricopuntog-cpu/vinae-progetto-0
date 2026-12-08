@@ -46,6 +46,8 @@ import { RicercaManuale } from "./ricerca-manuale";
 import { BetaActionNotice } from "@/components/vinea/BetaActionNotice";
 import { BottleSelector } from "@/app/vendi/bottle-selector";
 import { CAMPO_ID, Field } from "@/app/vendi/field";
+import { CampiProvenienza } from "@/app/vendi/provenienza";
+import { ProvenienzaMancante } from "@/app/vendi/provenienza-mancante";
 import { SmartSellPricePanel } from "@/components/vinea/SmartSellPricePanel";
 import { chiaveVino } from "@/lib/price-intelligence/insights";
 import {
@@ -106,6 +108,8 @@ function WizardVendi() {
   const vinoBottiglia = bottiglia
     ? viniCantina.find((w) => chiaveCantina(w) === bottiglia.wineVintageId)
     : undefined;
+  // WI-EXECUTION-11: una bottiglia della Cantina senza Paese o Regione non si vende finché non li ha.
+  const daCantinaSenzaProvenienza = Boolean(vinoBottiglia) && (!vinoBottiglia!.regione || !vinoBottiglia!.paese);
   // Le bottiglie libere dello stesso vino e formato, quella scelta per prima.
   const unitaVendibili = bottiglia
     ? unitaVendibiliDelGruppo(bottiglieCantina, bottiglia.wineVintageId, bottiglia.bottleId).map(
@@ -129,7 +133,14 @@ function WizardVendi() {
     d,
     set,
     maxInVendita,
-    regioni,
+    geografia,
+    riprovaGeografia,
+    selezione,
+    regioniDelPaeseScelto,
+    scegliPaese,
+    scegliRegione,
+    impostaRegioneDichiarata,
+    validitaGeografica,
     regioneValida,
     suIdentificazione,
     impostaPrezzo,
@@ -188,6 +199,7 @@ function WizardVendi() {
       : null,
     onCantinaCambiata: ricaricaCantina,
     unitaVendibili,
+    provenienzaCompleta: !daCantinaSenzaProvenienza,
   });
 
   if (authLoading) {
@@ -278,6 +290,9 @@ function WizardVendi() {
 
   return (
     <div className="relative mx-auto max-w-2xl space-y-6">
+      {isVendita && daCantinaSenzaProvenienza && vinoBottiglia?.wineSlug ? (
+        <ProvenienzaMancante wineSlug={vinoBottiglia.wineSlug} onSalvata={ricaricaCantina} />
+      ) : null}
       <div>
         <h1 className="font-serif text-3xl md:text-4xl">
           {isVendita ? "Vendi la tua bottiglia" : "Aggiungi una bottiglia"}
@@ -582,42 +597,23 @@ function WizardVendi() {
                   placeholder="Es. 2019"
                 />
               </Field>
-              <Field label="Regione (obbligatoria)" htmlFor={CAMPO_ID.regione}>
-                <Select
-                  value={d.regione || undefined}
-                  onValueChange={set("regione")}
-                  disabled={regioni.stato !== "disponibili"}
-                >
-                  <SelectTrigger id={CAMPO_ID.regione} aria-required="true">
-                    <SelectValue
-                      placeholder={
-                        regioni.stato === "caricamento"
-                          ? "Caricamento regioni…"
-                          : "Scegli una Regione"
-                      }
-                    />
-                  </SelectTrigger>
-                  {regioni.stato === "disponibili" ? (
-                    <SelectContent>
-                      {regioni.nomi.map((regione) => (
-                        <SelectItem key={regione} value={regione}>
-                          {regione}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  ) : null}
-                </Select>
-                {regioni.stato === "caricamento" ? (
-                  <p className="text-[11px] text-muted-foreground">Carico il registro delle regioni…</p>
-                ) : regioni.stato === "vuoto" ? (
-                  <p className="text-[11px] text-destructive">
-                    Il registro delle regioni è vuoto. Non puoi continuare per ora.
-                  </p>
-                ) : regioni.stato === "errore" ? (
-                  <p className="text-[11px] text-destructive">{regioni.messaggio}</p>
-                ) : null}
-              </Field>
-              <Field label="Tipologia" htmlFor={CAMPO_ID.tipologia}>
+              {/*
+                WI-EXECUTION-09. Su desktop: Produttore | Nome, Annata | Paese, Tipologia | Regione
+                vinicola (la Regione direttamente sotto il Paese, posizioni fissate nella griglia). Su
+                mobile l'ordine è quello del documento: Paese e Regione restano adiacenti, poi Tipologia.
+              */}
+              <CampiProvenienza
+                geografia={geografia}
+                selezione={selezione}
+                regioni={regioniDelPaeseScelto}
+                validita={validitaGeografica}
+                vendita={isVendita}
+                onPaese={scegliPaese}
+                onRegione={scegliRegione}
+                onDichiarata={impostaRegioneDichiarata}
+                onRiprova={riprovaGeografia}
+              />
+              <Field label="Tipologia" htmlFor={CAMPO_ID.tipologia} className="md:col-start-1 md:row-start-3">
                 <Select value={d.tipo} onValueChange={set("tipo")}>
                   <SelectTrigger id={CAMPO_ID.tipologia}>
                     <SelectValue />
@@ -897,7 +893,7 @@ function WizardVendi() {
                 {daCantina ? vinoBottiglia?.annata : d.annata}
               </p>
               <p>
-                {(daCantina ? vinoBottiglia?.regione : d.regione) || "—"} •{" "}
+                {(daCantina ? vinoBottiglia?.regione : d.regione) || "Regione non indicata"} •{" "}
                 {daCantina ? vinoBottiglia?.tipo : d.tipo} • {d.condizione}
               </p>
               {isVendita ? (
@@ -1011,7 +1007,7 @@ function WizardVendi() {
             <Button
               className="col-span-2 bg-bordeaux hover:bg-bordeaux/90"
               onClick={pubblica}
-              disabled={inviando || riusoInCorso}
+              disabled={inviando || riusoInCorso || (isVendita && daCantinaSenzaProvenienza)}
             >
               {inviando && <Loader2 className="h-4 w-4 animate-spin" />}
               {isVendita

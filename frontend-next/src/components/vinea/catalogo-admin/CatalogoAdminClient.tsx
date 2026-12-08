@@ -17,6 +17,7 @@ import { Campo, Esito, Letto, Scelta, data, testoValore, useLettura } from "./co
 import { AggiornamentoLwinPanel } from "./AggiornamentoLwinPanel";
 import { QuarantenaPanel, RicercaPanel } from "./QuarantenaRicercaPanel";
 import { ProposteAdminPanel } from "./ProposteAdminPanel";
+import { ProvenienzaSchedePanel } from "./ProvenienzaSchedePanel";
 import { SchedaAdminPanel } from "./SchedaAdminPanel";
 
 const INTERRUTTORI: [string, string][] = [
@@ -47,6 +48,7 @@ export function CatalogoAdminClient() {
           <TabsTrigger value="stato">Stato</TabsTrigger>
           <TabsTrigger value="catalogo">Catalogo</TabsTrigger>
           <TabsTrigger value="proposte">Proposte</TabsTrigger>
+          <TabsTrigger value="provenienze">Provenienze</TabsTrigger>
           <TabsTrigger value="quarantena">Quarantena</TabsTrigger>
           <TabsTrigger value="ricerca">Ricerca</TabsTrigger>
           <TabsTrigger value="code">Da decidere</TabsTrigger>
@@ -62,6 +64,9 @@ export function CatalogoAdminClient() {
         </TabsContent>
         <TabsContent value="proposte">
           <ProposteAdminPanel servizi={servizi} />
+        </TabsContent>
+        <TabsContent value="provenienze">
+          <ProvenienzaSchedePanel servizi={servizi} />
         </TabsContent>
         <TabsContent value="quarantena">
           {client ? <QuarantenaPanel client={client} /> : null}

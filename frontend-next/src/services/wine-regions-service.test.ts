@@ -19,6 +19,8 @@ const SORGENTE = leggi("src/services/wine-regions-service.ts");
 const SORGENTE_ESEGUIBILE = SORGENTE.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
 const ESPLORA = leggi("src/app/esplora/page-client.tsx");
 const WIZARD = leggi("src/hooks/useSellWizard.ts");
+/** WI-EXECUTION-09: i selettori Paese e Regione del wizard vivono in questo componente. */
+const PROVENIENZA = leggi("src/app/vendi/provenienza.tsx");
 
 // ---------------------------------------------------------------------------
 // Doppio del client, sulla forma di quello di `public-profile-service.test`.
@@ -34,10 +36,15 @@ const fakeClient = (risposta: Risposta) => {
   const ordini: { colonna: string; ascending?: boolean }[] = [];
   const scritture: string[] = [];
   const chiamateRpc: string[] = [];
+  const filtri: { colonna: string; valore: unknown }[] = [];
 
   const chain: Record<string, unknown> = {};
   chain.select = (c: string) => {
     colonne.push(c);
+    return chain;
+  };
+  chain.or = (condizioni: string) => {
+    filtri.push({ colonna: "or", valore: condizioni });
     return chain;
   };
   chain.order = (colonna: string, opzioni?: { ascending?: boolean }) => {
@@ -71,7 +78,7 @@ const fakeClient = (risposta: Risposta) => {
     },
   } as unknown as SupabaseClient;
 
-  return { client, relazioni, colonne, ordini, scritture, chiamateRpc };
+  return { client, relazioni, colonne, ordini, scritture, chiamateRpc, filtri };
 };
 
 const righe = (...nomi: string[]) => nomi.map((nome) => ({ nome }));
@@ -102,6 +109,15 @@ describe("WineRegionsService — lettura", () => {
       { colonna: "ordine", ascending: true },
       { colonna: "nome", ascending: true },
     ]);
+  });
+
+  // WI-EXECUTION-09: la tassonomia ora e mondiale (290 regioni di 46 paesi). `elenco()` serve il flusso Partner, che
+  // non ha ancora un selettore di paese: resta sulle voci con posizione curata (le regioni italiane e Champagne).
+  // Il selettore a due livelli di /vendi e il filtro di /esplora leggono `geografia()`.
+  it("legge solo le regioni italiane e Champagne, e un nome omonimo compare una volta", async () => {
+    const { client, filtri } = fakeClient({ data: righe("Piemonte", "Toscana", "Piemonte"), error: null });
+    expect(await creaWineRegionsService(client).elenco()).toEqual({ ok: true, data: ["Piemonte", "Toscana"] });
+    expect(filtri).toEqual([{ colonna: "or", valore: "paese.eq.IT,and(paese.eq.FR,nome.eq.Champagne)" }]);
   });
 
   it("non riordina la lista per conto suo", async () => {
@@ -255,7 +271,10 @@ describe("D2 — cio che questa fondazione non tocca", () => {
   // puo entrare solo da una voce del registro.
   it("/vendi non ha piu un campo Regione a testo libero", () => {
     const vendiClient = leggi("src/app/vendi/page-client.tsx");
-    expect(vendiClient).toContain('onValueChange={set("regione")}');
+    // La regione si sceglie da una voce dell'elenco (o dall'uscita esplicita): mai digitata come territorio.
+    expect(PROVENIENZA).toContain("onValueChange={onRegione}");
+    expect(vendiClient).toContain("<CampiProvenienza");
+    expect(PROVENIENZA).not.toMatch(/<Input[^>]*value=\{selezione\.regione\}/);
     expect(vendiClient).not.toMatch(/<Input[^>]*value=\{d\.regione\}/);
     expect(vendiClient).not.toContain('set("regione")(e.target.value)');
   });
@@ -263,8 +282,10 @@ describe("D2 — cio che questa fondazione non tocca", () => {
   it("/vendi non include Tutte nel selettore e rende Region obbligatoria", () => {
     const vendiClient = leggi("src/app/vendi/page-client.tsx");
     expect(vendiClient).not.toContain('"Tutte"');
-    // Il selettore è disabilitato finché il registro non è letto con successo
-    expect(vendiClient).toContain("disabled={regioni.stato !== \"disponibili\"}");
+    expect(PROVENIENZA).not.toContain('"Tutte"');
+    // Il selettore è disabilitato finché l'elenco non è letto con successo e il paese non è scelto
+    expect(PROVENIENZA).toContain("const regioneDisabilitata = !geo || !selezione.paese || senzaElencoRegioni");
+    expect(PROVENIENZA).toContain("disabled={regioneDisabilitata}");
     // La navigazione blocca senza Region canonica
     expect(vendiClient).toContain("regioneValida");
     expect(WIZARD).toContain("regioneValida");
@@ -272,7 +293,8 @@ describe("D2 — cio che questa fondazione non tocca", () => {
 
   it("/esplora mantiene Tutte solo come pseudo-valore UI e non dal registro", () => {
     expect(ESPLORA).toContain("REGIONE_TUTTE");
-    expect(ESPLORA).toContain('risolviRegioneIniziale');
+    // WI-EXECUTION-11: la regione iniziale si risolve insieme al Paese (regioni omonime)
+    expect(ESPLORA).toContain('risolviProvenienzaIniziale');
     expect(ESPLORA).not.toContain('const regioni = [');
     // Il filtro "Tutte" è solo UI: non arriva dal server
     const esploraServer = leggi("src/app/esplora/page.tsx");

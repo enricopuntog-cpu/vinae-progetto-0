@@ -34,6 +34,8 @@ import { routes } from "@/config/routes";
 import { riferimentoAvatarSicuro } from "@/lib/profilo/avatar";
 import {
   COLONNE_ANNUNCIO_PUBBLICO,
+  COLONNE_SENZA_PAESE,
+  colonnaMancante,
   IMMAGINE_ASSENTE,
   rigaAWine,
   urlImmagine,
@@ -488,11 +490,19 @@ export function creaPublicProfileService(client: SupabaseClient | null): PublicP
       // `seller_id`. Non serve — e non va creato — alcun oggetto di database per
       // questa sezione. Il filtro qui è una comodità di lettura, non una
       // barriera: le barriere sono nella vista.
-      const { data, error } = await client
+      let { data, error } = await client
         .from("public_listings")
         .select(COLONNE_ANNUNCIO_PUBBLICO)
         .eq("seller_id", userId)
         .order("pubblicato_at", { ascending: false });
+      // WI-EXECUTION-11: migration `wine_paese` non ancora applicata, la lettura ripiega senza quella colonna.
+      if (colonnaMancante(error)) {
+        ({ data, error } = await client
+          .from("public_listings")
+          .select(COLONNE_SENZA_PAESE)
+          .eq("seller_id", userId)
+          .order("pubblicato_at", { ascending: false }));
+      }
 
       if (error) {
         segnalaErrore("lettura degli annunci attivi", error);

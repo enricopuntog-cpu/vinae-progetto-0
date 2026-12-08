@@ -869,6 +869,13 @@ export interface CellarFollowService {
  */
 export interface WineRegionsService {
   /**
+   * WI-EXECUTION-09: la tassonomia Paese → Regione vinicola, con gli alias, per il
+   * selettore dipendente del wizard. Sola lettura; un guasto su una qualunque delle
+   * quattro tabelle e un errore, non un elenco parziale.
+   */
+  geografia(): Promise<Result<import("@/lib/geografia/geografia").Geografia>>;
+
+  /**
    * I nomi canonici, nell'ordine di presentazione stabilito dal registro.
    *
    * Un elenco vuoto non è una risposta normale — il registro è seminato dalla
@@ -1094,6 +1101,16 @@ export interface DatiNuovaBottiglia extends DatiVinoUtente {
    * candidata per il curatore e non crea alcun collegamento.
    */
   catalogoLwin7?: string;
+  /**
+   * WI-EXECUTION-09: codice ISO del paese di provenienza (`public.wine_countries`). Assente = non identificato.
+   * Vale solo per la creazione a lotti; con una regione vuota il database lo conserva comunque.
+   */
+  paese?: string;
+  /**
+   * WI-EXECUTION-09: come la chiama l'utente quando la regione non è nell'elenco o non la conosce. Resta una nota
+   * personale privata (e, col consenso, una proposta da rivedere): non diventa mai un territorio. Al massimo 80 caratteri.
+   */
+  regioneDichiarata?: string;
   visibilita: "privata" | "cantina_pubblica";
   /** Percorsi nel bucket privato `cantina`. */
   immagini: string[];
@@ -1110,6 +1127,12 @@ export interface DatiNuoveBottiglie extends DatiNuovaBottiglia {
   idempotencyKey: string;
 }
 
+/**
+ * WI-EXECUTION-12 D: messaggio con cui il servizio segnala che il database ha rifiutato la scrittura per ritmo (HTTP 429,
+ * `rate_limit_exceeded`). Non è un fallimento: l'importazione attende e riprova la stessa riga con la stessa chiave.
+ */
+export const ERRORE_LIMITE_RITMO = "Troppe operazioni ravvicinate: attendi qualche istante.";
+
 /** Esito di un'aggiunta multipla: le righe nate, o quelle già nate (replay). */
 export type EsitoLotto = {
   lottoId: string;
@@ -1120,7 +1143,16 @@ export type EsitoLotto = {
   replay: boolean;
   /** WI-016: esito del consenso al catalogo, presente solo alla creazione con consenso. */
   catalogo?: EsitoConsensoCatalogo;
+  /**
+   * WI-EXECUTION-11: la provenienza che l'utente ha dichiarato non coincide con la scheda condivisa. Presente solo alla
+   * creazione e solo in questi due casi; la scheda non è stata modificata.
+   */
+  geografia?: StatoGeografiaDichiarata;
 };
+
+/** `dichiarata`: la scheda condivisa è incompleta; `in_conflitto`: riporta un altro territorio. Mai una modifica alla scheda. */
+export const STATI_GEOGRAFIA_DICHIARATA = ["dichiarata", "in_conflitto"] as const;
+export type StatoGeografiaDichiarata = (typeof STATI_GEOGRAFIA_DICHIARATA)[number];
 
 /** WI-016: elenco chiuso degli esiti che la porta della Cantina può restituire per il consenso. */
 export const ESITI_CONSENSO_CATALOGO = ["ricevuta", "in_sospeso", "non_attiva", "non_valida", "limite", "non_registrata"] as const;

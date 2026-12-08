@@ -98,7 +98,7 @@ export default function DegustazionePageClient({ bottleId }: { bottleId: string 
           </h1>
           <p className="mt-1 text-lg text-muted-foreground">{vino.produttore}</p>
           <p className="mt-1 text-sm text-muted-foreground">
-            {vino.regione} • Formato {vino.formato}
+            {vino.regione ? `${vino.regione} • ` : ""}Formato {vino.formato}
           </p>
 
           <div className="mt-3 flex flex-wrap gap-1.5">

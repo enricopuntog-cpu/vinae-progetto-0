@@ -115,7 +115,8 @@ verifica "il login dell'agente non legge i domini né le tabelle del brain e non
   "$negato" "42501 42501 42501 42501"
 
 # ------------------------------------------------------------------------------------------ task non autorizzato
-sql "select brain.enqueue_quality_scan('e2e')" >/dev/null
+# WI-EXECUTION-11 B: senza rilievi il ciclo non accoda piu nulla; il task per il tipo non concesso si crea direttamente.
+sql "select brain.enqueue_task('qualita.scansione', 'Scansione di qualita e2e', 3, '{}'::jsonb, 'qualita:e2e:wi019', true, null)" >/dev/null
 r="$(worker 3)"
 verifica "un tipo di task non concesso non viene preso" \
   "$(campo "$r" giri.length) $(sql "select status from brain.tasks where task_type = 'qualita.scansione'")" "0 in_attesa"

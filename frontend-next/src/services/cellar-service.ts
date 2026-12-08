@@ -48,7 +48,8 @@ import type {
   OverrideFinestra,
   Result,
 } from "@/services/types";
-import { ESITI_CONSENSO_CATALOGO, type EsitoConsensoCatalogo } from "./types";
+import { ERRORE_LIMITE_RITMO, ESITI_CONSENSO_CATALOGO, type EsitoConsensoCatalogo } from "./types";
+import { statoGeografiaDichiarata } from "@/lib/geografia/dichiarata";
 
 const IMMAGINE_ASSENTE = "/images/vinea-bottle-1.jpg";
 export const BUCKET_CANTINA = "cantina";
@@ -111,7 +112,10 @@ type RigaVinoCantina = RigaMetaVino & {
   produttore: string;
   nome: string;
   annata: number;
-  regione: string;
+  /** NULL = non indicata (WI-EXECUTION-09): solo per le schede utente della Cantina personale. */
+  regione: string | null;
+  /** Codice ISO del paese di provenienza, o NULL se non indicato. */
+  paese: string | null;
   denominazione: string;
   tipo: string;
   formato: string;
@@ -199,7 +203,7 @@ const COLONNE_BOTTIGLIE = `
   override_preferenza, override_nota, ceduta_at, immagini, created_at,
   formato, lotto_id, acquisition_cost_cents,
   wines!inner (
-    slug, produttore, nome, annata, regione, denominazione, tipo, formato,
+    slug, produttore, nome, annata, regione, paese, denominazione, tipo, formato,
     provenienza,
     finestra_inizio, finestra_fine, apice_inizio, apice_fine,
     finestra_fonte, finestra_affidabilita, finestra_aggiornata_at,
@@ -401,7 +405,9 @@ function rigaAVino(
     produttore: vino.produttore,
     nome: vino.nome,
     annata: vino.annata,
-    regione: vino.regione,
+    // Una stringa vuota, mai null: la Cantina e letta da ricerca locale, schede e riepiloghi che promettono una stringa.
+    regione: vino.regione ?? "",
+    ...(vino.paese ? { paese: vino.paese } : {}),
     denominazione: vino.denominazione,
     tipo: vino.tipo as Wine["tipo"],
     formato,
@@ -805,8 +811,15 @@ export function createCellarService(client: SupabaseClient | null): CellarServic
         ...(dati.propostaCatalogo ? { p_catalogo_consenso: dati.propostaCatalogo } : {}),
         // il codice viaggia solo con il consenso: senza proposta non ha alcun destinatario
         ...(dati.propostaCatalogo && dati.catalogoLwin7 ? { p_catalogo_lwin7: dati.catalogoLwin7 } : {}),
+        // WI-EXECUTION-09: solo quando ci sono. Un client già distribuito non li manda e la richiesta non cambia.
+        ...(dati.paese ? { p_paese: dati.paese } : {}),
+        ...(dati.regioneDichiarata ? { p_regione_dichiarata: dati.regioneDichiarata } : {}),
       });
-      if (error) return { ok: false, error: messaggioPerUtente("aggiungiBottiglie", error) };
+      if (error) {
+        // WI-EXECUTION-12 D: il limite di ritmo è un segnale da distinguere, non un errore generico.
+        if ((error as ErrorePostgrest).code === "rate_limit_exceeded") return { ok: false, error: ERRORE_LIMITE_RITMO };
+        return { ok: false, error: messaggioPerUtente("aggiungiBottiglie", error) };
+      }
 
       const esito = data as Partial<EsitoLotto> | null;
       if (
@@ -832,6 +845,7 @@ export function createCellarService(client: SupabaseClient | null): CellarServic
           ...(ESITI_CONSENSO_CATALOGO.includes(esito.catalogo as EsitoConsensoCatalogo)
             ? { catalogo: esito.catalogo as EsitoConsensoCatalogo }
             : {}),
+          ...(statoGeografiaDichiarata(esito) ? { geografia: statoGeografiaDichiarata(esito)! } : {}),
         },
       };
     },

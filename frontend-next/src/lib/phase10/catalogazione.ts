@@ -3,6 +3,7 @@
 // Porta di `applyAiSuggestion` (`frontend/src/hooks/useSellWizard.ts:77-91`),
 // con **una differenza dichiarata** su `tipo`, spiegata sotto.
 
+import { trovaPaese, trovaRegione, type Geografia } from "@/lib/geografia/geografia";
 import type { CatalogazioneSuggerimento } from "@/services/types";
 
 /** I campi del passo Identificazione che il suggerimento può riempire. */
@@ -10,6 +11,8 @@ export type CampiIdentificazione = {
   produttore: string;
   nome: string;
   annata: string;
+  /** Codice ISO del paese di provenienza, o stringa vuota. */
+  paese: string;
   regione: string;
   tipo: string;
   storia: string;
@@ -45,33 +48,50 @@ const tipoAmmesso = (valore: string): boolean =>
  * 1800–2100 o `null` (`supabase/functions/ai-catalogo/index.ts`), e un `null`
  * lascia il campo com'era.
  */
-const regioneCanonicaDaSuggerimento = (
-  suggerita: string,
-  regioniCanoniche: readonly string[],
-): string | null => {
-  const normalizzata = suggerita.trim().toLocaleLowerCase("it-IT");
-  if (!normalizzata) return null;
+/**
+ * WI-EXECUTION-09 — Paese e Regione da un suggerimento (AI, OCR, scheda del catalogo).
+ *
+ * Il modello non è una fonte canonica: un valore entra solo se coincide col nome
+ * canonico o con un alias elencato DEL PAESE di riferimento (`lib/geografia`). Il
+ * paese di riferimento è quello che l'utente ha già scelto; altrimenti quello che la
+ * fonte dichiara. Se i due si contraddicono vince l'utente e il suggerimento
+ * geografico non si applica: due fatti in conflitto non si fondono.
+ *
+ * Regione trovata: si compilano entrambi. Solo il paese riconosciuto: si compila il
+ * paese e la regione resta da completare. Incerto, ambiguo o sconosciuto: nulla si
+ * inventa e nulla si cancella.
+ */
+const provenienzaDaSuggerimento = (
+  geografia: Geografia,
+  correnti: Pick<CampiIdentificazione, "paese" | "regione">,
+  regioneSuggerita: string,
+  paeseSuggerito: string | null | undefined,
+): Pick<CampiIdentificazione, "paese" | "regione"> => {
+  const invariata = { paese: correnti.paese, regione: correnti.regione };
+  const isoCorrente = correnti.paese || null;
+  const isoSuggerito = trovaPaese(geografia, paeseSuggerito)?.iso ?? null;
+  if (isoCorrente && isoSuggerito && isoCorrente !== isoSuggerito) return invariata;
 
-  return (
-    regioniCanoniche.find(
-      (regione) => regione.trim().toLocaleLowerCase("it-IT") === normalizzata,
-    ) ?? null
-  );
+  const iso = isoCorrente ?? isoSuggerito;
+  const testoRegione = regioneSuggerita.trim();
+
+  if (testoRegione) {
+    const esito = trovaRegione(geografia, iso, testoRegione);
+    if (esito.tipo === "trovata") return { paese: esito.paese, regione: esito.regione };
+  }
+  return iso && !isoCorrente ? { paese: iso, regione: correnti.regione } : invariata;
 };
 
 export const campiDaSuggerimento = (
   suggerimento: CatalogazioneSuggerimento,
   correnti: CampiIdentificazione,
-  regioniCanoniche: readonly string[],
+  geografia: Geografia,
+  paeseSuggerito?: string | null,
 ): CampiIdentificazione => ({
   produttore: suggerimento.produttore || correnti.produttore,
   nome: suggerimento.nome || correnti.nome,
   annata: suggerimento.annata ? String(suggerimento.annata) : correnti.annata,
-  // Il modello non è una fonte canonica: solo un match esatto dopo trim/case
-  // entra nel campo, usando l'ortografia restituita dal registro. Refusi,
-  // traduzioni e alias non vengono corretti né interpretati.
-  regione:
-    regioneCanonicaDaSuggerimento(suggerimento.regione, regioniCanoniche) ?? correnti.regione,
+  ...provenienzaDaSuggerimento(geografia, correnti, suggerimento.regione, paeseSuggerito),
   tipo: tipoAmmesso(suggerimento.tipologia) ? suggerimento.tipologia : correnti.tipo,
   storia: suggerimento.noteDegustazione || correnti.storia,
   conservazione: suggerimento.condizioniSuggerite || correnti.conservazione,

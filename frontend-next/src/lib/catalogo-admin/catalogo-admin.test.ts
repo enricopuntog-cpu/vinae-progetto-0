@@ -35,6 +35,20 @@ describe("WI-012 — pannello del catalogo: solo le porte di amministrazione", (
     ]);
   });
 
+  it("WI-EXECUTION-12: la curatela della provenienza passa dalle sole porte admin, con filtro, motivo e scheda utente", async () => {
+    const { client, chiamate } = registra({});
+    const s = serviziCatalogoAdmin(client);
+    await s.schedeProvenienza("discordanti", 2);
+    await s.correggiProvenienza("w1", "FR", "Bordeaux", "etichetta verificata");
+    expect(chiamate).toEqual([
+      ["catalogo_admin_schede_provenienza", { p_filtro: "discordanti", p_pagina: 2, p_per_pagina: 20 }],
+      [
+        "catalogo_admin_azione",
+        { p_azione: "scheda_provenienza_correggi", p_dati: { wine_id: "w1", paese: "FR", regione: "Bordeaux" }, p_nota: "etichetta verificata" },
+      ],
+    ]);
+  });
+
   it("il modulo non usa `from(` né lo schema catalog", () => {
     const sorgente = readFileSync(join(import.meta.dir, "catalogo-admin.ts"), "utf8");
     expect(sorgente).not.toMatch(/\.from\(|\.schema\(/);

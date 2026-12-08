@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { geografiaItaliana } from "@/lib/geografia/geografia-di-prova";
 import type { CandidatoVino, SorgenteCandidati } from "@/lib/vendi/foto-etichetta/candidati";
 import { sintesiRicerca, valutaCandidati } from "@/lib/vendi/foto-etichetta/candidati";
 import { campiWizardDaConferma } from "@/lib/vendi/foto-etichetta/applica";
@@ -274,9 +275,9 @@ describe("sorgenteConCanonico", () => {
 
   test("FIX-03A: scegliere una scheda copia solo campi di visualizzazione; il LWIN non entra nei campi del wizard", () => {
     const conferma = { produttore: "x", nome: "y", annata: "2015", denominazione: "", formato: "" };
-    const correnti = { produttore: "", nome: "", annata: "", denominazione: "", regione: "", tipo: "", formato: "" };
-    const daCanonico = campiWizardDaConferma(conferma, canonico(), correnti as never, ["Piemonte"]);
-    const daVinea = campiWizardDaConferma(conferma, vineaConAnnunci, correnti as never, ["Piemonte"]);
+    const correnti = { produttore: "", nome: "", annata: "", denominazione: "", paese: "", regione: "", tipo: "", formato: "" };
+    const daCanonico = campiWizardDaConferma(conferma, canonico(), correnti as never, geografiaItaliana(["Piemonte"]));
+    const daVinea = campiWizardDaConferma(conferma, vineaConAnnunci, correnti as never, geografiaItaliana(["Piemonte"]));
     expect(JSON.stringify(daCanonico)).not.toContain("1010001");
     expect(JSON.stringify(daCanonico)).not.toContain(RIGA.vino_id);
     expect(daCanonico.produttore).toBe("Giacomo Conterno");

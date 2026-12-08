@@ -62,9 +62,9 @@ insert into public.user_roles (user_id, role)
 values (pg_temp.gid('admin'), 'admin');
 
 -- `wines.regione` e una FK verso la tabella di lookup: la fixture la crea se manca.
-insert into public.wine_regions (nome)
-values ('Piemonte')
-on conflict (nome) do nothing;
+insert into public.wine_regions (paese, nome)
+values ('IT', 'Piemonte')
+on conflict (paese, nome) do nothing;
 
 insert into public.wines (id, slug, produttore, nome, annata, regione, tipo)
 values (pg_temp.gid('wine'), 'grid-barolo-prova', 'Grid Cantina', 'Barolo Prova', 2019, 'Piemonte', 'Rosso');
