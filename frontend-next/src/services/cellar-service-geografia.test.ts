@@ -6,7 +6,7 @@
 import { describe, expect, it } from "bun:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createCellarService } from "./cellar-service";
-import type { DatiNuoveBottiglie } from "./types";
+import { ERRORE_LIMITE_RITMO, type DatiNuoveBottiglie } from "./types";
 
 const DATI: DatiNuoveBottiglie = {
   produttore: "P", nome: "N", annata: 2019, regione: "Bordeaux", tipo: "Rosso", visibilita: "privata", immagini: [],
@@ -139,5 +139,22 @@ describe("esito geografico della creazione a lotti (WI-EXECUTION-11)", () => {
     expect(e.ok && "geografia" in e.data).toBe(false);
     const f = await con({ ...BASE, geografia: { stato: "coincide" } }).aggiungiBottiglie(DATI);
     expect(f.ok && "geografia" in f.data).toBe(false);
+  });
+});
+
+describe("limite di ritmo della creazione a lotti (WI-EXECUTION-12 D)", () => {
+  const conErrore = (error: { code?: string; message?: string }) =>
+    createCellarService({ rpc: async () => ({ data: null, error }) } as unknown as SupabaseClient);
+
+  it("un 429 `rate_limit_exceeded` è riconoscibile e non perde il suo significato dietro l'errore generico", async () => {
+    const e = await conErrore({ code: "rate_limit_exceeded", message: "interno" }).aggiungiBottiglie(DATI);
+    expect(e).toEqual({ ok: false, error: ERRORE_LIMITE_RITMO });
+  });
+
+  it("ogni altro errore resta generico e non fa passare testo del database", async () => {
+    const e = await conErrore({ code: "XX000", message: "dettaglio interno" }).aggiungiBottiglie(DATI);
+    expect(e.ok).toBe(false);
+    expect(!e.ok && e.error).not.toBe(ERRORE_LIMITE_RITMO);
+    expect(!e.ok && e.error).not.toContain("dettaglio interno");
   });
 });

@@ -48,7 +48,7 @@ import type {
   OverrideFinestra,
   Result,
 } from "@/services/types";
-import { ESITI_CONSENSO_CATALOGO, type EsitoConsensoCatalogo } from "./types";
+import { ERRORE_LIMITE_RITMO, ESITI_CONSENSO_CATALOGO, type EsitoConsensoCatalogo } from "./types";
 import { statoGeografiaDichiarata } from "@/lib/geografia/dichiarata";
 
 const IMMAGINE_ASSENTE = "/images/vinea-bottle-1.jpg";
@@ -815,7 +815,11 @@ export function createCellarService(client: SupabaseClient | null): CellarServic
         ...(dati.paese ? { p_paese: dati.paese } : {}),
         ...(dati.regioneDichiarata ? { p_regione_dichiarata: dati.regioneDichiarata } : {}),
       });
-      if (error) return { ok: false, error: messaggioPerUtente("aggiungiBottiglie", error) };
+      if (error) {
+        // WI-EXECUTION-12 D: il limite di ritmo è un segnale da distinguere, non un errore generico.
+        if ((error as ErrorePostgrest).code === "rate_limit_exceeded") return { ok: false, error: ERRORE_LIMITE_RITMO };
+        return { ok: false, error: messaggioPerUtente("aggiungiBottiglie", error) };
+      }
 
       const esito = data as Partial<EsitoLotto> | null;
       if (

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { DatiNuoveBottiglie, EsitoLotto, Result } from "@/services/types";
+import { ERRORE_LIMITE_RITMO, type DatiNuoveBottiglie, type EsitoLotto, type Result } from "@/services/types";
 import { esportaCantinaCsv, modelloImportazioneCsv } from "./esporta";
-import { ERRORI_DI_FILA_MASSIMI, chiaveIdentita, costruisciPiano, eseguiPiano, improntaTesto, rapportoComeRighe, type PortaImportazione } from "./piano";
+import { ERRORI_DI_FILA_MASSIMI, RITMO_IMPORTAZIONE, chiaveIdentita, costruisciPiano, eseguiPiano, improntaTesto, rapportoComeRighe, stimaAttesaMs, type PortaImportazione } from "./piano";
 
 const OGGI = new Date("2026-12-08T10:00:00Z");
 const INT = "Produttore;Vino;Annata;Regione;Paese;Tipo;Formato;Quantità;Costo;Data acquisto";
@@ -152,5 +152,113 @@ describe("esportazione e giro completo", () => {
     const prima = testo.split("\r\n")[0]!.replace("\uFEFF", "");
     expect(prima).toBe("Produttore;Vino;Annata;Regione;Paese;Tipo;Formato;Quantità;Costo per bottiglia (EUR);Data acquisto");
     expect(costruisciPiano(testo, { oggi: OGGI }).ok).toBe(true);
+  });
+});
+
+describe("chiave idempotente e ritmo (WI-EXECUTION-12 D)", () => {
+  const nPiano = (n: number, opzioni: Parameters<typeof costruisciPiano>[1] = {}) => {
+    const e = costruisciPiano(csv(...Array.from({ length: n }, (_, i) => `P${i};V${i};2019;;;Rosso;;;;`)), { oggi: OGGI, ...opzioni });
+    if (!e.ok) throw new Error("piano");
+    return e.piano;
+  };
+  /** Orologio finto: l'attesa fa avanzare il tempo, così nessun test aspetta davvero. */
+  const orologio = () => {
+    let t = 1_000_000;
+    const attese: number[] = [];
+    return { attese, ora: () => t, attendi: async (ms: number) => { attese.push(ms); t += ms; } };
+  };
+
+  test("la chiave cambia con la mappatura e con la riga interpretata, non con il solo numero di riga", () => {
+    const testo = "A;B;C;D;E\r\nGaja;Barolo;2016;Rosso;3";
+    const x = costruisciPiano(testo, { oggi: OGGI, mappatura: { produttore: 0, nome: 1, annata: 2, tipo: 3, quantita: 4 } });
+    const y = costruisciPiano(testo, { oggi: OGGI, mappatura: { produttore: 0, nome: 1, annata: 2, tipo: 3 } });
+    expect(x.ok && y.ok).toBe(true);
+    if (!(x.ok && y.ok)) return;
+    expect(x.piano.righe[0]!.chiave).not.toBe(y.piano.righe[0]!.chiave); // stesso file, stessa riga, mappatura diversa
+    const k = x.piano.righe[0]!.chiave!;
+    expect(k).toMatch(/^imp:[0-9a-f]{16}:2:[0-9a-f]{8}$/);
+    expect(k.length).toBeLessThanOrEqual(128);
+    // stesso file e stessa mappatura: stessa chiave, sempre
+    const z = costruisciPiano(testo, { oggi: OGGI, mappatura: { quantita: 4, tipo: 3, annata: 2, nome: 1, produttore: 0 } });
+    expect(z.ok && z.piano.righe[0]!.chiave).toBe(k);
+  });
+
+  test("un replay non è un'importazione: non conta come importata né come bottiglie aggiunte", async () => {
+    const piano = nPiano(2);
+    const gia = new Set<string>();
+    const p = porta((d) => { const replay = gia.has(d.idempotencyKey); gia.add(d.idempotencyKey); return bene(d, replay); });
+    await eseguiPiano(piano, p);
+    const due = await eseguiPiano(piano, p);
+    expect(due).toMatchObject({ importate: 0, replay: 2, bottiglie: 0, fallite: 0 });
+  });
+
+  test("al massimo 25 scritture per finestra di 60 secondi: la ventiseiesima aspetta", async () => {
+    const piano = nPiano(60);
+    const o = orologio();
+    const p = porta((d) => bene(d));
+    const r = await eseguiPiano(piano, p, { ora: o.ora, attendi: o.attendi });
+    expect(r).toMatchObject({ importate: 60, fallite: 0, interrotta: false });
+    expect(o.attese).toHaveLength(2);
+    expect(o.attese.every((ms) => ms >= RITMO_IMPORTAZIONE.finestraMs)).toBe(true);
+    expect(stimaAttesaMs(60)).toBe(2 * (RITMO_IMPORTAZIONE.finestraMs + RITMO_IMPORTAZIONE.margineMs));
+    expect(stimaAttesaMs(25)).toBe(0);
+  });
+
+  test("i replay non consumano quota: riprendere un file già importato non aspetta", async () => {
+    const piano = nPiano(60);
+    const o = orologio();
+    const p = porta((d) => bene(d, true));
+    const r = await eseguiPiano(piano, p, { ora: o.ora, attendi: o.attendi });
+    expect(r).toMatchObject({ importate: 0, replay: 60 });
+    expect(o.attese).toHaveLength(0);
+  });
+
+  test("un 429 è un'attesa, non un errore: la stessa riga si ripete con la stessa chiave", async () => {
+    const piano = nPiano(3);
+    const o = orologio();
+    let n = 0;
+    const p = porta((d) => (++n === 2 ? { ok: false, error: ERRORE_LIMITE_RITMO } : bene(d)));
+    const r = await eseguiPiano(piano, p, { ora: o.ora, attendi: o.attendi });
+    expect(r).toMatchObject({ importate: 3, fallite: 0, interrotta: false });
+    expect(o.attese).toEqual([RITMO_IMPORTAZIONE.finestraMs + RITMO_IMPORTAZIONE.margineMs]);
+    expect(p.chiamate[1]!.idempotencyKey).toBe(p.chiamate[2]!.idempotencyKey);
+  });
+
+  test("se il limite non cede ci si ferma con motivo «ritmo», senza segnare la riga come fallita", async () => {
+    const piano = nPiano(4);
+    const o = orologio();
+    const p = porta((d, n) => (n >= 2 ? { ok: false, error: ERRORE_LIMITE_RITMO } : bene(d)));
+    const r = await eseguiPiano(piano, p, { ora: o.ora, attendi: o.attendi });
+    expect(r).toMatchObject({ importate: 1, fallite: 0, interrotta: true, fermataPer: "ritmo" });
+    expect(r.righe.filter((x) => x.esito === "saltata" && x.motivo === "interrotta")).toHaveLength(3);
+  });
+
+  test("lo stop dell'utente ferma le righe seguenti; riprendendo lo stesso file le righe già entrate sono replay", async () => {
+    const piano = nPiano(5);
+    const stop = new AbortController();
+    const gia = new Set<string>();
+    const p = porta((d, n) => {
+      const replay = gia.has(d.idempotencyKey);
+      gia.add(d.idempotencyKey);
+      if (n === 2) stop.abort();
+      return bene(d, replay);
+    });
+    const uno = await eseguiPiano(piano, p, { segnale: stop.signal });
+    expect(uno).toMatchObject({ importate: 2, interrotta: true, fermataPer: "utente" });
+    const due = await eseguiPiano(piano, p);
+    expect(due).toMatchObject({ importate: 3, replay: 2, interrotta: false });
+  });
+
+  test("l'avanzamento riporta righe fatte e attesa", async () => {
+    const piano = nPiano(26);
+    const o = orologio();
+    const visti: { fatte: number; attesa?: number }[] = [];
+    await eseguiPiano(piano, porta((d) => bene(d)), {
+      ora: o.ora,
+      attendi: o.attendi,
+      onAvanzamento: (a) => visti.push({ fatte: a.fatte, ...(a.attesaFinoA ? { attesa: a.attesaFinoA } : {}) }),
+    });
+    expect(visti.at(-1)).toEqual({ fatte: 26 });
+    expect(visti.some((v) => v.attesa !== undefined)).toBe(true);
   });
 });

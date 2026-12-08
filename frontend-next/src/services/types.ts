@@ -1127,6 +1127,12 @@ export interface DatiNuoveBottiglie extends DatiNuovaBottiglia {
   idempotencyKey: string;
 }
 
+/**
+ * WI-EXECUTION-12 D: messaggio con cui il servizio segnala che il database ha rifiutato la scrittura per ritmo (HTTP 429,
+ * `rate_limit_exceeded`). Non è un fallimento: l'importazione attende e riprova la stessa riga con la stessa chiave.
+ */
+export const ERRORE_LIMITE_RITMO = "Troppe operazioni ravvicinate: attendi qualche istante.";
+
 /** Esito di un'aggiunta multipla: le righe nate, o quelle già nate (replay). */
 export type EsitoLotto = {
   lottoId: string;

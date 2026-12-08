@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -11,6 +11,8 @@ import {
   costruisciPiano,
   eseguiPiano,
   rapportoComeRighe,
+  stimaAttesaMs,
+  type Avanzamento,
   type EsitoPiano,
   type Piano,
   type PortaImportazione,
@@ -67,6 +69,17 @@ export function ScambioCantina({
   const [incluse, setIncluse] = useState<ReadonlySet<number> | null>(null);
   const [inCorso, setInCorso] = useState(false);
   const [rapporto, setRapporto] = useState<Rapporto | null>(null);
+  const [avanzamento, setAvanzamento] = useState<Avanzamento | null>(null);
+  const [adesso, setAdesso] = useState(() => Date.now());
+  const fermo = useRef<AbortController | null>(null);
+
+  // Il conto alla rovescia dell'attesa per il limite di ritmo: un secondo alla volta, solo mentre si aspetta.
+  const attesaFinoA = avanzamento?.attesaFinoA;
+  useEffect(() => {
+    if (!attesaFinoA) return;
+    const id = setInterval(() => setAdesso(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [attesaFinoA]);
 
   const esito: EsitoPiano | null = useMemo(
     () => (testo === null ? null : costruisciPiano(testo, { ...(mappaturaManuale ? { mappatura: mappaturaManuale } : {}), ...(identitaEsistenti ? { giaInCantina: identitaEsistenti } : {}) })),
@@ -81,6 +94,7 @@ export function ScambioCantina({
 
   async function leggiFile(file: File | undefined) {
     setRapporto(null);
+    setAvanzamento(null);
     setIncluse(null);
     setMappaturaManuale(null);
     if (!file) return setTesto(null);
@@ -91,14 +105,23 @@ export function ScambioCantina({
   async function conferma() {
     if (!piano || inCorso || bottiglieScelte === 0) return;
     setInCorso(true);
+    setAvanzamento(null);
+    const controllo = new AbortController();
+    fermo.current = controllo;
     try {
-      const r = await eseguiPiano(piano, porta, { incluse: scelte });
+      const r = await eseguiPiano(piano, porta, { incluse: scelte, segnale: controllo.signal, onAvanzamento: setAvanzamento });
       setRapporto(r);
       onImportata?.(r);
     } finally {
+      fermo.current = null;
       setInCorso(false);
+      setAvanzamento(null);
     }
   }
+
+  const righeDaScrivere = piano ? piano.righe.filter((r) => scelte.has(r.numero) && r.riga && r.stato !== "da_correggere").length : 0;
+  const attesaStimata = Math.round(stimaAttesaMs(righeDaScrivere) / 60_000);
+  const secondiAttesa = attesaFinoA ? Math.max(0, Math.ceil((attesaFinoA - adesso) / 1000)) : 0;
 
   return (
     <section aria-labelledby={`${idFile}-titolo`} className="space-y-6">
@@ -181,19 +204,51 @@ export function ScambioCantina({
               </tbody>
             </table>
           </div>
-          <Button type="button" onClick={() => void conferma()} disabled={inCorso || bottiglieScelte === 0 || rapporto !== null}>
-            {inCorso ? "Importazione in corso…" : `Importa ${bottiglieScelte} ${bottiglieScelte === 1 ? "bottiglia" : "bottiglie"}`}
-          </Button>
+          {attesaStimata > 0 && !inCorso && !rapporto ? (
+            <p className="text-sm text-muted-foreground" data-testid="scambio-stima">
+              Per rispettare il limite di scritture dell&apos;app l&apos;importazione di {righeDaScrivere} righe richiede circa {attesaStimata}{" "}
+              {attesaStimata === 1 ? "minuto" : "minuti"} di attesa. Puoi fermarla quando vuoi e riprenderla rilanciando lo stesso file: le righe già
+              importate non si ripetono.
+            </p>
+          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" onClick={() => void conferma()} disabled={inCorso || bottiglieScelte === 0 || rapporto !== null}>
+              {inCorso ? "Importazione in corso…" : `Importa ${bottiglieScelte} ${bottiglieScelte === 1 ? "bottiglia" : "bottiglie"}`}
+            </Button>
+            {inCorso ? (
+              <Button type="button" variant="outline" onClick={() => fermo.current?.abort()} data-testid="scambio-ferma">
+                Ferma l&apos;importazione
+              </Button>
+            ) : null}
+          </div>
+          {inCorso && avanzamento ? (
+            <div role="status" aria-live="polite" className="space-y-1 text-sm" data-testid="scambio-avanzamento">
+              <progress className="w-full" max={Math.max(1, avanzamento.totali)} value={avanzamento.fatte} aria-label="Avanzamento dell'importazione" />
+              <p>
+                {avanzamento.fatte} di {avanzamento.totali} righe trattate ({avanzamento.importate} aggiunte, {avanzamento.replay} già presenti, {avanzamento.fallite} non riuscite).
+              </p>
+              {attesaFinoA ? <p className="text-muted-foreground">In attesa per il limite di scritture: riprendo tra {secondiAttesa} s.</p> : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
 
       {piano && rapporto ? (
         <div role="status" className="space-y-2 text-sm">
-          <p>
-            Importate {rapporto.bottiglie} bottiglie in {rapporto.importate} righe
-            {rapporto.replay > 0 ? ` (${rapporto.replay} erano già state importate da questo stesso file)` : ""}; {rapporto.fallite} non riuscite, {rapporto.saltate} non importate.
-            {rapporto.interrotta ? " L'importazione si è fermata dopo troppi errori di fila: puoi rilanciare lo stesso file, le righe già importate non si ripetono." : ""}
+          <p data-testid="scambio-rapporto">
+            Aggiunte {rapporto.bottiglie} bottiglie in {rapporto.importate} righe
+            {rapporto.replay > 0 ? `; ${rapporto.replay} righe erano già state importate da questo stesso file e non sono state ripetute` : ""}; {rapporto.fallite}{" "}
+            non riuscite, {rapporto.saltate} non importate.
+            {rapporto.fermataPer === "errori" ? " L'importazione si è fermata dopo troppi errori di fila." : ""}
+            {rapporto.fermataPer === "ritmo" ? " L'importazione si è fermata perché il limite di scritture non si è liberato: riprova tra qualche minuto." : ""}
+            {rapporto.fermataPer === "utente" ? " Hai fermato l'importazione." : ""}
+            {rapporto.interrotta ? " Per riprendere, carica di nuovo lo stesso file con le stesse colonne: le righe già importate non si ripetono." : ""}
           </p>
+          {rapporto.interrotta ? (
+            <Button type="button" variant="outline" onClick={() => { setRapporto(null); setAvanzamento(null); }} data-testid="scambio-riprendi">
+              Riprendi da dove si era fermata
+            </Button>
+          ) : null}
           {rapporto.fallite + rapporto.saltate > 0 ? (
             <Button type="button" variant="outline" onClick={() => scarica("rapporto-importazione.csv", scriviCsv(rapportoComeRighe(piano, rapporto)))}>
               Scarica il rapporto
