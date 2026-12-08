@@ -15,6 +15,8 @@ import { toast } from "sonner";
 import { firmaUploadFoto, riusaFotoDellaBottiglia } from "@/app/vendi/actions";
 import { caricaMediaPubblico } from "@/lib/images/carica-media-pubblico";
 import { getSupabaseClient } from "@/lib/supabase/client";
+import { creaPortaCatalogo } from "@/lib/barcode/porta-catalogo";
+import type { CandidatoCodice } from "@/lib/barcode/lookup";
 import { createCellarService } from "@/services/cellar-service";
 import { createListingService } from "@/services/listing-service";
 import { creaWineRegionsService } from "@/services/wine-regions-service";
@@ -554,6 +556,32 @@ export function useSellWizard({
       );
     },
     [geo, geoPerSuggerimenti],
+  );
+
+  // WI-EXECUTION-12 / F — codice a barre: la porta è il catalogo canonico (RPC `vini_per_codice`), solo per l'utente
+  // autenticato. Scegliere un candidato PRECOMPILA i campi con ciò che l'associazione dichiara (produttore, nome, annata e
+  // formato se presenti): non salva nulla, non collega il vino e non tocca la bottiglia; il salvataggio resta quello di sempre.
+  const portaCodici = useMemo(() => (supabase && autenticato ? creaPortaCatalogo(supabase) : null), [supabase, autenticato]);
+  const applicaCodiceBarre = useCallback(
+    (candidato: CandidatoCodice) => {
+      setD((s) => ({
+        ...s,
+        ...campiWizardDaConferma(
+          {
+            produttore: candidato.produttore,
+            nome: candidato.nome,
+            annata: candidato.annata ? String(candidato.annata) : "",
+            denominazione: "",
+            formato: candidato.formato ?? "",
+          },
+          null,
+          s,
+          geoPerSuggerimenti,
+        ),
+      }));
+      toast.success("Dati del vino applicati dal codice a barre. Controllali e completa i campi mancanti.");
+    },
+    [geoPerSuggerimenti],
   );
 
   // Riusa l'interfaccia di `ai-catalogo`; esiste solo con le azioni AI accese e
@@ -1194,6 +1222,8 @@ export function useSellWizard({
     sorgenteEtichetta,
     applicaEtichetta,
     applicaRicercaManuale,
+    portaCodici,
+    applicaCodiceBarre,
     schedaScelta: schedaValida,
     condizioneDichiarata,
     dichiaraCondizione,
