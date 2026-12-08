@@ -26,7 +26,7 @@ Non mergiato, non distribuito, **non montato in nessuna pagina**, nessun databas
 
 ## Prove
 
-`bun test --isolate`: csv 9, colonne 16, piano 11, componente 4 (rendering iniziale). Suite completa frontend-next **4542 pass / 0 fail** (310 file), `MIN_TESTS` portato a 4530; typecheck e lint senza errori; build non rieseguita dopo l'ultima modifica (nessun cambio di route).
+`bun test --isolate`: csv 9, colonne 14, piano 12, componente 4 (rendering iniziale). Suite completa frontend-next **4542 pass / 0 fail** (310 file), `MIN_TESTS` portato a 4530; typecheck e lint senza errori; build non rieseguita dopo l'ultima modifica (nessun cambio di route).
 
 ## Limiti dichiarati (non sono lavoro finito)
 
