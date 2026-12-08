@@ -86,7 +86,7 @@ test.describe.serial("Importazione ed esportazione della Cantina in CSV @cross",
         `select count(*) from public.bottle_units bu join public.wines w on w.id = bu.wine_id where w.nome like '${PREFISSO}%' and (bu.visibilita <> 'privata' or bu.formato not in ('0,75 L','1,5 L'));`,
       ),
     ).toBe("0");
-    expect(leggiDalDatabase(`select count(*) from public.listings l join public.wines w on w.id = l.wine_id where w.nome like '${PREFISSO}%';`)).toBe("0");
+    expect(leggiDalDatabase(`select count(*) from public.listings l join public.bottle_units bu on bu.id = l.bottle_unit_id join public.wines w on w.id = bu.wine_id where w.nome like '${PREFISSO}%';`)).toBe("0");
     expect(leggiDalDatabase(`select count(*) from public.bottle_units bu join public.wines w on w.id = bu.wine_id where w.nome like '${PREFISSO}%' and bu.formato = '1,5 L';`)).toBe("2");
 
     // La Cantina si è ricaricata da sola: le schede nuove compaiono senza ricaricare la pagina.
