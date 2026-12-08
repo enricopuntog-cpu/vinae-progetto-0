@@ -134,6 +134,13 @@ test.describe.serial("Codici a barre nel wizard: catalogo canonico, conferma esp
     await expect(page.getByLabel("Annata", { exact: true })).toHaveValue("2019");
     await expect(page.locator("#vendi-formato")).toContainText("0,75");
     expect(scritture(), "scegliere un candidato non scrive nulla").toBe(prima);
+    // WI-EXECUTION-14: la conferma collega l'IDENTITÀ canonica (UUID, senza LWIN) come scelta personale, e lo dice.
+    const nota = page.getByTestId("scheda-scelta");
+    await expect(nota).toBeVisible();
+    await expect(nota).toContainText("codice a barre");
+    await expect(nota).toContainText("non è un collegamento verificato");
+    await expect(nota).toContainText(f.nomeUnico);
+    await istantanea(page, info, "codici-01b-scheda-collegata");
 
     // Il codice è uscito solo verso l'API locale, in POST sulla RPC, mai verso altre origini.
     const conCodice = richieste.filter((r) => r.url.includes(f.unico));
@@ -153,6 +160,13 @@ test.describe.serial("Codici a barre nel wizard: catalogo canonico, conferma esp
     expect(leggiDalDatabase(`select count(*) from public.bottle_units bu join public.wines w on w.id = bu.wine_id where w.nome = '${f.nomeUnico}';`)).toBe("1");
     // Nessun annuncio, nessun consenso al catalogo, nessuna modifica al catalogo canonico.
     expect(scritture()).toBe(prima);
+    // WI-EXECUTION-14: la scelta personale è su UUID (nessun LWIN) e resta dopo la ricarica; non è un collegamento approvato.
+    const scelta = `select count(*) from public.wine_catalog_selections s join public.wines w on w.id = s.wine_id
+       where w.nome = '${f.nomeUnico}' and s.lwin7 is null and s.catalog_wine_id is not null;`;
+    expect(leggiDalDatabase(scelta), "una scelta personale su UUID per la bottiglia salvata").toBe("1");
+    await page.reload();
+    await attendiCaricamento(page);
+    expect(leggiDalDatabase(scelta), "la scelta sopravvive alla ricarica").toBe("1");
     await contesto.close();
   });
 
@@ -304,6 +318,33 @@ test.describe.serial("Codici a barre nel wizard: catalogo canonico, conferma esp
     });
     if (letto) await expect(esito(page).getByRole("listitem")).toHaveCount(1);
     else await expect(esito(page)).toContainText(/Non sono riuscito a leggere|Nessun vino/);
+    await contesto.close();
+  });
+
+  test("dopo la scelta, cambiare nome fa decadere il collegamento dichiarandolo; il dato dell'utente resta e il salvataggio non collega", async ({ browser, diagnostica }, info) => {
+    impostaProiezione(true);
+    const { contesto, page } = await apriIdentificazione(browser, "venditore", info, diagnostica);
+    await cercaCodice(page, f.unico);
+    await esito(page).getByRole("button", { name: "È questo" }).click();
+    await expect(page.getByTestId("scheda-scelta")).toBeVisible();
+    // annata e formato non sono l'identità: la scelta resta
+    await page.getByLabel("Annata", { exact: true }).fill("2018");
+    await expect(page.getByTestId("scheda-scelta")).toBeVisible();
+
+    const nuovoNome = `${f.nomeUnico} modificato`;
+    await page.getByLabel("Nome / Etichetta", { exact: true }).fill(nuovoNome);
+    await expect(page.getByTestId("scheda-scelta")).toHaveCount(0);
+    await expect(page.getByTestId("scheda-scelta-decaduta")).toContainText("non è più collegata");
+    await expect(page.getByLabel("Nome / Etichetta", { exact: true })).toHaveValue(nuovoNome);
+    await istantanea(page, info, "codici-04-scelta-decaduta");
+
+    await scegliProvenienza(page, "Italia", "Piemonte");
+    await aggiungiInCantina(page);
+    expect(leggiDalDatabase(`select count(*) from public.wines where nome = '${nuovoNome}';`)).toBe("1");
+    expect(
+      leggiDalDatabase(`select count(*) from public.wine_catalog_selections s join public.wines w on w.id = s.wine_id where w.nome = '${nuovoNome}';`),
+      "nessun collegamento per somiglianza di nome",
+    ).toBe("0");
     await contesto.close();
   });
 

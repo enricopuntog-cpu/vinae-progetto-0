@@ -183,6 +183,7 @@ function WizardVendi() {
     portaCodici,
     applicaCodiceBarre,
     schedaScelta,
+    schedaPersa,
     condizioneDichiarata,
     dichiaraCondizione,
     supabase,
@@ -584,6 +585,7 @@ function WizardVendi() {
             />
 
             {schedaScelta ? <SchedaSceltaNota scheda={schedaScelta} proposta={proposteAttive} /> : null}
+            {!schedaScelta && schedaPersa ? <SchedaSceltaNota scheda={schedaPersa} decaduta /> : null}
 
             <div className="grid gap-3 md:grid-cols-2">
               <Field label="Produttore" htmlFor={CAMPO_ID.produttore}>

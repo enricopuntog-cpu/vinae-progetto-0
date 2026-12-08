@@ -8,6 +8,8 @@ import {
   salvaSchedaDellaBottiglia,
   schedaAncoraValida,
   schedaDaCandidato,
+  schedaDaCodice,
+  schedaDecaduta,
   type SchedaScelta,
 } from "@/lib/vendi/scheda-scelta";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -533,11 +535,13 @@ export function useSellWizard({
   // WI-020: la scheda del catalogo scelta sopravvive finché produttore e nome restano i suoi
   const [schedaScelta, setSchedaScelta] = useState<SchedaScelta | null>(null);
   const schedaValida = schedaAncoraValida(schedaScelta, d);
+  // WI-EXECUTION-14: se produttore o nome cambiano la scelta decade, ma non in silenzio e senza perdere i dati personali
+  const schedaPersa = schedaDecaduta(schedaScelta, d);
 
   const applicaEtichetta = useCallback(
     (confermati: CampiConfermati, candidato: CandidatoVino | null) => {
       daEtichettaConfermata.current = true;
-      setSchedaScelta(schedaDaCandidato(candidato));
+      setSchedaScelta(schedaDaCandidato(candidato, "etichetta"));
       setD((s) => ({ ...s, ...campiWizardDaConferma(confermati, candidato, s, geoPerSuggerimenti) }));
       toast.success(
         geo ? "Dati dell'etichetta applicati ai campi" : "Dati dell'etichetta applicati, tranne Paese e Regione: l'elenco non è ancora disponibile.",
@@ -549,7 +553,7 @@ export function useSellWizard({
   // Ricerca manuale (WI-006A): stessi dati confermati, stesso adattamento ai campi.
   const applicaRicercaManuale = useCallback(
     (confermati: CampiConfermati, candidato: CandidatoVino) => {
-      setSchedaScelta(schedaDaCandidato(candidato));
+      setSchedaScelta(schedaDaCandidato(candidato, "ricerca"));
       setD((s) => ({ ...s, ...campiWizardDaConferma(confermati, candidato, s, geoPerSuggerimenti) }));
       toast.success(
         geo ? "Dati del vino applicati ai campi" : "Dati del vino applicati, tranne Paese e Regione: l'elenco non è ancora disponibile.",
@@ -560,10 +564,13 @@ export function useSellWizard({
 
   // WI-EXECUTION-12 / F — codice a barre: la porta è il catalogo canonico (RPC `vini_per_codice`), solo per l'utente
   // autenticato. Scegliere un candidato PRECOMPILA i campi con ciò che l'associazione dichiara (produttore, nome, annata e
-  // formato se presenti): non salva nulla, non collega il vino e non tocca la bottiglia; il salvataggio resta quello di sempre.
+  // formato se presenti). WI-EXECUTION-14: se l'associazione porta a un'identità canonica (UUID) la scelta diventa la stessa scelta
+  // PERSONALE della ricerca per nome e dell'etichetta (`cellar_catalogo_scegli` al salvataggio): anche senza LWIN, mai un collegamento
+  // verificato, mai una modifica della scheda condivisa. Senza UUID resta una precompilazione.
   const portaCodici = useMemo(() => (supabase && autenticato ? creaPortaCatalogo(supabase) : null), [supabase, autenticato]);
   const applicaCodiceBarre = useCallback(
     (candidato: CandidatoCodice) => {
+      setSchedaScelta(schedaDaCodice(candidato));
       setD((s) => ({
         ...s,
         ...campiWizardDaConferma(
@@ -1225,6 +1232,7 @@ export function useSellWizard({
     portaCodici,
     applicaCodiceBarre,
     schedaScelta: schedaValida,
+    schedaPersa,
     condizioneDichiarata,
     dichiaraCondizione,
     supabase,

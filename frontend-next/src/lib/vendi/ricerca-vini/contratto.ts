@@ -9,10 +9,23 @@
 //   • dati della singola bottiglia (stato, condizione, note) → restano in `bottle_units`.
 // Nessun valore stimato o inventato: ciò che manca è dichiarato in `nonDisponibile`.
 
+import type { CandidatoCodice } from "@/lib/barcode/lookup";
 import type {
   CandidatoValutato,
   EsitoCorrispondenza,
 } from "@/lib/vendi/foto-etichetta/candidati";
+import { UUID_SCHEDA } from "@/lib/wine-intelligence/codice-scheda";
+
+/**
+ * WI-EXECUTION-14 — un identificativo di una fonte esterna che punta all'identità (LWIN, GTIN). Non è obbligatorio
+ * nessuno: un'identità nativa Vinea non ha identificativi esterni e non se ne inventano. `affidabilita` c'è solo dove
+ * la fonte la dichiara (associazione del codice a barre: verificata da un curatore oppure solo dichiarata).
+ */
+export type IdentificativoEsterno = {
+  schema: "lwin" | "gtin";
+  valore: string;
+  affidabilita?: "verificato" | "dichiarato";
+};
 
 /** Dati che nessuna fonte attuale fornisce; il catalogo canonico (LWIN) potrà colmarli. */
 export type DatoNonDisponibile = "codice_lwin" | "alias" | "territorio_canonico";
@@ -28,7 +41,15 @@ export type RisultatoRicerca = {
     tipo: string | null;
     /** LWIN-7 solo per i vini del catalogo canonico (proiezione pubblica approvata); altrimenti `null`. */
     codiceLwin: string | null;
+    /**
+     * WI-EXECUTION-14 — UUID dell'identità canonica (`catalog.wines`), c'è anche senza LWIN; `null` per i candidati
+     * che non sono nel catalogo canonico (annunci, catalogo Vinea). È un'altra cosa dalla scheda `public.wines`
+     * e dalla singola bottiglia: identifica il vino come concetto condiviso.
+     */
+    idCanonico: string | null;
   };
+  /** Identificativi esterni noti per questa identità; vuoto quando nessuna fonte ne ha dichiarati. */
+  identificativiEsterni: readonly IdentificativoEsterno[];
   annata: number | null;
   formato: string | null;
   provenienza: {
@@ -59,7 +80,9 @@ export function aRisultatoRicerca(c: CandidatoValutato): RisultatoRicerca {
       denominazione: c.denominazione,
       tipo: c.tipo,
       codiceLwin: c.canonico?.lwin7 ?? null,
+      idCanonico: c.canonico && UUID_SCHEDA.test(c.id) ? c.id : null,
     },
+    identificativiEsterni: c.canonico?.lwin7 ? [{ schema: "lwin", valore: c.canonico.lwin7 }] : [],
     annata: c.annata,
     formato: c.formato,
     provenienza: { fonte: c.fonte, annunciAttivi: c.annunci ?? 0 },
@@ -69,12 +92,43 @@ export function aRisultatoRicerca(c: CandidatoValutato): RisultatoRicerca {
       livelloServer: c.corrispondenzaServer?.livello ?? null,
     },
     nonDisponibile: [
-      ...(c.canonico ? [] : (["codice_lwin"] as const)),
+      // un'identità nativa (canonica senza LWIN) è nel catalogo ma il codice LWIN non c'è: non disponibile, non inventato
+      ...(c.canonico?.lwin7 ? [] : (["codice_lwin"] as const)),
       "alias",
       ...(c.canonico?.territorio ? [] : (["territorio_canonico"] as const)),
     ],
     ...(c.canonico
       ? { attribuzione: { fonte: c.canonico.fonteNome, licenza: c.canonico.licenza, testo: c.canonico.attribuzione } }
       : {}),
+  };
+}
+
+/**
+ * WI-EXECUTION-14 — lo stesso contratto per il percorso del codice a barre (`vini_per_codice`). Il codice identifica
+ * un'associazione, non un'annata né una bottiglia: il livello è «identificativo» e l'esito resta prudente («probabile»
+ * se un curatore l'ha verificata, «possibile» se è solo dichiarata). Nessun punteggio inventato (0: non c'è confronto di testo).
+ */
+export function aRisultatoDaCodice(c: CandidatoCodice, gtin: string): RisultatoRicerca {
+  return {
+    identita: {
+      id: c.vinoId ?? c.id,
+      produttore: c.produttore,
+      nome: c.nome,
+      regione: null,
+      denominazione: null,
+      tipo: null,
+      codiceLwin: null,
+      idCanonico: c.vinoId && UUID_SCHEDA.test(c.vinoId) ? c.vinoId : null,
+    },
+    identificativiEsterni: [{ schema: "gtin", valore: gtin, affidabilita: c.affidabilita }],
+    annata: c.annata,
+    formato: c.formato,
+    provenienza: { fonte: "codice_a_barre", annunciAttivi: 0 },
+    corrispondenza: {
+      esito: c.affidabilita === "verificato" ? "probabile" : "possibile",
+      punteggio: 0,
+      livelloServer: "identificativo",
+    },
+    nonDisponibile: ["codice_lwin", "alias", "territorio_canonico"],
   };
 }

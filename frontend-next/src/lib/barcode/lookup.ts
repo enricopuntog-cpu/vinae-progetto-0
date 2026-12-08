@@ -20,6 +20,12 @@ export type AffidabilitaAssociazione = "verificato" | "dichiarato";
 export interface CandidatoCodice {
   /** Identificativo stabile del candidato nella sua fonte (mai un nome). */
   id: string;
+  /**
+   * WI-EXECUTION-14 — UUID dell'identità canonica (`catalog.wines`) a cui l'associazione porta. È l'unica chiave
+   * con cui il candidato si collega a una scheda: un nome o una somiglianza non lo sono mai. Assente nelle porte
+   * che non lo conoscono (le prove con dati in memoria): allora il codice a barre precompila e basta.
+   */
+  vinoId?: string;
   entita: EntitaCodice;
   affidabilita: AffidabilitaAssociazione;
   produttore: string;
