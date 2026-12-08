@@ -30,4 +30,14 @@ describe("righeDaCantina", () => {
     );
     expect(righe.map((r) => [r.formato, r.quantita])).toEqual([["0,75 L", 1], ["1,5 L", 1]]);
   });
+
+  test("le bottiglie vendute (anche se ancora «chiuse») e quelle consumate non si esportano; quella in vendita sì", () => {
+    const v = [vino({ id: "1", wineSlug: "barolo" })];
+    const venduta = righeDaCantina(v, [bott({ bottleId: "1", saleStatus: "venduta" }), bott({ bottleId: "2", quantita: 0, stato: "consumata" })]);
+    expect(venduta.righe).toEqual([]);
+    // l'identità resta: riacquistare lo stesso vino non è un doppione per caso
+    expect(venduta.identita.size).toBe(1);
+    const mista = righeDaCantina(v, [bott({ bottleId: "1", saleStatus: "venduta", acquisitionCostCents: 9000 }), bott({ bottleId: "2", saleStatus: "in_vendita", acquisitionCostCents: 5000 }), bott({ bottleId: "3", quantita: 0, stato: "aperta" })]);
+    expect(mista.righe.map((r) => [r.quantita, r.acquisitionCostCents])).toEqual([[1, 5000]]);
+  });
 });
