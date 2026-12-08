@@ -2,9 +2,11 @@
 //
 // Non è un modello e non chiama nulla: è una tabella chiusa di parole italiane. Separa SEMPRE cinque cose, perché l'utente
 // deve poter vedere che cosa è stato davvero usato per cercare:
-//   • vincoli espliciti — colore, stile, luoghi: la ricerca li pretende tutti (mai ignorati per «produrre risultati»);
+//   • vincoli espliciti — colore, stile, luoghi: la ricerca li pretende tutti (mai ignorati per «produrre risultati»); più luoghi
+//     sono alternative fra loro (OR), colore/stile/luogo valgono insieme;
 //   • equivalenze — il termine detto e ciò che il catalogo cerca («toscano» → Toscana, «bollicine» → spumante);
-//   • parole del nome — cercano nel nome (produttore + vino) e alzano la riga in classifica;
+//   • parole del nome — cercano nel nome (produttore + vino): OBBLIGATORIE se sono l'unico criterio, altrimenti solo ORDINANO
+//     (alzano la riga in classifica, non escludono);
 //   • preferenze dichiarate — annata e formato: il catalogo canonico non li ha, quindi NON filtrano;
 //   • concetti non interpretabili — vitigno, gusto, abbinamento, prezzo, ecc.: il catalogo non li documenta, quindi non
 //     diventano filtri e non producono corrispondenze. Sono detti, mai nascosti.
@@ -174,8 +176,13 @@ const VUOTE = new Set([
   "un", "uno", "una", "il", "lo", "la", "i", "gli", "le", "di", "del", "dello", "della", "dei", "degli", "delle", "da", "dal",
   "in", "nel", "nella", "con", "per", "su", "tra", "fra", "che", "e", "ed", "o", "ma", "a", "al", "alla", "ai", "alle", "sono",
   "vino", "vini", "cerco", "cerca", "cercare", "voglio", "vorrei", "mi", "serve", "tipo", "bottiglia", "bottiglie", "trovami",
-  "produttore", "cantina", "etichetta", "qualcosa", "qualche", "del", "molto", "poco", "piu", "meno", "anche", "senza",
+  "produttore", "cantina", "etichetta", "qualcosa", "qualche", "molto", "poco", "piu", "meno", "anche", "senza",
+  // preposizioni articolate e apostrofate: l'apostrofo diventa uno spazio, quindi «dell'Etna» lascia «dell» (e «Etna»)
+  "dell", "nell", "dall", "all", "sull", "sul", "sulla", "sui", "negli", "nei", "nelle", "dai", "dagli", "dalle", "dalla", "quest", "quell",
 ]);
+
+// Misure scritte attaccate («75cl», «750ml», «1,5l» → «1 5l»): sono un formato, non una parola del nome.
+const MISURA = /^\d+(cl|ml|l|lt)$/;
 
 const ANNATA = /^(19[5-9]\d|20[0-4]\d)$/;
 
@@ -239,6 +246,10 @@ export function interpretaDomanda(grezzo: string): Interpretazione {
     const f = FORMATI[p];
     if (f) {
       if (!preferenze.some((x) => x.tipo === "formato" && x.valore === f)) preferenze.push({ tipo: "formato", valore: f });
+      continue;
+    }
+    if (MISURA.test(p)) {
+      if (!preferenze.some((x) => x.tipo === "formato" && x.valore === p)) preferenze.push({ tipo: "formato", valore: p });
       continue;
     }
     const concetto = INDICE_CONCETTI.get(p);

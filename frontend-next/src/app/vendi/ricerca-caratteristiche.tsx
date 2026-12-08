@@ -8,7 +8,7 @@
 // I dati entrano nel wizard solo con «Usa questo vino» e come SCELTA PERSONALE (stessa porta della ricerca per nome): nessun
 // vino viene creato, modificato o fuso, nessun collegamento verificato.
 
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Loader2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -41,14 +41,23 @@ export function SintesiInterpretazione({ i }: { i: Interpretazione }) {
     ...(i.vincoli.colore ? [`colore ${{ red: "rosso", white: "bianco", rose: "rosato" }[i.vincoli.colore]}`] : []),
     ...(i.vincoli.stile ? [`stile ${{ still: "fermo", sparkling: "spumante", fortified: "liquoroso" }[i.vincoli.stile]}`] : []),
     ...i.vincoli.luoghi.map((l) => `luogo ${l}`),
-    ...i.vincoli.parole.map((p) => `nel nome «${p}»`),
   ];
+  // Con colore, stile o luogo le parole del nome NON escludono: il database le usa per ordinare. Da sole sono obbligatorie.
+  const strutturati = usati.length > 0;
+  const parole = i.vincoli.parole.map((p) => `«${p}»`);
+  if (!strutturati) usati.push(...i.vincoli.parole.map((p) => `nel nome «${p}»`));
   return (
     <div className="mt-2 space-y-1 text-[11px] text-muted-foreground" data-testid="ricerca-caratteristiche-interpretazione">
       <p>
         <b className="text-foreground">Cerco:</b> {usati.length > 0 ? usati.join(" · ") : "nulla che il catalogo possa filtrare"}.
         {usati.length > 0 ? " Ogni vino mostrato li rispetta tutti." : ""}
       </p>
+      {strutturati && parole.length > 0 ? (
+        <p data-testid="ricerca-caratteristiche-parole-ordinano">
+          <b className="text-foreground">Preferisco nel nome:</b> {parole.join(", ")} — non escludono nessun vino: i vini che le contengono
+          vengono prima.
+        </p>
+      ) : null}
       {i.equivalenze.length > 0 ? (
         <p data-testid="ricerca-caratteristiche-equivalenze">
           <b className="text-foreground">Ho letto così:</b> {i.equivalenze.map((e) => `«${e.da}» come ${e.a}`).join(", ")}.
@@ -80,8 +89,17 @@ export function RicercaCaratteristiche({ cerca, applica }: Props) {
   const generazione = useRef(0);
   const controllo = useRef<AbortController | null>(null);
 
+  // allo smontaggio la richiesta in corso si annulla: nessun aggiornamento di stato dopo la chiusura del passo
+  useEffect(
+    () => () => {
+      generazione.current += 1;
+      controllo.current?.abort();
+    },
+    [],
+  );
+
   const puoCercare = testo.trim().length > 0;
-  const superata = stato.fase === "fatta" && cercato !== testo.trim() && !applicato;
+  const superata = stato.fase === "fatta" && cercato !== testo.trim();
 
   const avvia = async () => {
     const descrizione = testo.trim();
@@ -173,7 +191,7 @@ export function RicercaCaratteristiche({ cerca, applica }: Props) {
           {stato.risultati.length === 0 ? (
             <p className="mt-2 text-xs" data-testid="ricerca-caratteristiche-nessuno-trovato">
               {stato.interpretazione.eseguibile
-                ? "Nessun vino del catalogo rispetta tutti questi vincoli. Non ho allargato la ricerca: continua a compilare a mano."
+                ? "Nessuna scheda del catalogo rispetta questi vincoli. Non ho allargato la ricerca. Il catalogo può anche essere ancora vuoto o non attivo: continua a compilare a mano."
                 : "Con questa descrizione non c'è nulla da cercare nel catalogo. Aggiungi un colore, un luogo o una parola del nome."}
             </p>
           ) : (

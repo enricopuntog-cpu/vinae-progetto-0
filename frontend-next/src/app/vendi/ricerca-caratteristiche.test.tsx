@@ -110,3 +110,43 @@ describe("RicercaCaratteristiche", () => {
     expect(screen.queryByTestId("ricerca-caratteristiche-risultati")).toBeNull();
   });
 });
+
+describe("onestà delle parole del nome (revisione WI-EXECUTION-14)", () => {
+  it("con colore o luogo le parole non sono presentate come obbligatorie: «Preferisco nel nome», non «li rispetta tutti»", async () => {
+    monta({ ok: true, data: [RISULTATO] });
+    scrivi("sangiovese toscano");
+    premiCerca();
+    await screen.findByTestId("ricerca-caratteristiche-interpretazione");
+    const testo = screen.getByTestId("ricerca-caratteristiche-interpretazione").textContent ?? "";
+    expect(testo).toContain("luogo Toscana");
+    expect(testo).not.toContain("nel nome «sangiovese»");
+    expect(screen.getByTestId("ricerca-caratteristiche-parole-ordinano").textContent).toContain("non escludono");
+  });
+
+  it("da sole le parole sono vincoli obbligatori e lo si dice", async () => {
+    monta({ ok: true, data: [RISULTATO] });
+    scrivi("barolo riserva");
+    premiCerca();
+    await screen.findByTestId("ricerca-caratteristiche-interpretazione");
+    expect(screen.getByTestId("ricerca-caratteristiche-interpretazione").textContent).toContain("nel nome «barolo»");
+    expect(screen.queryByTestId("ricerca-caratteristiche-parole-ordinano")).toBeNull();
+  });
+
+  it("l'esito vuoto non afferma «nessun vino»: il catalogo può essere vuoto o non attivo", async () => {
+    monta({ ok: true, data: [] });
+    scrivi("rosso toscano");
+    premiCerca();
+    const msg = await screen.findByTestId("ricerca-caratteristiche-nessuno-trovato");
+    expect(msg.textContent).toContain("vuoto o non attivo");
+  });
+
+  it("dopo «Usa questo vino» un testo cambiato rende l'elenco superato", async () => {
+    monta({ ok: true, data: [RISULTATO] });
+    scrivi("rosso toscano");
+    premiCerca();
+    fireEvent.click(await screen.findByRole("radio"));
+    fireEvent.click(screen.getByTestId("ricerca-caratteristiche-usa-btn"));
+    scrivi("bianco");
+    expect(await screen.findByTestId("ricerca-caratteristiche-superata")).toBeTruthy();
+  });
+});

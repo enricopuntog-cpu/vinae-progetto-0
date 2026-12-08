@@ -11,6 +11,9 @@ begin;
 
 do $$
 begin
+  if exists (select 1 from auth.users where email is null or email not like '%.test') then
+    raise exception 'Guard wi014b: il database contiene utenti reali, prova rifiutata (solo stack effimero).';
+  end if;
   if (select count(*) from catalog.wines) <> 0 then
     raise exception 'Guard wi014b: il catalogo canonico non e vuoto.';
   end if;

@@ -14,6 +14,8 @@
 --   • stessa visibilità della ricerca canonica: proiezione accesa, vino e produttore attivi, promosso da una fonte ancora
 --     autorizzata oppure nativo pubblicato; staging e `catalog.*` restano chiusi al client;
 --   • solo utenti con sessione, limite per identità (30 richieste al minuto) come le altre ricerche;
+--   • più luoghi sono ALTERNATIVE fra loro (OR: «Toscana e Piemonte»); colore, stile e luogo sono vincoli di specie diversa e valgono
+--     insieme (AND);
 --   • i vincoli colore/stile/luogo sono OBBLIGATORI: nessun risultato li ignora per «produrre risultati»; le parole cercano nel
 --     NOME (produttore + vino, indicizzato) e alzano la riga in classifica; se non c'è altro vincolo sono obbligatorie. Le
 --     denominazioni si cercano come luoghi (sono territori del catalogo), non come parole;
@@ -22,6 +24,14 @@
 --
 -- Geografia: il luogo si risolve con le tabelle di WI-009 (paesi e regioni con alias, anche i nomi LWIN originali) e con i
 -- nomi dei territori del catalogo (denominazioni, zone), poi si scende lungo gli archi `catalog.territory_edges`.
+
+-- Superficie della protezione comune delle letture (WI-016F): stessa famiglia della ricerca canonica, raffica per un pulsante.
+alter table private.protezione_letture drop constraint protezione_letture_superficie_check;
+alter table private.protezione_letture add constraint protezione_letture_superficie_check
+  check (superficie in ('ricerca_vini', 'ricerca_canonica', 'ricerca_caratteristiche'));
+insert into private.protezione_letture (superficie, concorrenza_identita, concorrenza_anonimi, concorrenza_utenti,
+  anonimo_raffica, anonimo_minuto, utente_raffica, utente_minuto, utente_ora, anonimi_globale_minuto, utenti_globale_minuto)
+values ('ricerca_caratteristiche', 2, 2, 8, 10, 20, 15, 40, 600, 120, 1200);
 
 create or replace function public.vini_canonici_per_caratteristiche(
   p_colore text default null,
@@ -72,16 +82,19 @@ begin
 
   -- Luoghi e parole: normalizzati, corti, pochi. Un elemento vuoto dopo la normalizzazione non è un vincolo.
   select coalesce(array_agg(distinct k), array[]::text[]) into v_luoghi
-    from (select left(public.vini_normalizza(x), 60) as k from unnest((coalesce(p_luoghi, array[]::text[]))[1:5]) x) q
+    from (select left(public.vini_normalizza(left(x, 120)), 60) as k from unnest((coalesce(p_luoghi, array[]::text[]))[1:5]) x) q
    where k <> '';
   select coalesce(array_agg(distinct k), array[]::text[]) into v_testo
-    from (select left(public.vini_normalizza(x), 40) as k from unnest((coalesce(p_testo, array[]::text[]))[1:4]) x) q
+    from (select left(public.vini_normalizza(left(x, 80)), 40) as k from unnest((coalesce(p_testo, array[]::text[]))[1:4]) x) q
    where length(k) >= 3;
 
   v_strutturato := v_colore is not null or v_stile is not null or cardinality(v_luoghi) > 0;
   if not v_strutturato and cardinality(v_testo) = 0 then
     return;
   end if;
+  -- protezione comune delle ricerche (WI-016): posti di concorrenza per identità e globali, tetti al minuto/ora. Non fa nulla fuori
+  -- dalle richieste API (SQL del proprietario, griglie); un rifiuto annulla la transazione e non consuma il limite per utente.
+  perform private.lettura_consenti('ricerca_caratteristiche');
   perform private.rate_limit_consume('ricerca-caratteristiche', 'user:' || v_uid::text, c_limite_utente, 60);
 
   -- Luogo: paese (alias di WI-009), regione (alias LWIN o nome italiano), oppure il nome di un territorio del catalogo

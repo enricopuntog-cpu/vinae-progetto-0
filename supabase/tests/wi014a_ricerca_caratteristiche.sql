@@ -243,5 +243,51 @@ begin
   perform pg_temp.rec(26, 'limite di frequenza per utente: oltre 30 richieste al minuto la porta rifiuta', v_bloccato and v_n <= 31, 'respinta alla richiesta ' || v_n::text);
 end $$;
 
+-- ===================================================================================================
+-- 29-33. Input ostili e tetti (altro utente: il limite di frequenza di questo è già esaurito dal caso 26)
+-- ===================================================================================================
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000a15","role":"authenticated"}', true) as _j \gset
+do $$
+declare
+  v_base integer; v_ostile integer; v_n integer; v_err text := '';
+  v_prima bigint; v_dopo bigint;
+  v_lungo text := repeat('rosso ', 40000);
+begin
+  v_prima := (select count(*) from catalog.wines) + (select count(*) from catalog.producers) + (select count(*) from catalog.territories);
+  set local role authenticated;
+  -- parole con caratteri di LIKE, apici, punto e virgola, barra rovesciata: nessun errore e nessun allargamento
+  begin
+    v_base := (select count(*) from pg_temp.cerca('red', null, array[]::text[], array[]::text[], 20));
+    v_ostile := (select count(*) from pg_temp.cerca('red', null, array[]::text[], array['100%', 'a_b', E'x\y', 'robert''); drop table x;--', ';', '%%%'], 20));
+  exception when others then v_err := sqlerrm; end;
+  perform pg_temp.rec(29, 'parole ostili (%, _, apici, ;, barra rovesciata): nessun errore e nessun allargamento oltre i vincoli',
+    v_err = '' and v_ostile = v_base and v_base > 0, format('errore=%s base=%s ostile=%s', v_err, v_base, v_ostile));
+  -- solo caratteri speciali: nessun vincolo, nessuna riga
+  v_err := '';
+  begin v_n := (select count(*) from pg_temp.cerca(null, null, array[]::text[], array['%', '___', '\', '''']));
+  exception when others then v_err := sqlerrm; v_n := -1; end;
+  perform pg_temp.rec(30, 'solo caratteri speciali: nessun vincolo e nessuna riga (mai «tutto il catalogo»)', v_err = '' and v_n = 0, format('errore=%s righe=%s', v_err, v_n));
+  -- stringhe enormi e liste oltre i tetti: nessun errore, risposta limitata
+  v_err := '';
+  begin v_n := (select count(*) from pg_temp.cerca('red', null, array[v_lungo], array[]::text[]));
+  exception when others then v_err := sqlerrm; v_n := -1; end;
+  perform pg_temp.rec(31, 'un luogo lunghissimo (240.000 caratteri) non da errore e non allarga: nessuna riga', v_err = '' and v_n = 0, format('errore=%s righe=%s', v_err, v_n));
+  v_err := '';
+  begin v_n := (select count(*) from pg_temp.cerca('red', null, array['piemonte','toscana','a1','a2','a3','a4','a5','a6','a7','a8'], array['b1x','b2x','b3x','b4x','b5x','b6x','b7x','b8x'], 20));
+  exception when others then v_err := sqlerrm; v_n := -1; end;
+  perform pg_temp.rec(32, 'liste oltre i tetti (5 luoghi, 4 parole): si usano i primi, nessun errore', v_err = '' and v_n >= 0 and v_n <= 20, format('errore=%s righe=%s', v_err, v_n));
+  -- colore e stile fuori lista (anche con apici): nessuna riga, nessun errore
+  v_err := '';
+  begin v_n := (select count(*) from pg_temp.cerca('red'' or ''1''=''1', null, array[]::text[], array[]::text[]))
+              + (select count(*) from pg_temp.cerca(null, 'still; drop table x', array[]::text[], array[]::text[]));
+  exception when others then v_err := sqlerrm; v_n := -1; end;
+  perform pg_temp.rec(33, 'colore e stile fuori dalle liste chiuse (anche con apici): nessuna riga, nessun errore', v_err = '' and v_n = 0, format('errore=%s righe=%s', v_err, v_n));
+  reset role;
+  v_dopo := (select count(*) from catalog.wines) + (select count(*) from catalog.producers) + (select count(*) from catalog.territories);
+  perform pg_temp.rec(34, 'nessuna scrittura sul catalogo dagli input ostili', v_prima = v_dopo, format('%s -> %s', v_prima, v_dopo));
+  perform pg_temp.rec(35, 'la superficie è nella protezione comune delle letture (WI-016): attiva, con posti di concorrenza',
+    exists (select 1 from private.protezione_letture p where p.superficie = 'ricerca_caratteristiche' and p.attiva and p.concorrenza_identita >= 1));
+end $$;
+
 select id, descrizione, passed, detail from esiti order by id;
 rollback;

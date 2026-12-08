@@ -105,3 +105,18 @@ describe("WI-EXECUTION-14 / C — interprete deterministico della descrizione", 
     expect(normalizzaParole("Rosé d'Orsay, Château!")).toEqual(["rose", "d", "orsay", "chateau"]);
   });
 });
+
+describe("parole spurie e misure (revisione WI-EXECUTION-14)", () => {
+  it("le preposizioni apostrofate non diventano parole obbligatorie del nome", () => {
+    const i = interpretaDomanda("vino dell'Etna");
+    expect(i.vincoli.parole).not.toContain("dell");
+    expect(i.vincoli.parole).toContain("etna");
+  });
+  it("«75cl» e «750ml» sono un formato dichiarato, non una parola del nome", () => {
+    for (const m of ["75cl", "750ml"]) {
+      const i = interpretaDomanda(`rosso toscano ${m}`);
+      expect(i.vincoli.parole).toEqual([]);
+      expect(i.preferenze).toContainEqual({ tipo: "formato", valore: m });
+    }
+  });
+});
