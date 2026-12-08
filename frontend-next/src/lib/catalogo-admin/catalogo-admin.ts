@@ -162,6 +162,25 @@ export type RecordFonte = {
   canonico: string | null;
 };
 
+/** WI-EXECUTION-12 — una scheda utente condivisa da risolvere (provenienza incompleta o dichiarazioni discordanti). */
+export type DichiarazioneProvenienza = { proposta: number; paese: string; regione: string | null; invii: number };
+export type SchedaProvenienza = {
+  id: string;
+  slug: string;
+  produttore: string;
+  nome: string;
+  annata: number;
+  paese: string | null;
+  paese_nome: string | null;
+  regione: string | null;
+  incompleta: boolean;
+  discordante: boolean;
+  possessori: number;
+  annunci_in_corso: number;
+  dichiarazioni: DichiarazioneProvenienza[];
+};
+export type FiltroProvenienza = "da_risolvere" | "incomplete" | "discordanti";
+
 export type Decisione = "rifiuta" | "duplicata" | "collega" | "crea";
 
 export const PER_PAGINA = 20;
@@ -202,6 +221,19 @@ export function serviziCatalogoAdmin(client: SupabaseClient) {
         p_decisione: decisione,
         p_dati: dati,
         p_nota: nota || null,
+      }),
+    // WI-EXECUTION-12: la scheda UTENTE condivisa (public.wines), mai l'identità canonica.
+    schedeProvenienza: (filtro: FiltroProvenienza, pagina: number) =>
+      chiama<{ totale: number; righe: SchedaProvenienza[] }>("catalogo_admin_schede_provenienza", {
+        p_filtro: filtro,
+        p_pagina: pagina,
+        p_per_pagina: PER_PAGINA,
+      }),
+    correggiProvenienza: (wineId: string, paese: string, regione: string, nota: string) =>
+      chiama<{ wine_id: string; paese: string; regione: string; annunci_in_corso: number }>("catalogo_admin_azione", {
+        p_azione: "scheda_provenienza_correggi",
+        p_dati: { wine_id: wineId, paese, regione },
+        p_nota: nota,
       }),
     azione: (azione: string, dati: Record<string, unknown>, nota: string) =>
       chiama<Record<string, unknown>>("catalogo_admin_azione", { p_azione: azione, p_dati: dati, p_nota: nota || null }),

@@ -753,6 +753,8 @@ run_grid "12zz Audit del login dell'importatore" 12zz_wi_001c_fix01_login_audit.
 # WI-EXECUTION-09: geografia internazionale (paese+regione, alias, chiave composita) e bottiglia sconosciuta nella Cantina personale.
 # Transazione chiusa da ROLLBACK, utenti `.test` e dati sintetici; nessun accesso a database remoti.
 run_grid "12zzza Geografia internazionale e bottiglia sconosciuta" 12zzza_wi_execution_09_geografia.sql 3
+# WI-EXECUTION-12 / Fase B (12zzzb): curatela della provenienza delle schede utente condivise (porta admin, traccia, consenso, annunci intatti).
+run_grid "12zzzb Curatela della provenienza delle schede utente" 12zzzb_wi_execution_12_curatela_provenienza.sql 3
 # WI-001C-FIX-01 (D-3): serializzazione delle fusioni su DUE sessioni reali (barriera su pg_locks, nessuna fixture committata).
 conc_12zzf="$(E2E_DB_URL="$E2E_DB_URL" bash "$TESTS/12zz_wi_001c_fix01_concorrenza.sh")" \
   || { printf '%s\n' "$conc_12zzf"; die "12zz concorrenza fusioni: fallita."; }
