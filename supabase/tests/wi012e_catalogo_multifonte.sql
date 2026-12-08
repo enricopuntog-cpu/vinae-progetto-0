@@ -82,7 +82,7 @@ declare
   v_rec bigint;
 begin
   -- 2a. un record senza identificativo è rifiutato dallo staging
-  v_run := (catalog.begin_import_run('SINT-MULTI', repeat('b', 64), 'multi-1.csv', 6, 'wi012e') ->> 'run_id')::uuid;
+  v_run := (catalog.begin_import_run('SINT-MULTI', repeat('b', 64), 'multi-1.csv', 8, 'wi012e') ->> 'run_id')::uuid;
   begin
     perform catalog.stage_source_records(v_run, jsonb_build_array(jsonb_build_object(
       'status', 'Live', 'scope', 'wine', 'payload', '{}'::jsonb, 'raw', '{}'::jsonb, 'content_hash', pg_temp.h('senza id'))));
@@ -96,10 +96,12 @@ begin
     jsonb_build_object('external_id', 'S-003', 'status', 'Live', 'scope', 'wine', 'country', 'France', 'region', 'Borgogna', 'payload', jsonb_build_object('name', 'Cuvee  Sintetica'), 'raw', '{}'::jsonb, 'content_hash', pg_temp.h('S-003')),
     jsonb_build_object('external_id', 'S-004', 'status', 'Live', 'scope', 'other', 'payload', '{}'::jsonb, 'raw', '{}'::jsonb, 'content_hash', pg_temp.h('S-004')),
     jsonb_build_object('external_id', 'S-005', 'status', 'Live', 'scope', 'wine', 'country', 'France', 'region', 'Borgogna', 'payload', jsonb_build_object('name', 'Cuvée Sintetica'), 'raw', '{}'::jsonb, 'content_hash', pg_temp.h('S-005')),
-    jsonb_build_object('external_id', 'S-006', 'status', 'Live', 'scope', 'wine', 'payload', jsonb_build_object('name', 'Altro Vino'), 'raw', '{}'::jsonb, 'content_hash', pg_temp.h('S-006'))));
-  perform catalog.finish_import_run(v_run, 6, '{"test":true,"data_rows":6}');
+    jsonb_build_object('external_id', 'S-006', 'status', 'Live', 'scope', 'wine', 'payload', jsonb_build_object('name', 'Altro Vino'), 'raw', '{}'::jsonb, 'content_hash', pg_temp.h('S-006')),
+    jsonb_build_object('external_id', 'S-007', 'status', 'Live', 'scope', 'wine', 'payload', '{}'::jsonb, 'raw', '{}'::jsonb, 'content_hash', pg_temp.h('S-007')),
+    jsonb_build_object('external_id', 'S-008', 'status', 'Live', 'scope', 'wine', 'payload', '{}'::jsonb, 'raw', '{}'::jsonb, 'content_hash', pg_temp.h('S-008'))));
+  perform catalog.finish_import_run(v_run, 8, '{"test":true,"data_rows":8}');
   select count(*) into v_rec from catalog.source_records r join catalog.sources s on s.id = r.source_id where s.code = 'SINT-MULTI';
-  perform pg_temp.rec(3, 'lo staging generico accoglie una fonte non LWIN: sei record di fonte, nessun vino creato', v_rec = 6 and (select count(*) from catalog.wines) = 1,
+  perform pg_temp.rec(3, 'lo staging generico accoglie una fonte non LWIN: otto record di fonte, nessun vino creato', v_rec = 8 and (select count(*) from catalog.wines) = 1,
     'record=' || v_rec);
 
   -- 2c. regola in bozza: non fa entrare nulla
@@ -241,6 +243,78 @@ begin
 end $$;
 
 -- ===================================================================================================
+-- 7b. Identificativi con schema: GTIN diverso dall'identificativo del record, coerenza vino/annata/formato, collegamenti
+--     idempotenti; un'identità sostenuta da una sola fonte e una sostenuta da due (prova della revoca più sotto)
+-- ===================================================================================================
+insert into catalog.sources (code, name, authorization_status, trust_tier) values ('SINT-ALT', 'Seconda fonte sintetica', 'authorized', 3);
+do $$
+declare
+  v_w uuid := pg_temp.c('wine_s001')::uuid; v_src uuid; v_rec bigint; v1 uuid; f1 uuid; f2 uuid; v_other_v uuid; v_ow uuid;
+  v_ok boolean; v_run uuid; r jsonb; v_solo uuid; v_doppia uuid;
+begin
+  select id into v_src from catalog.sources where code = 'SINT-MULTI';
+  select id into v_rec from catalog.source_records where source_id = v_src and external_id = 'S-001';
+  select id into v1 from catalog.wine_vintages where wine_id = v_w and vintage_year = 2019;
+  select id into f1 from catalog.wine_formats where vintage_id = v1 and volume_ml = 750;
+  select id into f2 from catalog.wine_formats where vintage_id = v1 and volume_ml = 1500;
+  -- un'altra identità con una propria annata: serve a provare le associazioni incoerenti
+  v_ow := catalog.add_manual_wine(pg_temp.c('pb')::uuid, 'Vino Di Controllo B', null, null, null, null, null, null, 'wi012e', 'wi012e');
+  v_other_v := catalog.add_wine_vintage(v_ow, 2015, false, null, null, null, 'wi012e', 'wi012e');
+
+  -- 28: il GTIN è un codice dichiarato dal record, diverso dal suo identificativo; il record deve solo appartenere alla fonte
+  insert into catalog.external_identifiers (scheme, value, wine_id, vintage_id, format_id, source_id, source_record_id, how, evidence, linked_by)
+    values ('gtin', '8000000000008', v_w, v1, f1, v_src, v_rec, 'linked', '{"nota":"gtin dichiarato dal record"}', 'wi012e');
+  -- lo stesso GTIN può avere un'altra associazione legittima (altro formato): non è una chiave univoca dell'annata
+  insert into catalog.external_identifiers (scheme, value, wine_id, vintage_id, format_id, source_id, source_record_id, how, evidence, linked_by)
+    values ('gtin', '8000000000008', v_w, v1, f2, v_src, v_rec, 'linked', '{"nota":"stesso codice, altro formato"}', 'wi012e');
+  perform pg_temp.rec(28, 'un GTIN diverso dall''identificativo del record è ammesso e può avere più associazioni legittime (formati diversi)',
+    (select count(*) from catalog.external_identifiers where scheme = 'gtin' and value = '8000000000008' and status = 'active') = 2);
+
+  -- 29: incoerenze rifiutate
+  v_ok := true;
+  begin insert into catalog.external_identifiers (scheme, value, wine_id, source_id, how, linked_by) values ('gtin', 'ABC12345', v_w, v_src, 'linked', 'wi012e'); v_ok := false;
+  exception when check_violation then null; end;
+  begin insert into catalog.external_identifiers (scheme, value, wine_id, vintage_id, source_id, how, linked_by) values ('gtin', '8000000000015', v_w, v_other_v, v_src, 'linked', 'wi012e'); v_ok := false;
+  exception when check_violation then null; end;
+  begin insert into catalog.external_identifiers (scheme, value, wine_id, format_id, source_id, how, linked_by) values ('gtin', '8000000000022', v_w, f1, v_src, 'linked', 'wi012e'); v_ok := false;
+  exception when check_violation then null; end;
+  begin insert into catalog.external_identifiers (scheme, value, wine_id, source_id, source_record_id, how, linked_by) values ('source_record', 'NON-COERENTE', v_w, v_src, v_rec, 'linked', 'wi012e'); v_ok := false;
+  exception when check_violation then null; end;
+  perform pg_temp.rec(29, 'GTIN malformato, annata di un altro vino, formato senza annata e record non coerente sono rifiutati', v_ok);
+
+  -- 30: lo stesso collegamento attivo non si ripete (idempotenza), anche per il GTIN
+  v_ok := false;
+  begin insert into catalog.external_identifiers (scheme, value, wine_id, vintage_id, format_id, source_id, source_record_id, how, linked_by)
+    values ('gtin', '8000000000008', v_w, v1, f1, v_src, v_rec, 'linked', 'wi012e');
+  exception when unique_violation then v_ok := true; end;
+  perform pg_temp.rec(30, 'lo stesso collegamento attivo (codice, identità, annata, formato, fonte) non si ripete', v_ok);
+
+  -- identità sostenute: una da una sola fonte, una da due fonti (per la prova della revoca)
+  v_run := (catalog.begin_import_run('SINT-ALT', repeat('e', 64), 'alt-1.csv', 1, 'wi012e') ->> 'run_id')::uuid;
+  perform catalog.stage_source_records(v_run, jsonb_build_array(
+    jsonb_build_object('external_id', 'ALT-8', 'status', 'Live', 'scope', 'wine', 'payload', '{}'::jsonb, 'raw', '{}'::jsonb, 'content_hash', pg_temp.h('ALT-8'))));
+  perform catalog.finish_import_run(v_run, 1, '{"test":true,"data_rows":1}');
+  perform catalog.source_rule_register('SINT-ALT', 'v1', 'regola sintetica della seconda fonte', 'wi012e');
+  perform catalog.source_rule_approve('SINT-ALT', 'v1', 'wi012e');
+  r := catalog.source_wine_resolve('SINT-MULTI', 'S-007', 'create', pg_temp.c('pb')::uuid, 'Vino Sostenuto Da Una Fonte', null, null, null, null, null, null, null, 'wi012e', 'wi012e');
+  v_solo := (r ->> 'wine_id')::uuid;
+  r := catalog.source_wine_resolve('SINT-MULTI', 'S-008', 'create', pg_temp.c('pb')::uuid, 'Vino Sostenuto Da Due Fonti', null, null, null, null, null, null, null, 'wi012e', 'wi012e');
+  v_doppia := (r ->> 'wine_id')::uuid;
+  perform catalog.source_wine_resolve('SINT-ALT', 'ALT-8', 'link', null, null, null, null, null, null, null, null, v_doppia, 'stessa identità, seconda fonte', 'wi012e');
+  perform catalog.set_native_publication(v_solo, true, null, 'wi012e');
+  perform catalog.set_native_publication(v_doppia, true, null, 'wi012e');
+  -- una rivendicazione accettata dalla prima fonte sull'identità sostenuta da una sola fonte
+  perform catalog.review_attribute_claim(
+    catalog.propose_attribute_claim('service_temperature_c', 'wine', v_solo, '17'::jsonb, v_src,
+      (select id from catalog.source_records where source_id = v_src and external_id = 'S-007'), 'dichiarato da SINT-MULTI', 'wi012e'),
+    'accepted', 'wi012e');
+  insert into ctx values ('wine_solo', v_solo::text), ('wine_doppia', v_doppia::text);
+  perform pg_temp.rec(31, 'un''identità può essere sostenuta da due fonti (due identificativi attivi) senza duplicarsi',
+    (select count(*) from catalog.external_identifiers where wine_id = v_doppia and status = 'active') = 2
+      and (select count(*) from catalog.external_identifiers where wine_id = v_solo and status = 'active') = 1);
+end $$;
+
+-- ===================================================================================================
 -- 8. I consumatori del catalogo non presuppongono LWIN
 -- ===================================================================================================
 do $$
@@ -311,13 +385,37 @@ begin
     (r ->> 'external_ids_revoked')::int >= 2
       and (select count(*) from catalog.external_identifiers) = v_rows
       and not exists (select 1 from catalog.external_identifiers e join catalog.sources s on s.id = e.source_id where s.code = 'SINT-MULTI' and e.status = 'active')
-      and (select count(*) from catalog.external_identifiers e where e.status = 'revoked' and e.evidence ? 'content_hash') = (r ->> 'external_ids_revoked')::int
+      and (select count(*) from catalog.external_identifiers e where e.status = 'revoked' and e.revoked_by = 'wi012e' and e.revoke_reason is not null and e.evidence <> '{}'::jsonb) = (r ->> 'external_ids_revoked')::int
       and v_prev ->> 'reason' = 'source_not_authorized' and v_ok
-      and not exists (select 1 from catalog.source_ingest_rules where status = 'approved'), r::text);
+      and not exists (select 1 from catalog.source_ingest_rules ru join catalog.sources s2 on s2.id = ru.source_id where s2.code = 'SINT-MULTI' and ru.status = 'approved'), r::text);
   perform pg_temp.rec(21, 'le identità nate dalla fonte revocata restano attive ma finiscono nella coda di riesame',
     exists (select 1 from catalog.source_revocation_review where source_code = 'SINT-MULTI')
       and (select status from catalog.wines where id = pg_temp.c('wine_s001')::uuid) in ('active', 'merged')
       and (select lwin7 from catalog.wines where id = pg_temp.c('wine_lwin')::uuid) = '1234567');
+end $$;
+
+-- 10b. Effetti della revoca oltre gli identificativi: attributi superati, identità sostenuta da una sola fonte ritirata dalla
+--      pubblicazione (non cancellata), identità sostenuta anche da un'altra fonte invariata, dati degli utenti intoccati
+do $$
+declare
+  v_solo uuid := pg_temp.c('wine_solo')::uuid; v_doppia uuid := pg_temp.c('wine_doppia')::uuid;
+begin
+  perform pg_temp.rec(32, 'dopo la revoca gli attributi dichiarati dalla fonte non sono più verificati (superati) e la scheda non li mostra',
+    not exists (select 1 from catalog.attribute_claims c join catalog.sources s on s.id = c.source_id
+                 where s.code = 'SINT-MULTI' and c.status in ('proposed', 'accepted'))
+      and exists (select 1 from catalog.attribute_claims c where c.wine_id = v_solo and c.status = 'superseded')
+      and jsonb_array_length(coalesce(catalog.wine_sheet(v_solo) -> 'verified_attributes', '[]'::jsonb)) = 0);
+  perform pg_temp.rec(33, 'l''identità sostenuta solo dalla fonte revocata è ritirata dalla pubblicazione ma NON cancellata; resta nella coda di riesame',
+    (select native_published_at from catalog.wines where id = v_solo) is null
+      and (select status from catalog.wines where id = v_solo) = 'active'
+      and exists (select 1 from catalog.source_revocation_review where wine_id = v_solo));
+  perform pg_temp.rec(34, 'l''identità sostenuta anche da un''altra fonte resta pubblicata e fuori dalla coda di riesame',
+    (select native_published_at from catalog.wines where id = v_doppia) is not null
+      and (select count(*) from catalog.external_identifiers where wine_id = v_doppia and status = 'active') = 1
+      and not exists (select 1 from catalog.source_revocation_review where wine_id = v_doppia));
+  perform pg_temp.rec(35, 'la revoca di una fonte non tocca l''identità LWIN né la fonte LWIN',
+    (select count(*) from catalog.wines where lwin7 = '1234567') = 1
+      and (select authorization_status from catalog.sources where code = 'LIVEX-LWIN7') <> 'revoked');
 end $$;
 
 -- ===================================================================================================

@@ -90,7 +90,14 @@ comment on table catalog.external_identifiers is
 -- Un record di una fonte identifica un solo vino alla volta (ma un vino può avere più identificativi, di fonti diverse).
 create unique index if not exists external_identifiers_source_record_active_key
   on catalog.external_identifiers (source_id, value) where scheme = 'source_record' and status = 'active';
+-- Lo stesso collegamento (schema, valore, identità, annata, formato, fonte) non si ripete mentre è attivo: l'idempotenza
+-- vale anche per gli schemi che, come il GTIN, ammettono più associazioni legittime per lo stesso valore.
+create unique index if not exists external_identifiers_link_active_key
+  on catalog.external_identifiers (scheme, value, wine_id, coalesce(vintage_id, '00000000-0000-0000-0000-000000000000'::uuid),
+                                   coalesce(format_id, '00000000-0000-0000-0000-000000000000'::uuid), source_id)
+  where status = 'active';
 create index if not exists external_identifiers_wine_idx on catalog.external_identifiers (wine_id);
+create index if not exists external_identifiers_value_idx on catalog.external_identifiers (scheme, value) where status = 'active';
 create index if not exists external_identifiers_source_idx on catalog.external_identifiers (source_id, status);
 create index if not exists external_identifiers_vintage_idx on catalog.external_identifiers (vintage_id) where vintage_id is not null;
 create index if not exists external_identifiers_format_idx on catalog.external_identifiers (format_id) where format_id is not null;
@@ -112,9 +119,28 @@ begin
     if (select s.authorization_status from catalog.sources s where s.id = new.source_id) is distinct from 'authorized' then
       raise exception 'catalog: fonte non autorizzata' using errcode = '42501';
     end if;
+    -- Lo schema decide che cosa significa il valore. `source_record`: il valore È l'identificativo del record di fonte.
+    -- Altri schemi (es. `gtin`): il valore è un codice che il record DICHIARA, non l'identificativo del record; il record,
+    -- se indicato, deve solo appartenere alla stessa fonte. Un codice non identifica da solo un'annata né un formato.
     if new.source_record_id is not null and not exists (
-         select 1 from catalog.source_records r where r.id = new.source_record_id and r.source_id = new.source_id and r.external_id = new.value) then
+         select 1 from catalog.source_records r
+          where r.id = new.source_record_id and r.source_id = new.source_id
+            and (new.scheme <> 'source_record' or r.external_id = new.value)) then
       raise exception 'catalog: il record di fonte non corrisponde alla fonte e all''identificativo indicati' using errcode = '23514';
+    end if;
+    if new.scheme = 'source_record' and new.source_record_id is null then
+      raise exception 'catalog: un identificativo di record di fonte richiede il record' using errcode = '23514';
+    end if;
+    if new.scheme = 'gtin' and new.value !~ '^([0-9]{8}|[0-9]{12,14})$' then
+      raise exception 'catalog: GTIN non ammesso (8, 12, 13 o 14 cifre)' using errcode = '23514';
+    end if;
+    -- Coerenza dell'identità: annata e formato devono appartenere al vino indicato (il formato, a quell'annata).
+    if new.vintage_id is not null and not exists (select 1 from catalog.wine_vintages v where v.id = new.vintage_id and v.wine_id = new.wine_id) then
+      raise exception 'catalog: l''annata non appartiene al vino indicato' using errcode = '23514';
+    end if;
+    if new.format_id is not null and (new.vintage_id is null or not exists (
+         select 1 from catalog.wine_formats f where f.id = new.format_id and f.vintage_id = new.vintage_id)) then
+      raise exception 'catalog: il formato non appartiene all''annata indicata' using errcode = '23514';
     end if;
     return new;
   end if;
@@ -174,7 +200,13 @@ select w.id as wine_id, w.name, w.origin, w.lwin7, s.code as source_code
   join catalog.external_identifiers e on e.wine_id = w.id and e.how = 'created'
   join catalog.sources s on s.id = e.source_id and s.authorization_status = 'revoked'
  where w.status = 'active'
-   and not exists (select 1 from catalog.external_identifiers a where a.wine_id = w.id and a.status = 'active');
+   and not exists (select 1 from catalog.external_identifiers a where a.wine_id = w.id and a.status = 'active')
+union all
+-- Identità promosse da una fonte poi revocata: la revoca non le cancella né le ritira da sola (decide la curatela).
+select w.id, w.name, w.origin, w.lwin7, s.code
+  from catalog.wines w
+  join catalog.sources s on s.id = w.source_id and s.authorization_status = 'revoked'
+ where w.status = 'active' and w.origin = 'promotion';
 
 revoke all on function catalog.wine_effective(uuid) from public, anon, authenticated;
 grant execute on function catalog.wine_effective(uuid) to catalog_curator;
@@ -223,7 +255,7 @@ $$;
 
 -- ---------------------------------------------------------------------------------------------- anteprima (nessuna scrittura)
 create or replace function catalog.source_wine_preview(p_source_code text, p_external_id text, p_producer_id uuid, p_name text)
-returns jsonb language plpgsql stable set search_path = '' as $
+returns jsonb language plpgsql stable set search_path = '' as $$
 declare
   v_source catalog.sources%rowtype;
   v_rec catalog.source_records%rowtype;
@@ -298,6 +330,8 @@ declare
   v_wine uuid;
   v_target catalog.wines%rowtype;
   v_existing uuid;
+  v_pid uuid;
+  v_nm text;
 begin
   if p_decision not in ('create', 'link') then
     raise exception 'catalog: decisione non valida (create|link)' using errcode = '22023';
@@ -308,9 +342,20 @@ begin
   if p_external_id is null or length(btrim(p_external_id)) = 0 then
     raise exception 'catalog: il record non ha un identificativo' using errcode = '22023';
   end if;
+  -- Ordine fisso dei blocchi (nessuno stallo): 1) la riga della fonte in condivisione, così una revoca concorrente
+  -- (`for update`) o precede e l'anteprima la vede, o segue e rivede gli identificativi appena scritti; 2) il record di
+  -- fonte (stessa fonte, stesso identificativo: una sola decisione alla volta); 3) (solo per «create») produttore + nome normalizzato: due
+  -- record diversi, anche di fonti diverse, che descrivono lo stesso vino si serializzano e il secondo vede il primo
+  -- (doppione alla curatela) invece di creare due identità. Nessuna fusione automatica per nome: solo la segnalazione.
+  perform 1 from catalog.sources where code = p_source_code for share;
   perform pg_advisory_xact_lock(hashtext('catalog.source_wine:' || coalesce(p_source_code, '') || ':' || p_external_id));
+  v_pid := coalesce(p_producer_id, (select producer_id from catalog.wines where id = p_wine_id));
+  v_nm := coalesce(p_name, (select name from catalog.wines where id = p_wine_id));
+  if p_decision = 'create' and v_pid is not null and catalog.fold_text(v_nm) is not null then
+    perform pg_advisory_xact_lock(hashtext('catalog.wine_name:' || v_pid::text || ':' || catalog.fold_text(v_nm)));
+  end if;
 
-  v_prev := catalog.source_wine_preview(p_source_code, p_external_id, coalesce(p_producer_id, (select producer_id from catalog.wines where id = p_wine_id)), coalesce(p_name, (select name from catalog.wines where id = p_wine_id)));
+  v_prev := catalog.source_wine_preview(p_source_code, p_external_id, v_pid, v_nm);
   v_decision := v_prev ->> 'decision';
   if v_decision = 'blocked' then
     raise exception 'catalog: record di fonte non ammesso (%)', v_prev ->> 'reason'
@@ -328,7 +373,9 @@ begin
   end if;
 
   if p_decision = 'link' then
-    select * into v_target from catalog.wines where id = p_wine_id;
+    -- `for share`: una fusione concorrente dell'identità di destinazione (che la porta a `merged`) o precede, e allora il
+    -- collegamento è rifiutato, o attende la fine di questa transazione.
+    select * into v_target from catalog.wines where id = p_wine_id for share;
     if not found or v_target.status <> 'active' then
       raise exception 'catalog: l''identità di destinazione deve esistere ed essere attiva' using errcode = 'P0002';
     end if;
@@ -368,21 +415,38 @@ declare
   v_actor text := catalog.require_actor(p_actor);
   v_source uuid;
   v_n integer;
+  v_claims integer;
+  v_unpub integer;
 begin
   if p_reason is null or length(btrim(p_reason)) = 0 then
     raise exception 'catalog: serve la ragione della revoca' using errcode = '22023';
   end if;
+  -- `for update` sulla riga della fonte: ogni `source_wine_resolve` concorrente la tiene in condivisione, quindi o
+  -- termina prima (e i suoi identificativi sono visti dall'aggiornamento qui sotto) o parte dopo e trova la fonte revocata.
   select id into v_source from catalog.sources where code = p_source_code for update;
   if v_source is null then
     raise exception 'catalog: fonte sconosciuta' using errcode = 'P0002';
   end if;
   update catalog.sources set authorization_status = 'revoked' where id = v_source;
   update catalog.source_ingest_rules set status = 'retired' where source_id = v_source and status in ('approved');
+  -- 1) identificativi della fonte: revocati (la riga resta, con motivo e autore: gli eventi storici si conservano)
   update catalog.external_identifiers set status = 'revoked', revoked_at = now(), revoked_by = v_actor, revoke_reason = left(btrim(p_reason), 500)
    where source_id = v_source and status = 'active';
   get diagnostics v_n = row_count;
-  perform catalog.record_canonical_event('source_revoke', 'source', p_source_code, v_actor, jsonb_build_object('external_ids_revoked', v_n));
-  return jsonb_build_object('source', p_source_code, 'external_ids_revoked', v_n);
+  -- 2) attributi dichiarati dalla fonte: superati, non più «verificati» (le identità sostenute da altre fonti non cambiano)
+  update catalog.attribute_claims set status = 'superseded' where source_id = v_source and status in ('proposed', 'accepted');
+  get diagnostics v_claims = row_count;
+  -- 3) identità native nate da questa fonte e rimaste senza alcun identificativo attivo: ritirate dalla pubblicazione, non
+  --    cancellate; restano nella rassegna di curatela (`source_revocation_review`). Un'identità che ha un altro
+  --    identificativo attivo (altra fonte) resta pubblicata. Le bottiglie degli utenti non si toccano.
+  update catalog.wines w set native_published_at = null, native_published_by = null, updated_at = now()
+   where w.origin = 'manual' and w.status = 'active' and w.native_published_at is not null
+     and exists (select 1 from catalog.external_identifiers e where e.wine_id = w.id and e.source_id = v_source and e.how = 'created')
+     and not exists (select 1 from catalog.external_identifiers a where a.wine_id = w.id and a.status = 'active');
+  get diagnostics v_unpub = row_count;
+  perform catalog.record_canonical_event('source_revoke', 'source', p_source_code, v_actor,
+    jsonb_build_object('external_ids_revoked', v_n, 'claims_superseded', v_claims, 'native_unpublished', v_unpub));
+  return jsonb_build_object('source', p_source_code, 'external_ids_revoked', v_n, 'claims_superseded', v_claims, 'native_unpublished', v_unpub);
 end;
 $$;
 

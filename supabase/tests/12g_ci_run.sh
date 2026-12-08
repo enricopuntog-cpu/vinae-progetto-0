@@ -469,6 +469,10 @@ printf '%s\n' "$conc_wi012c"
 summary "- $(printf '%s\n' "$conc_wi012c" | tail -n 1)"
 # WI-EXECUTION-12 / Fase E (wi012e): identita canonica multi-fonte (fonti sintetiche, regola approvata, anteprima senza scritture, identita nativa senza LWIN, collegamento a un LWIN, doppione alla curatela, fusione, revoca della fonte) e impronta LWIN identica al candidato storico.
 run_grid "wi012e identita canonica multi-fonte" wi012e_catalogo_multifonte.sql 3
+conc_wi012e="$(E2E_DB_URL="$E2E_DB_URL" E2E_STACK_NONCE="${E2E_STACK_NONCE:-}" bash "$TESTS/wi012e_concorrenza_multifonte.sh")" \
+  || { printf '%s\n' "$conc_wi012e"; die "wi012e concorrenza multifonte: fallita."; }
+printf '%s\n' "$conc_wi012e"
+summary "- $(printf '%s\n' "$conc_wi012e" | tail -n 1)"
 # WI-008 (wi008d): ricerca canonica con PostgREST e Auth veri (429 al minuto, raffica parallela, serializzazione per
 # identita, isolamento, porta di sola lettura del Sommelier, fonte revocata, ripristino dopo la finestra: attende il
 # minuto successivo). Fixture committate sul catalogo VUOTO e rimosse in trap, interruttore di nuovo spento.
