@@ -28,11 +28,10 @@ Non mergiato, non distribuito, **non montato in nessuna pagina**, nessun databas
 
 `bun test --isolate`: csv 9, colonne 14, piano 12, componente 4 (rendering iniziale). Suite completa frontend-next **4542 pass / 0 fail** (310 file), `MIN_TESTS` portato a 4530; typecheck e lint senza errori; build non rieseguita dopo l'ultima modifica (nessun cambio di route).
 
-## Limiti dichiarati (non sono lavoro finito)
+## Limiti dichiarati (aggiornati da WI-EXECUTION-12B)
 
 1. **XLSX non prodotto né letto.** Nessuna dipendenza già presente; aggiungerne una per un formato solo non è giustificato. Il CSV con BOM e `;` si apre in Excel.
-2. **Il componente non è montato** in `/cantina`: servono il collegamento alla porta reale, l'elenco delle identità esistenti (`chiaveIdentita`) e la mappatura delle bottiglie in `RigaEsportazione`. Finché non è montato, nessun utente lo vede.
-3. **Nessuna prova nel browser** (desktop, mobile, WebKit) né con un file vero caricato dall'input: i test coprono la logica pura e il rendering iniziale.
+2. **Montato in `/cantina`** (`ScambioCantinaCollegato`, porta reale `cellar_bottiglie_aggiungi`). Prova nel browser con Auth, PostgREST e database veri dello stack E2E (`e2e/scambio-cantina.e2e.ts`): modello, anteprima con stati, conferma e scrittura reale, replay idempotente, stop e ripresa, ritmo 25/60 s con 429 come attesa, esportazione e re-importazione controllata, isolamento fra utenti, nessun annuncio e nessun consenso implicito. Desktop, Chromium 375 px e WebKit.
+3. **L'esportazione è un riepilogo per gruppo, NON un backup.** Una riga per vino, annata e formato con la quantità POSSEDUTA ORA: restano fuori le bottiglie aperte o consumate e quelle già VENDUTE (anche se la bottiglia risulta ancora chiusa); una bottiglia in vendita è ancora dell'utente e si esporta. Non entrano nel file e non rientrano con l'importazione: date d'acquisto delle singole bottiglie, note personali, posizione in cantina, costi diversi fra bottiglie dello stesso gruppo (il costo esce solo se uguale per tutte), storico di apertura, consumo e vendita.
 4. **L'identità lato client è esatta sulle quattro chiavi** (produttore, vino, annata, formato, senza accenti/maiuscole): non riconosce varianti di scrittura. Il collegamento a una scheda condivisa resta del database.
-5. Nessuna prova contro un database reale: la porta è un fake nei test; il comportamento di `cellar_bottiglie_aggiungi` è quello già collaudato dalle griglie esistenti.
-6. Colonna «Paese»: solo codici ISO a due lettere o i nomi comuni elencati; gli altri producono un avviso e la bottiglia entra senza paese.
+5. Colonna «Paese»: solo codici ISO a due lettere o i nomi comuni elencati; gli altri producono un avviso e la bottiglia entra senza paese.

@@ -114,7 +114,7 @@ declare
   u4 constant uuid := 'e1200000-0000-4000-8000-000000000004';   -- dichiara IT/Piemonte SENZA consenso
   ad constant uuid := 'e1200000-0000-4000-8000-000000000005';   -- curatore admin
   w text; w2 text; v text; v2 text; v3 text;
-  n_cat bigint; n_note bigint; n_ev bigint;
+  n_cat bigint; n_note bigint; n_ev bigint; n_sub bigint;
   l_id uuid; l_prezzo integer; l_stato text;
   elenco jsonb;
 begin
@@ -282,6 +282,23 @@ begin
   insert into esiti_12zzzb values (15,
     'esattamente tre correzioni registrate (la scheda incompleta, l''errata, l''omonima): nessuna scrittura da tentativi rifiutati',
     n_ev = 3, n_ev::text);
+
+  -- 16. Ritiro del consenso: chi ritira la propria proposta toglie la dichiarazione dalla vista del curatore; la scheda gia
+  --     corretta dal curatore (IT/Toscana) non cambia e le altre dichiarazioni restano. Ritirare non e un'azione di altri.
+  select s.id into n_sub from catalog.contribution_submissions s where s.user_id = u3 and s.public_wine_id = w::uuid limit 1;
+  v := pg_temp.val(u4, 'authenticated', format($q$select public.catalogo_proposta_ritira(%s)::text$q$, coalesce(n_sub, 0)));
+  v2 := pg_temp.val(u3, 'authenticated', format($q$select public.catalogo_proposta_ritira(%s)::text$q$, coalesce(n_sub, 0)));
+  elenco := (pg_temp.val(ad, 'authenticated', $q$select public.catalogo_admin_schede_provenienza('discordanti', 1, 20)::text$q$))::jsonb;
+  insert into esiti_12zzzb values (16,
+    'ritiro del consenso: un altro utente non puo ritirare la proposta (false), il titolare si; la dichiarazione IT/Toscana sparisce dalla vista del curatore, resta quella FR/Bordeaux e la scheda corretta non cambia',
+    n_sub is not null and v = 'false' and v2 = 'true'
+      and (elenco ->> 'totale')::int = 1
+      and jsonb_array_length(elenco -> 'righe' -> 0 -> 'dichiarazioni') = 1
+      and (elenco -> 'righe' -> 0 -> 'dichiarazioni')::text like '%Bordeaux%'
+      and (elenco -> 'righe' -> 0 -> 'dichiarazioni')::text not like '%Toscana%'
+      and pg_temp.scheda(w) = 'IT/Toscana'
+      and not exists (select 1 from catalog.contribution_submissions s where s.id = n_sub),
+    coalesce(v, '') || ' ## ' || coalesce(v2, '') || ' ## ' || left(elenco::text, 200));
 end $$;
 
 select id, descrizione, coalesce(passed, false) as passed, detail from esiti_12zzzb order by id;
