@@ -110,6 +110,28 @@ create function pg_temp.aggiungi(
     p_produttore, p_nome, p_annata, p_regione, p_chiave, p_paese, p_dichiarata));
 $f$;
 
+-- Lo stato geografico restituito dalla porta pubblica ('' se la scheda coincide o non c'e nulla da dichiarare).
+create function pg_temp.stato(
+  p_uid uuid, p_produttore text, p_nome text, p_annata integer,
+  p_regione text, p_paese text, p_chiave text
+) returns text language sql as $f$
+  select pg_temp.val(p_uid, 'authenticated', format(
+    'select (public.cellar_bottiglie_aggiungi(%L, %L, %s, %L, ''Rosso'', ''0,75 L'', 1, %L, ''privata'', ''{}''::text[], null, null, null, null, %L, null)->''geografia''->>''stato'')',
+    p_produttore, p_nome, p_annata, p_regione, p_chiave, p_paese));
+$f$;
+
+-- La dichiarazione geografica privata del proprietario su un vino: 'PAESE/Regione', o '-' se non c'e.
+create function pg_temp.nota(p_uid uuid, p_wine text) returns text language plpgsql as $f$
+declare r text;
+begin
+  select n.paese_dichiarato || '/' || n.regione_dichiarata into r
+  from public.wine_personal_notes n
+  where n.owner_id = p_uid and n.wine_id::text = p_wine and n.paese_dichiarato is not null;
+  return coalesce(r, '-');
+exception when undefined_column then
+  return 'ERR-colonna';
+end $f$;
+
 create function pg_temp.scheda(p_wine text) returns text language sql as $f$
   select coalesce(w.paese, '-') || '/' || coalesce(w.regione, '-')
   from public.wines w where w.id::text = p_wine;
@@ -394,13 +416,13 @@ begin
       and (select g.paese || '/' || g.regione from private.geografia_risolvi('US', 'Georgia') g) = 'US/Georgia',
     v);
 
-  -- 35. Una scheda utente senza regione non occupa la tripletta: la completa chi porta un Paese e una Regione validi.
+  -- 35. (WI-EXECUTION-11) Una scheda utente senza regione NON viene completata da un altro utente: la completa solo il
+  -- suo creatore (NULL -> valore, mai sovrascritta). Il secondo utente riusa la stessa scheda senza alterarla.
   w := pg_temp.aggiungi(u1, 'Gaja Geo', 'Barbaresco', 2016, '', null, 'geo09-fill-0001');
   v := pg_temp.aggiungi(u2, 'Gaja Geo', 'Barbaresco', 2016, 'Piemonte', 'IT', 'geo09-fill-0002');
-  v2 := pg_temp.aggiungi(u2, 'Gaja Geo', 'Barbaresco', 2016, 'Toscana', 'IT', 'geo09-fill-0003');
   insert into esiti_12zzza values (35,
-    'la scheda utente senza regione viene completata (NULL -> valore) dal secondo chiamante, mai sovrascritta',
-    v = w and v2 = w and pg_temp.scheda(w) = 'IT/Piemonte',
+    'il secondo utente riusa la scheda senza regione e non la completa (resta come l''ha lasciata il creatore)',
+    v = w and pg_temp.scheda(w) = '-/-',
     coalesce(pg_temp.scheda(w), 'nessuna'));
 
   -- 36. Una scheda staff o con regione non si cambia dalla porta utente.
@@ -435,6 +457,109 @@ begin
     'U+2060, U+FEFF e il trattino morbido nella dichiarazione sono rifiutati',
     w like 'P0001|%caratteri non ammessi%' and v like 'P0001|%caratteri non ammessi%' and v2 like 'P0001|%caratteri non ammessi%',
     format('%s ## %s ## %s', left(w, 50), left(v, 50), left(v2, 50)));
+
+  -- 39-46. WI-EXECUTION-11 / A.2: la provenienza dichiarata da un altro utente non altera la scheda condivisa e non va persa.
+  -- 39. Scheda incompleta del creatore + dichiarazione del secondo utente: scheda invariata, dichiarazione conservata.
+  v := pg_temp.nota(u2, (select w2.id::text from public.wines w2 where w2.slug like 'gaja-geo-barbaresco-2016%'));
+  insert into esiti_12zzza values (39,
+    'il secondo utente su una scheda incompleta: scheda invariata, dichiarazione conservata nella sua nota privata, stato "dichiarata"',
+    v = 'IT/Piemonte'
+      and pg_temp.stato(u2, 'Gaja Geo', 'Barbaresco', 2016, 'Piemonte', 'IT', 'geo11-dich-0001') = 'dichiarata',
+    v);
+
+  -- 40. Il creatore completa la PROPRIA scheda (NULL -> valore) e dopo non si sovrascrive piu.
+  w := pg_temp.aggiungi(u1, 'Gaja Geo', 'Barbaresco', 2016, 'Piemonte', 'IT', 'geo11-cre-0001');
+  v := pg_temp.aggiungi(u1, 'Gaja Geo', 'Barbaresco', 2016, 'Toscana', 'IT', 'geo11-cre-0002');
+  insert into esiti_12zzza values (40,
+    'il creatore completa la propria scheda (NULL -> valore) e una regione successiva non la sovrascrive',
+    pg_temp.scheda(w) = 'IT/Piemonte' and v = w,
+    coalesce(pg_temp.scheda(w), 'nessuna'));
+
+  -- 41. Conflitto conservato senza sovrascrittura (stessa identita, regione diversa nello stesso paese).
+  w := pg_temp.aggiungi(u2, 'Gaja Geo', 'Sori', 2015, 'Toscana', 'IT', 'geo11-conf-0001');   -- gia nata nel caso 36
+  insert into esiti_12zzza values (41,
+    'regione diversa sulla stessa identita: scheda invariata, dichiarazione dell''altro utente in nota, stato "in_conflitto"',
+    pg_temp.scheda(w) = 'IT/Toscana'
+      and pg_temp.nota(u1, w) = 'IT/Piemonte'
+      and pg_temp.stato(u1, 'Gaja Geo', 'Sori', 2015, 'Piemonte', 'IT', 'geo11-conf-0002') = 'in_conflitto',
+    pg_temp.nota(u1, w));
+
+  -- 42. Omonimi in paesi diversi: una sola scheda (nessun duplicato per discrepanza), la scheda non cambia, il conflitto resta.
+  w := pg_temp.aggiungi(u1, 'Domaine Omonimo', 'Cuvee Doppia', 2018, 'Bordeaux', 'FR', 'geo11-omo-0001');
+  v := pg_temp.stato(u2, 'Domaine Omonimo', 'Cuvee Doppia', 2018, 'Toscana', 'IT', 'geo11-omo-0002');
+  insert into esiti_12zzza values (42,
+    'omonimi di paesi diversi: una sola scheda, invariata (FR/Bordeaux), conflitto IT/Toscana conservato in nota',
+    (select count(*) from public.wines x where x.produttore = 'Domaine Omonimo' and x.nome = 'Cuvee Doppia' and x.annata = 2018) = 1
+      and pg_temp.scheda(w) = 'FR/Bordeaux' and v = 'in_conflitto' and pg_temp.nota(u2, w) = 'IT/Toscana',
+    v || ' ' || coalesce(pg_temp.scheda(w), '-') || ' ' || pg_temp.nota(u2, w));
+
+  -- 43. Una dichiarazione successiva dello stesso proprietario non sovrascrive la prima.
+  v := pg_temp.stato(u2, 'Domaine Omonimo', 'Cuvee Doppia', 2018, 'Piemonte', 'IT', 'geo11-omo-0003');
+  insert into esiti_12zzza values (43,
+    'la seconda dichiarazione dello stesso proprietario non sovrascrive la prima (IT/Toscana resta)',
+    pg_temp.nota(u2, w) = 'IT/Toscana',
+    pg_temp.nota(u2, w));
+
+  -- 44. La dichiarazione resta privata: l'altro utente non legge la nota; nessuna bottiglia dichiarata-senza-differenza crea nota.
+  insert into esiti_12zzza values (44,
+    'la nota geografica e del solo proprietario (RLS) e nessuna nota nasce quando non c''e nulla da dichiarare',
+    pg_temp.val(u1, 'authenticated', format(
+      $q$select count(*) from public.wine_personal_notes where wine_id = %L::uuid and owner_id <> auth.uid()$q$, w)) = '0'
+      and pg_temp.nota(u1, w) = '-',
+    pg_temp.nota(u1, w));
+
+  -- 45. Con il consenso la dichiarazione entra come proposta al curatore (Paese e Regione dichiarati, non verificati).
+  v := pg_temp.scrivi(null, 'postgres', $q$update catalog.intake_settings set user_proposals_enabled = true$q$);
+  v2 := pg_temp.val(u2, 'authenticated', $q$select (public.cellar_bottiglie_aggiungi('Domaine Omonimo', 'Cuvee Doppia', 2018, 'Toscana', 'Rosso', '0,75 L', 1, 'geo11-omo-0004', 'privata', '{}'::text[], null, null, 'manuale', null, 'IT', null)->>'catalogo')$q$);
+  insert into esiti_12zzza values (45,
+    'con il consenso la dichiarazione entra nella proposta (paese e regione) senza toccare la scheda condivisa',
+    v2 = 'ricevuta'
+      and exists (select 1 from catalog.contributions c
+                  where c.identity ->> 'paese' = 'Italia' and c.identity ->> 'regione' = 'Toscana'
+                    and c.identity ->> 'produttore' = 'Domaine Omonimo' and c.trust = 'dichiarato_utente')
+      and pg_temp.scheda(w) = 'FR/Bordeaux',
+    v2);
+
+  -- 46. Senza consenso nessuna proposta nasce dalla dichiarazione.
+  w := pg_temp.aggiungi(u1, 'Cantina Senza', 'Consenso Zero', 2019, 'Toscana', 'IT', 'geo11-nc-0001');
+  v := pg_temp.stato(u2, 'Cantina Senza', 'Consenso Zero', 2019, 'Piemonte', 'IT', 'geo11-nc-0002');
+  insert into esiti_12zzza values (46,
+    'senza consenso nessuna proposta: la dichiarazione in conflitto resta solo nota privata',
+    v = 'in_conflitto'
+      and not exists (select 1 from catalog.contributions c where c.identity ->> 'produttore' = 'Cantina Senza'),
+    v);
+
+  -- 47-50. WI-EXECUTION-11 / A.4: il flusso Partner usa Paese -> Regione con la stessa risoluzione; la regione resta obbligatoria.
+  set local session_replication_role = replica;
+  v := pg_temp.scrivi(null, 'postgres', format(
+    $q$insert into private.partners (titolare_id, invito_id, stato, ragione_sociale, nome_commerciale, partita_iva,
+         sede_indirizzo, sede_cap, sede_citta, sede_provincia, email_commerciale, tipologia, attivo_dal)
+       select %L::uuid, gen_random_uuid(), 'attivo', 'Geo Srl', 'Enoteca Geo', t.v, 'Via Prova 1', '12051', 'Alba', 'CN',
+              'geo@grid-wiexec09.test', 'enoteca', now()
+       from (select '12345678' || lpad(n::text, 3, '0') as v from generate_series(0, 999) n
+             where private.partita_iva_valida('12345678' || lpad(n::text, 3, '0')) limit 1) t$q$, u1));
+  set local session_replication_role = origin;
+  v2 := pg_temp.val(u1, 'authenticated', $q$select (public.scorte_partner_aggiungi('Partner Geo', 'Vino Toscano', 2019, 'Toscana', 'Rosso', '0,75 L', 2, 'geo11-par-0001')->>'wineId')$q$);
+  insert into esiti_12zzza values (47,
+    'Partner italiano, firma storica (senza paese): il paese deriva dalla regione e la scheda nasce IT/Toscana',
+    v = '' and pg_temp.scheda(v2) = 'IT/Toscana', coalesce(v, '') || ' ' || coalesce(pg_temp.scheda(v2), 'nessuna'));
+
+  v := pg_temp.val(u1, 'authenticated', $q$select (public.scorte_partner_aggiungi('Partner Geo', 'Riesling Mosel', 2020, 'Mosella', 'Bianco', '0,75 L', 1, 'geo11-par-0002')->>'wineId')$q$);
+  v2 := pg_temp.val(u1, 'authenticated', $q$select (public.scorte_partner_aggiungi('Partner Geo', 'Riesling Mosel', 2020, 'Mosella', 'Bianco', '0,75 L', 1, 'geo11-par-0003', '{}'::text[], null, 'DE')->>'wineId')$q$);
+  insert into esiti_12zzza values (48,
+    'Partner straniero: Mosella senza paese e ambigua (rifiutata), con DE nasce DE/Mosella',
+    v like 'P0001|%' and pg_temp.scheda(v2) = 'DE/Mosella', left(v, 80) || ' ## ' || coalesce(pg_temp.scheda(v2), 'nessuna'));
+
+  v := pg_temp.val(u1, 'authenticated', $q$select (public.scorte_partner_aggiungi('Partner Geo', 'Riesling Mosel', 2020, 'Mosella', 'Bianco', '0,75 L', 1, 'geo11-par-0004', '{}'::text[], null, 'FR')->'geografia'->>'stato')$q$);
+  insert into esiti_12zzza values (49,
+    'Partner: altro paese sulla stessa identita, la scheda non cambia e l''esito dice in_conflitto',
+    v = 'in_conflitto' and pg_temp.scheda(v2) = 'DE/Mosella', v);
+
+  insert into esiti_12zzza values (50,
+    'Partner: nessuna nota personale nasce dall''inventario commerciale e la regione resta obbligatoria',
+    not exists (select 1 from public.wine_personal_notes n where n.owner_id = u1 and n.wine_id::text = v2)
+      and pg_temp.val(u1, 'authenticated', $q$select (public.scorte_partner_aggiungi('Partner Geo', 'Senza Regione', 2020, '', 'Bianco', '0,75 L', 1, 'geo11-par-0005', '{}'::text[], null, 'DE')->>'wineId')$q$) like 'P0001|%',
+    '');
 end $$;
 
 select id, descrizione, passed, detail from esiti_12zzza order by id;
