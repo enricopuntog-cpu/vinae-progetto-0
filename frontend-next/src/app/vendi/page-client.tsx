@@ -43,6 +43,7 @@ import { FotoGriglia } from "@/components/vinea/FotoGriglia";
 import { MAX_FOTO } from "@/lib/annunci/foto-modifica";
 import { FotoEtichettaPanel } from "./foto-etichetta-panel";
 import { RicercaManuale } from "./ricerca-manuale";
+import { LookupCodiceBarre } from "@/components/vinea/LookupCodiceBarre";
 import { BetaActionNotice } from "@/components/vinea/BetaActionNotice";
 import { BottleSelector } from "@/app/vendi/bottle-selector";
 import { CAMPO_ID, Field } from "@/app/vendi/field";
@@ -179,6 +180,8 @@ function WizardVendi() {
     sorgenteEtichetta,
     applicaEtichetta,
     applicaRicercaManuale,
+    portaCodici,
+    applicaCodiceBarre,
     schedaScelta,
     condizioneDichiarata,
     dichiaraCondizione,
@@ -445,12 +448,23 @@ function WizardVendi() {
               Compila i campi che descrivono la bottiglia. Puoi modificare manualmente ogni campo.
             </p>
 
+            {portaCodici ? (
+              <LookupCodiceBarre
+                porta={portaCodici}
+                onScelto={(candidato) => applicaCodiceBarre(candidato)}
+                onManuale={() => document.getElementById(CAMPO_ID.produttore)?.focus()}
+                onOcr={() => document.getElementById("foto-etichetta-sezione")?.scrollIntoView({ block: "center" })}
+              />
+            ) : null}
+
+            <div id="foto-etichetta-sezione">
             <FotoEtichettaPanel
               sorgente={sorgenteEtichetta}
               applica={applicaEtichetta}
               ai={assistenzaAiEtichetta}
               conservaFoto={caricaFoto}
             />
+            </div>
 
             {AI_UI.catalogazione && (
               <div
