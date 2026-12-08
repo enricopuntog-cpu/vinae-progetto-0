@@ -26,8 +26,11 @@ const testo = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 const interoOnull = (v: unknown): number | null => (typeof v === "number" && Number.isInteger(v) ? v : null);
 
 /** 750 → «0,75 L», 1500 → «1,5 L», 3000 → «3 L»: lo stesso formato delle bottiglie della Cantina. */
-export const formatoDaMl = (ml: number | null): string | null =>
-  ml !== null && ml > 0 ? `${String(ml / 1000).replace(".", ",")} L` : null;
+export const formatoDaMl = (ml: number | null): string | null => {
+  if (ml === null || ml <= 0) return null;
+  if (ml === 187 || ml === 188) return "0,1875 L"; // il quarto di bottiglia (piccolo) ha 187,5 ml: le due approssimazioni
+  return `${String(ml / 1000).replace(".", ",")} L`;
+};
 
 /** Una riga della RPC → candidato; `null` se manca l'identità. L'annata e il formato restano quelli dichiarati nel database. */
 export const candidatoDaRigaCodice = (riga: unknown): (CandidatoCodice & { vinoId: string }) | null => {

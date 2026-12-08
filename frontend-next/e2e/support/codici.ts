@@ -11,8 +11,8 @@ import { leggiDalDatabase } from "./vino";
  * SINTETICI: i GTIN sono generati qui con cifra di controllo corretta (prefisso 999, nessun codice reale), le fonti hanno
  * codice `E2E-GTIN*`. Nulla accende la proiezione di Production né approva la regola LWIN.
  *
- * `rimuoviCodici` toglie tutto e confronta il totale delle righe di OGNI tabella dello schema `catalog` con quello di
- * partenza (idempotente, verifica dei residui). Rifiuta di toccare un catalogo non vuoto: mai dati altrui.
+ * `rimuoviCodici` toglie SOLO ciò che nasce dalla fixture (fonti `E2E-GTIN*`, schede del suo produttore, eventi del suo
+ * attore); poi `residuiCodici` verifica che nulla resti. `creaCodici` rifiuta di scrivere se il catalogo non è vuoto: mai dati altrui.
  * Solo stack effimero dedicato (`eseguiSql` verifica identità e possesso). Mai Production.
  */
 
@@ -145,12 +145,16 @@ export const rimuoviCodici = (): string => {
   eseguiSql(`begin;
   set local session_replication_role = replica;
   update catalog.public_projection_settings set enabled = false;
-  delete from catalog.external_identifiers;
-  delete from catalog.wine_formats;
-  delete from catalog.wine_vintages;
-  delete from catalog.wines;
-  delete from catalog.producers;
-  delete from catalog.canonical_events;
+  -- Solo ciò che nasce dalla fixture: identificatori delle sue fonti o delle sue schede, le schede del suo produttore, gli
+  -- eventi del suo attore e le sue fonti. Nient'altro si tocca.
+  delete from catalog.external_identifiers where source_id in (select id from catalog.sources where code like 'E2E-GTIN%')
+     or wine_id in (select w.id from catalog.wines w join catalog.producers p on p.id = w.producer_id where p.name = '${PRODUTTORE_CODICI}');
+  delete from catalog.wine_formats where vintage_id in (select v.id from catalog.wine_vintages v join catalog.wines w on w.id = v.wine_id
+    join catalog.producers p on p.id = w.producer_id where p.name = '${PRODUTTORE_CODICI}');
+  delete from catalog.wine_vintages where wine_id in (select w.id from catalog.wines w join catalog.producers p on p.id = w.producer_id where p.name = '${PRODUTTORE_CODICI}');
+  delete from catalog.wines where producer_id in (select id from catalog.producers where name = '${PRODUTTORE_CODICI}');
+  delete from catalog.producers where name = '${PRODUTTORE_CODICI}';
+  delete from catalog.canonical_events where actor like '%${ATTORE}%';
   delete from catalog.sources where code like 'E2E-GTIN%';
   commit;`);
   return residuiCodici();

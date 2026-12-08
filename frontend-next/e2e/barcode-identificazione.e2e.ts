@@ -70,8 +70,10 @@ test.describe.serial("Codici a barre nel wizard: catalogo canonico, conferma esp
 
   test.beforeAll(() => {
     ripristinaFixture(passwordFixture());
-    // Residuo di una corsa interrotta: lo stato di partenza deve essere pulito prima di creare nulla.
-    expect(rimuoviCodici()).toBe(RESIDUI_CODICI_ATTESI);
+    // Residuo di una corsa interrotta: si toglie SOLO ciò che è della fixture; poi il catalogo deve risultare vuoto
+    // (altrimenti qualcuno ha lasciato dati altrui e la prova rifiuta di scrivere accanto).
+    rimuoviCodici();
+    expect(residuiCodici(), "il catalogo canonico dello stack deve essere vuoto prima della prova").toBe(RESIDUI_CODICI_ATTESI);
     f = creaCodici(corsa, numero);
   });
 
@@ -292,7 +294,6 @@ test.describe.serial("Codici a barre nel wizard: catalogo canonico, conferma esp
     await sezione(page).locator('input[type="file"]').setInputFiles({ name: "ean13-sintetico.png", mimeType: "image/png", buffer: png });
     const campo = sezione(page).getByLabel(CAMPO_CODICE);
     // Il rilevatore del browser decide: se legge, il campo si compila e parte la ricerca; se non legge, lo dice e resta il manuale.
-    await expect(campo.or(esito(page))).toBeVisible();
     await expect.poll(async () => (await campo.inputValue()) !== "" || (await esito(page).count()) > 0, { timeout: 15_000 }).toBe(true);
     const letto = (await campo.inputValue()) === f.unico;
     info.annotations.push({

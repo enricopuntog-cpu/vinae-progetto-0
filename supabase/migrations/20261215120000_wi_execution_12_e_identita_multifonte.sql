@@ -205,7 +205,7 @@ select w.id as wine_id, w.name, w.origin, w.lwin7, s.code as source_code
   join catalog.external_identifiers e on e.wine_id = w.id and e.how = 'created'
   join catalog.sources s on s.id = e.source_id and s.authorization_status = 'revoked'
  where w.status = 'active'
-   and not exists (select 1 from catalog.external_identifiers a where a.wine_id = w.id and a.status = 'active')
+   and not exists (select 1 from catalog.external_identifiers a where a.wine_id = w.id and a.status = 'active' and a.scheme = 'source_record')
 union all
 -- Identità promosse da una fonte poi revocata: la revoca non le cancella né le ritira da sola (decide la curatela).
 select w.id, w.name, w.origin, w.lwin7, s.code
@@ -230,6 +230,10 @@ begin
   if v_source is null then
     raise exception 'catalog: fonte sconosciuta' using errcode = 'P0002';
   end if;
+  -- LWIN ha il proprio percorso (regola di promozione con impronta e simulazione): non si aggira con una regola di fonte.
+  if p_source_code = 'LIVEX-LWIN7' then
+    raise exception 'catalog: source_has_own_path: la fonte LWIN usa la promozione dedicata' using errcode = '22023';
+  end if;
   insert into catalog.source_ingest_rules (source_id, version, description) values (v_source, p_version, p_description)
   returning id into v_id;
   perform catalog.record_canonical_event('source_rule_register', 'source_rule', v_id::text, v_actor, jsonb_build_object('source', p_source_code, 'version', p_version));
@@ -247,6 +251,12 @@ begin
   select id into v_source from catalog.sources where code = p_source_code;
   if v_source is null then
     raise exception 'catalog: fonte sconosciuta' using errcode = 'P0002';
+  end if;
+  if p_source_code = 'LIVEX-LWIN7' then
+    raise exception 'catalog: source_has_own_path: la fonte LWIN usa la promozione dedicata' using errcode = '22023';
+  end if;
+  if (select authorization_status from catalog.sources where id = v_source) <> 'authorized' then
+    raise exception 'catalog: la regola si approva solo per una fonte autorizzata' using errcode = '42501';
   end if;
   update catalog.source_ingest_rules set status = 'approved', approved_by = v_actor, approved_at = now()
    where source_id = v_source and version = p_version and status = 'draft';
@@ -447,7 +457,8 @@ begin
   update catalog.wines w set native_published_at = null, native_published_by = null, updated_at = now()
    where w.origin = 'manual' and w.status = 'active' and w.native_published_at is not null
      and exists (select 1 from catalog.external_identifiers e where e.wine_id = w.id and e.source_id = v_source and e.how = 'created')
-     and not exists (select 1 from catalog.external_identifiers a where a.wine_id = w.id and a.status = 'active');
+     -- solo un identificatore di RECORD attesta l'identità creata da una fonte: un GTIN di un'altra fonte non la sostiene
+     and not exists (select 1 from catalog.external_identifiers a where a.wine_id = w.id and a.status = 'active' and a.scheme = 'source_record');
   get diagnostics v_unpub = row_count;
   perform catalog.record_canonical_event('source_revoke', 'source', p_source_code, v_actor,
     jsonb_build_object('external_ids_revoked', v_n, 'claims_superseded', v_claims, 'native_unpublished', v_unpub));

@@ -62,7 +62,8 @@ const ordina = (a: CandidatoCodice, b: CandidatoCodice): number =>
   a.produttore.localeCompare(b.produttore, "it") ||
   a.nome.localeCompare(b.nome, "it") ||
   (a.annata ?? 0) - (b.annata ?? 0) ||
-  a.id.localeCompare(b.id);
+  (a.formato ?? "").localeCompare(b.formato ?? "", "it", { numeric: true }) ||
+  a.id.localeCompare(b.id, "it", { numeric: true });
 
 /**
  * Decide che cosa fare di un codice digitato o letto. Non scrive nulla.

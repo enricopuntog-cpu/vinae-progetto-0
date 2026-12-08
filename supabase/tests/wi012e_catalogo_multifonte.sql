@@ -485,6 +485,23 @@ select pg_temp.rec(36, 'il curatore legge identificativi esterni, regole e la vi
   :nc_ident::bigint = :n_ident::bigint and :n_ident::bigint > 0 and :nc_regole::bigint = :n_regole::bigint and :nc_vista::bigint = :n_ident::bigint,
   :'nc_ident' || '/' || :'n_ident');
 
+-- 15. Revisione indipendente: LWIN non si aggira con una regola di fonte; una regola si approva solo per una fonte autorizzata
+do $$
+declare v_ok boolean := true; v_ok2 boolean := true;
+begin
+  begin perform catalog.source_rule_register('LIVEX-LWIN7', 'wi012e-aggiro', 'tentativo di aggirare la promozione', 'wi012e'); v_ok := false;
+  exception when invalid_parameter_value then null; end;
+  begin perform catalog.source_rule_approve('LIVEX-LWIN7', 'wi012e-aggiro', 'wi012e'); v_ok := false;
+  exception when invalid_parameter_value then null; end;
+  insert into catalog.sources (code, name, authorization_status, trust_tier) values ('SINT-NONAUT', 'Fonte sintetica non autorizzata (regola)', 'unverified', 3);
+  perform catalog.source_rule_register('SINT-NONAUT', 'v1', 'regola su fonte non autorizzata', 'wi012e');
+  begin perform catalog.source_rule_approve('SINT-NONAUT', 'v1', 'wi012e'); v_ok2 := false;
+  exception when insufficient_privilege then null; end;
+  perform pg_temp.rec(37, 'LWIN non ha regole di fonte (source_has_own_path) e una regola non si approva per una fonte non autorizzata',
+    v_ok and v_ok2 and not exists (select 1 from catalog.source_ingest_rules r join catalog.sources s on s.id = r.source_id
+                                    where (s.code = 'LIVEX-LWIN7') or (s.code = 'SINT-NONAUT' and r.status = 'approved')));
+end $$;
+
 select id, descrizione, passed, detail from esiti order by id;
 
 rollback;

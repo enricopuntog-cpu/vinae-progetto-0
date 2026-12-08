@@ -40,6 +40,8 @@ export function LookupCodiceBarre({
   const [esito, setEsito] = useState<RisoluzioneCodice | null>(null);
   const [fotocamera, setFotocamera] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  // Numero dell'ultima ricerca richiesta: la risposta di una ricerca superata (codice cambiato nel frattempo) si scarta.
+  const ultima = useRef(0);
 
   // Il rilevatore dipende dal browser: si decide dopo il montaggio, per non divergere dal rendering del server.
   useEffect(() => setFotocamera(rilevatoreDisponibile()), []);
@@ -49,12 +51,14 @@ export function LookupCodiceBarre({
 
   const cerca = async (daCercare: string) => {
     if (inCorso) return;
+    const numero = ++ultima.current;
     setInCorso(true);
     setEsito(null);
     try {
-      setEsito(await risolviCodice(daCercare, porta));
+      const risultato = await risolviCodice(daCercare, porta);
+      if (numero === ultima.current) setEsito(risultato);
     } finally {
-      setInCorso(false);
+      if (numero === ultima.current) setInCorso(false);
     }
   };
 
@@ -90,6 +94,8 @@ export function LookupCodiceBarre({
             aria-describedby={errore ? `${idCampo}-errore` : undefined}
             onChange={(e) => {
               setTesto(e.target.value);
+              ultima.current += 1; // una ricerca in volo per il testo precedente non vale più
+              setInCorso(false);
               setEsito(null);
             }}
             onBlur={() => setToccato(true)}
@@ -130,7 +136,12 @@ export function LookupCodiceBarre({
             capture="environment"
             className="sr-only"
             aria-label="Fotografa il codice a barre"
-            onChange={(e) => void daFoto(e.target.files?.[0])}
+            tabIndex={-1}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = ""; // permette di riselezionare la stessa foto
+              void daFoto(file);
+            }}
           />
           <Button type="button" variant="ghost" size="sm" onClick={() => fileRef.current?.click()}>
             Inquadra il codice
@@ -154,6 +165,7 @@ export function LookupCodiceBarre({
                   <Button
                     type="button"
                     size="sm"
+                    aria-label={`${esito.azione === "conferma" ? "È questo" : "Scelgo questo"}: ${etichettaCandidato(c)}`}
                     disabled={c.entita === "confezione"}
                     onClick={() => onScelto(c, esito.codice.valido ? esito.codice.grezzo : testo)}
                   >

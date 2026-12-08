@@ -105,7 +105,8 @@ begin
     raise exception 'catalog: l''identità deve esistere ed essere attiva' using errcode = 'P0002';
   end if;
   if p_source_external_id is not null then
-    select r.id into v_record from catalog.source_records r where r.source_id = v_source and r.external_id = p_source_external_id;
+    select r.id into v_record from catalog.source_records r
+     where r.source_id = v_source and r.external_id = p_source_external_id and r.removed_from_source_at is null;
     if v_record is null then
       raise exception 'catalog: record di fonte inesistente' using errcode = 'P0002';
     end if;
@@ -167,6 +168,10 @@ begin
   -- Nessuna sessione utente, interruttore spento (default in Production), codice non valido o ad uso interno: nessuna riga,
   -- nessun conteggio consumato.
   if v_uid is null then
+    return;
+  end if;
+  -- un GTIN ha al più 14 cifre: un testo più lungo non è un codice e non costa nemmeno la normalizzazione
+  if p_codice is null or length(p_codice) > 64 then
     return;
   end if;
   if not coalesce((select s.enabled from catalog.public_projection_settings s), false) then

@@ -37,6 +37,7 @@ describe("formatoDaMl", () => {
     expect(formatoDaMl(3000)).toBe("3 L");
     expect(formatoDaMl(null)).toBeNull();
     expect(formatoDaMl(0)).toBeNull();
+    expect(formatoDaMl(187)).toBe("0,1875 L");
   });
 });
 
