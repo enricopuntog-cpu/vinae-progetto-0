@@ -461,6 +461,14 @@ run_grid "wi019 operazioni autonome" wi019_operazioni.sql 3
 run_grid "wi020 collegamenti Wine Intelligence" wi020_intelligence.sql 3
 # WI-EXECUTION-11 B (wi011b): ciclo di qualita separato dalla decisione sul task (anomalie nuove/persistenti/aggravate/risolte, scan non bloccato, guasto dichiarato).
 run_grid "wi011b ciclo di qualita dei dati" wi011b_ciclo_qualita.sql 3
+# WI-EXECUTION-12 / Fase C (wi012c): residui del ciclo di qualita (rilievo nuovo/peggiorato durante uno scan assegnato, conteggio invariato con elementi nuovi, ignoranza scaduta, evidenza precedente) e concorrenza reale a due connessioni.
+run_grid "wi012c residui del ciclo di qualita dei dati" wi012c_qualita_residui.sql 3
+conc_wi012c="$(E2E_DB_URL="$E2E_DB_URL" bash "$TESTS/wi012c_concorrenza_qualita.sh")"   || { printf '%s
+' "$conc_wi012c"; die "wi012c concorrenza del ciclo di qualita: fallita."; }
+printf '%s
+' "$conc_wi012c"
+summary "- $(printf '%s
+' "$conc_wi012c" | tail -n 1)"
 # WI-008 (wi008d): ricerca canonica con PostgREST e Auth veri (429 al minuto, raffica parallela, serializzazione per
 # identita, isolamento, porta di sola lettura del Sommelier, fonte revocata, ripristino dopo la finestra: attende il
 # minuto successivo). Fixture committate sul catalogo VUOTO e rimosse in trap, interruttore di nuovo spento.
