@@ -473,6 +473,18 @@ begin
       and (select count(*) from catalog.wines where origin = 'promotion') = 0);
 end $$;
 
+-- 14. Il curatore LEGGE i collegamenti e le regole (policy di sola lettura): senza policy RLS vedrebbe zero righe
+select count(*) as n_ident from catalog.external_identifiers \gset
+select count(*) as n_regole from catalog.source_ingest_rules \gset
+set local role catalog_curator;
+select count(*) as nc_ident from catalog.external_identifiers \gset
+select count(*) as nc_regole from catalog.source_ingest_rules \gset
+select count(*) as nc_vista from catalog.wine_source_identifiers \gset
+reset role;
+select pg_temp.rec(36, 'il curatore legge identificativi esterni, regole e la vista dei collegamenti (policy di sola lettura, nessuna scrittura)',
+  :nc_ident::bigint = :n_ident::bigint and :n_ident::bigint > 0 and :nc_regole::bigint = :n_regole::bigint and :nc_vista::bigint = :n_ident::bigint,
+  :'nc_ident' || '/' || :'n_ident');
+
 select id, descrizione, passed, detail from esiti order by id;
 
 rollback;

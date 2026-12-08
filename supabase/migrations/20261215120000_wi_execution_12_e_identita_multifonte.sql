@@ -165,6 +165,11 @@ alter table catalog.source_ingest_rules enable row level security;
 alter table catalog.external_identifiers enable row level security;
 revoke all on catalog.source_ingest_rules, catalog.external_identifiers from public, anon, authenticated;
 grant select on catalog.source_ingest_rules, catalog.external_identifiers to catalog_curator;
+-- Con RLS attiva e nessuna policy il curatore vedrebbe zero righe (e con lui le viste di rassegna): lettura esplicita, nessuna scrittura.
+drop policy if exists curator_read on catalog.source_ingest_rules;
+create policy curator_read on catalog.source_ingest_rules for select to catalog_curator using (true);
+drop policy if exists curator_read on catalog.external_identifiers;
+create policy curator_read on catalog.external_identifiers for select to catalog_curator using (true);
 
 -- ---------------------------------------------------------------------------------------------- lettura
 /** Segue le fusioni fino all'identità vigente (al massimo 16 passi: più di così è un dato corrotto, non una catena). */

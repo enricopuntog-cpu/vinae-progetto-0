@@ -11,7 +11,8 @@
 #      nessun doppione;
 #   4. un collegamento in corso e una revoca concorrente della fonte: la revoca attende e poi revoca ANCHE il collegamento
 #      appena scritto (nessun identificativo attivo di una fonte revocata);
-#   5. una revoca in corso e un collegamento concorrente: il collegamento attende e poi e rifiutato (fonte non autorizzata).
+#   5. una revoca in corso e un collegamento concorrente: il collegamento attende e poi e rifiutato (fonte non autorizzata);
+#   6. la registrazione di un GTIN in corso e una revoca concorrente della fonte: la revoca attende e revoca anche il GTIN.
 #
 # A differenza di wi012c, qui le sessioni fanno COMMIT (senza commit il secondo non puo vedere il primo): la pulizia e quindi
 # una procedura esplicita, in trap EXIT, che rimuove SOLO le righe marcate da questa esecuzione, e lo stato di ogni tabella
@@ -88,7 +89,7 @@ finale() {
   [ -n "$pb" ] && { wait "$pb" 2>/dev/null || true; }
   pulizia || status=1
   r="$(stato)" || status=1
-  [ "$r" = "$PRIMA" ] && [ "$total" = 12 ] && [ "$passed" = "$total" ] || status=1
+  [ "$r" = "$PRIMA" ] && [ "$total" = 14 ] && [ "$passed" = "$total" ] || status=1
   rm -rf -- "$TMP"
   echo "wi012e concorrenza multifonte: $passed/$total; stato tabelle prima/dopo: $PRIMA / $r"
   exit "$status"
@@ -204,6 +205,16 @@ esito "5a. il collegamento attende la revoca in corso" "$([ "$ok" = t ] && [ "$w
 esito "5b. ...e dopo la revoca e rifiutato (fonte non autorizzata): nessun identificativo creato" \
   "$(grep -q 'source_not_authorized' "$TMP/b.out" && [ "$(sql "select count(*) from catalog.external_identifiers e join catalog.sources s on s.id = e.source_id where s.code = 'CONC-$R-S5'")" = 0 ] && echo t || echo f)"
 
-# ---- 6. nessun lock rimasto ------------------------------------------------------------------------------------------------------
-esito "6. nessuna sessione di prova rimasta aperta, nessun lock di scrittura pendente" \
+# ---- 6. associazione di un codice a barre in corso, revoca concorrente della fonte -----------------------------------------------
+mkfonte S6 G-1
+P6="$(mkprod sei)"
+W6="$(mkwine "$P6" 'Vino Esistente Sei')"
+avvia_a "select catalog.gtin_link('4006381333931', '$W6'::uuid, null, null, 'CONC-$R-S6', null, 'vino', 'verified', null, 'concorrenza', '$ACT')" && ok=t || ok=f
+w="$(avvia_b "select catalog.source_revoke('CONC-$R-S6', 'revoca concorrente al codice', '$ACT')")"
+fine
+esito "6a. la revoca attende la registrazione del GTIN in corso" "$([ "$ok" = t ] && [ "$w" = t ] && echo t || echo f)"
+esito "6b. ...e poi revoca ANCHE l'associazione GTIN appena scritta (nessuna associazione attiva di una fonte revocata)"   "$([ "$(sql "select count(*) from catalog.external_identifiers e join catalog.sources s on s.id = e.source_id where s.code = 'CONC-$R-S6' and e.scheme = 'gtin' and e.status = 'active'")" = 0 ]      && [ "$(sql "select count(*) from catalog.external_identifiers e join catalog.sources s on s.id = e.source_id where s.code = 'CONC-$R-S6' and e.scheme = 'gtin' and e.status = 'revoked'")" = 1 ] && echo t || echo f)"
+
+# ---- 7. nessun lock rimasto ------------------------------------------------------------------------------------------------------
+esito "7. nessuna sessione di prova rimasta aperta, nessun lock di scrittura pendente" \
   "$([ "$(sql "select count(*) from pg_stat_activity where application_name like 'wi012e-$R-%' and pid <> pg_backend_pid()")" = 0 ] && echo t || echo f)"
