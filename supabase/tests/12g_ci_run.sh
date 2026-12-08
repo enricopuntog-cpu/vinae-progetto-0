@@ -475,6 +475,10 @@ printf '%s\n' "$conc_wi012e"
 summary "- $(printf '%s\n' "$conc_wi012e" | tail -n 1)"
 # WI-EXECUTION-12 / Fase F (wi012f): codici a barre sul catalogo canonico unico (normalizzazione, associazioni multiple, non verificata, fonte e associazione ritirate, identita non pubblicata o fusa, interruttore spento, privilegi, limite di frequenza).
 run_grid "wi012f codici a barre sul catalogo canonico" wi012f_codici_a_barre.sql 3
+# WI-EXECUTION-14 / Fase C (wi014a): ricerca per caratteristiche strutturate sul catalogo canonico (vincoli espliciti, sinonimi di luogo,
+# discesa nei territori, parole del nome, spento di default, privilegi, limite di frequenza). Transazione chiusa da ROLLBACK, catalogo vuoto.
+# La misura su 200.000 vini sintetici (wi014b) resta manuale: non e una prova di correttezza ne di prestazioni del catalogo reale.
+run_grid "wi014a ricerca per caratteristiche del catalogo canonico" wi014a_ricerca_caratteristiche.sql 3
 # WI-008 (wi008d): ricerca canonica con PostgREST e Auth veri (429 al minuto, raffica parallela, serializzazione per
 # identita, isolamento, porta di sola lettura del Sommelier, fonte revocata, ripristino dopo la finestra: attende il
 # minuto successivo). Fixture committate sul catalogo VUOTO e rimosse in trap, interruttore di nuovo spento.
