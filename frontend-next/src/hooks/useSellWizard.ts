@@ -2,6 +2,7 @@
 
 import { codiceErrore } from "@/lib/errore-per-log";
 import { messaggioEsitoProposta, origineConsenso, proposteDisponibiliPerNuovoVino } from "@/lib/cantina/proposta-catalogo";
+import { messaggioGeografiaDichiarata } from "@/lib/geografia/dichiarata";
 import {
   lwinDellaScheda,
   salvaSchedaDellaBottiglia,
@@ -119,6 +120,11 @@ type SellWizardOptions = {
    * proprie, chiuse e non impegnate.
    */
   unitaVendibili?: string[];
+  /**
+   * WI-EXECUTION-11: la scheda della bottiglia scelta ha Paese e Regione. `false` = per vendere manca la provenienza: il
+   * wizard lo dice prima e non pubblica (il database comunque rifiuterebbe). Si può ancora salvare una bozza.
+   */
+  provenienzaCompleta?: boolean;
 };
 
 const VENDITA_STEPS = [
@@ -178,6 +184,7 @@ export function useSellWizard({
   identitaVino,
   onCantinaCambiata,
   unitaVendibili,
+  provenienzaCompleta = true,
 }: SellWizardOptions) {
   const daCantina = Boolean(bottleUnitId);
   // Una bottiglia già in cantina è per definizione da vendere: "cantina
@@ -976,6 +983,8 @@ export function useSellWizard({
       ripetuta: esito.data.replay,
     });
     if (avvisoCatalogo) toast.info(avvisoCatalogo);
+    const avvisoGeografia = messaggioGeografiaDichiarata(esito.data.geografia);
+    if (avvisoGeografia) toast.info(avvisoGeografia);
     await onCantinaCambiata?.();
     const quante = etichettaBottiglie(esito.data.quantita);
     toast.success(
@@ -989,6 +998,10 @@ export function useSellWizard({
 
   const pubblica = useCallback(async () => {
     if (riusoInCorso) return;
+    if (isVendita && daCantina && !provenienzaCompleta) {
+      toast.error("Per mettere in vendita questa bottiglia servono Paese e Regione: completa la provenienza qui sopra.");
+      return;
+    }
     if (!isVendita) {
       setInviando(true);
       try {
@@ -1059,6 +1072,8 @@ export function useSellWizard({
   }, [
     aggiungiInCantina,
     assicuraBozza,
+    daCantina,
+    provenienzaCompleta,
     isVendita,
     onNavigate,
     listingService,

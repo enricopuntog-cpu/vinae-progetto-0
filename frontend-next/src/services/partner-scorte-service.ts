@@ -16,6 +16,7 @@ import { codiceErrore } from "@/lib/errore-per-log";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { FORMATO_STANDARD, chiaveGruppo } from "@/lib/cantina/gruppo";
 import { ESITI_CONSENSO_CATALOGO, type EsitoConsensoCatalogo, type EsitoLotto, type Result } from "@/services/types";
+import { statoGeografiaDichiarata } from "@/lib/geografia/dichiarata";
 
 export type GruppoScorte = {
   chiave: string;
@@ -35,6 +36,8 @@ export type DatiNuoveScorte = {
   nome: string;
   annata: number;
   regione: string;
+  /** WI-EXECUTION-11: codice ISO del Paese; senza, la regione deriva il paese solo se il suo nome è unico. */
+  paese?: string;
   tipo: string;
   formato: string;
   quantita: number;
@@ -143,6 +146,7 @@ export function creaScortePartnerService(client: SupabaseClient | null) {
         p_formato: dati.formato,
         p_quantita: dati.quantita,
         p_idempotency_key: dati.idempotencyKey,
+        ...(dati.paese ? { p_paese: dati.paese } : {}),
         // WI-016: il parametro parte solo con il consenso; l'origine la accetta il server solo dalla porta Partner.
         ...(dati.proponiAlCatalogo ? { p_catalogo_consenso: "partner" } : {}),
       });
@@ -175,6 +179,7 @@ export function creaScortePartnerService(client: SupabaseClient | null) {
           ...(ESITI_CONSENSO_CATALOGO.includes(esito.catalogo as EsitoConsensoCatalogo)
             ? { catalogo: esito.catalogo as EsitoConsensoCatalogo }
             : {}),
+          ...(statoGeografiaDichiarata(esito) ? { geografia: statoGeografiaDichiarata(esito)! } : {}),
         },
       };
     },

@@ -47,6 +47,7 @@ import { BetaActionNotice } from "@/components/vinea/BetaActionNotice";
 import { BottleSelector } from "@/app/vendi/bottle-selector";
 import { CAMPO_ID, Field } from "@/app/vendi/field";
 import { CampiProvenienza } from "@/app/vendi/provenienza";
+import { ProvenienzaMancante } from "@/app/vendi/provenienza-mancante";
 import { SmartSellPricePanel } from "@/components/vinea/SmartSellPricePanel";
 import { chiaveVino } from "@/lib/price-intelligence/insights";
 import {
@@ -107,6 +108,8 @@ function WizardVendi() {
   const vinoBottiglia = bottiglia
     ? viniCantina.find((w) => chiaveCantina(w) === bottiglia.wineVintageId)
     : undefined;
+  // WI-EXECUTION-11: una bottiglia della Cantina senza Paese o Regione non si vende finché non li ha.
+  const daCantinaSenzaProvenienza = Boolean(vinoBottiglia) && (!vinoBottiglia!.regione || !vinoBottiglia!.paese);
   // Le bottiglie libere dello stesso vino e formato, quella scelta per prima.
   const unitaVendibili = bottiglia
     ? unitaVendibiliDelGruppo(bottiglieCantina, bottiglia.wineVintageId, bottiglia.bottleId).map(
@@ -196,6 +199,7 @@ function WizardVendi() {
       : null,
     onCantinaCambiata: ricaricaCantina,
     unitaVendibili,
+    provenienzaCompleta: !daCantinaSenzaProvenienza,
   });
 
   if (authLoading) {
@@ -286,6 +290,9 @@ function WizardVendi() {
 
   return (
     <div className="relative mx-auto max-w-2xl space-y-6">
+      {isVendita && daCantinaSenzaProvenienza && vinoBottiglia?.wineSlug ? (
+        <ProvenienzaMancante wineSlug={vinoBottiglia.wineSlug} onSalvata={ricaricaCantina} />
+      ) : null}
       <div>
         <h1 className="font-serif text-3xl md:text-4xl">
           {isVendita ? "Vendi la tua bottiglia" : "Aggiungi una bottiglia"}
@@ -1000,7 +1007,7 @@ function WizardVendi() {
             <Button
               className="col-span-2 bg-bordeaux hover:bg-bordeaux/90"
               onClick={pubblica}
-              disabled={inviando || riusoInCorso}
+              disabled={inviando || riusoInCorso || (isVendita && daCantinaSenzaProvenienza)}
             >
               {inviando && <Loader2 className="h-4 w-4 animate-spin" />}
               {isVendita

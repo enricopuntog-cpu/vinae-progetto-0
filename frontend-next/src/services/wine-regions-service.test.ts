@@ -293,7 +293,8 @@ describe("D2 — cio che questa fondazione non tocca", () => {
 
   it("/esplora mantiene Tutte solo come pseudo-valore UI e non dal registro", () => {
     expect(ESPLORA).toContain("REGIONE_TUTTE");
-    expect(ESPLORA).toContain('risolviRegioneIniziale');
+    // WI-EXECUTION-11: la regione iniziale si risolve insieme al Paese (regioni omonime)
+    expect(ESPLORA).toContain('risolviProvenienzaIniziale');
     expect(ESPLORA).not.toContain('const regioni = [');
     // Il filtro "Tutte" è solo UI: non arriva dal server
     const esploraServer = leggi("src/app/esplora/page.tsx");

@@ -83,6 +83,11 @@ export type PublicListingRow = {
   seller_avatar_url: string;
   wine_provenienza: "staff" | "utente";
   /**
+   * WI-EXECUTION-11: codice ISO del Paese della scheda (migration 20261213110000), `null` se la scheda non lo ha.
+   * Facoltativo nel tipo: una riga letta prima della migration non lo porta, e il filtro Paese di Esplora si spegne.
+   */
+  wine_paese?: string | null;
+  /**
    * Booleano derivato dalla 20260825120000: vero solo se questo venditore ha
    * **entrambe** le certificazioni forti — identità e venditore — valide in
    * questo istante. La vista non espone, e non può esporre, che cosa le
@@ -133,6 +138,7 @@ const COLONNE = [
   "seller_citta",
   "seller_avatar_url",
   "wine_provenienza",
+  "wine_paese",
   "seller_verificato",
   "confezione_originale_tipo",
   "confezione_originale_foto",
@@ -229,6 +235,7 @@ export function rigaAWine(riga: PublicListingRow): Wine {
     nome: riga.nome,
     annata: riga.annata,
     regione: riga.regione ?? "",
+    ...(riga.wine_paese ? { paese: riga.wine_paese } : {}),
     denominazione: riga.denominazione,
     tipo: riga.tipo as Wine["tipo"],
     formato: riga.formato,

@@ -25,6 +25,9 @@ import {
 } from "@/lib/cantina/gruppo";
 import { creaScortePartnerService } from "@/services/partner-scorte-service";
 import { creaWineRegionsService } from "@/services/wine-regions-service";
+import { SelettorePaese } from "@/app/vendi/provenienza";
+import { regioniDelPaese, type Geografia } from "@/lib/geografia/geografia";
+import { messaggioGeografiaDichiarata } from "@/lib/geografia/dichiarata";
 
 const TIPI = ["Rosso", "Bianco", "Bollicine", "Rosato", "Dolce"];
 
@@ -40,12 +43,15 @@ export function AggiungiScortePartner() {
     produttore: "",
     nome: "",
     annata: "",
+    paese: "IT", // il Partner è in genere italiano: stesso punto di partenza di prima, il Paese si cambia con un tocco
     regione: "",
     tipo: "Rosso",
     formato: FORMATO_STANDARD as string,
     quantita: "6",
   });
-  const [regioni, setRegioni] = useState<string[]>([]);
+  // WI-EXECUTION-11: la stessa tassonomia della Cantina (Paese -> Regione); la regione resta obbligatoria per il Partner.
+  const [geo, setGeo] = useState<Geografia | null>(null);
+  const regioni = regioniDelPaese(geo ?? { paesi: [], regioni: [] }, campi.paese);
   const [inCorso, setInCorso] = useState(false);
   // WI-016: con le proposte spente il comando non compare; il consenso non è mai preselezionato.
   const [proposteAttive, setProposteAttive] = useState(false);
@@ -56,9 +62,9 @@ export function AggiungiScortePartner() {
   useEffect(() => {
     let attivo = true;
     void creaWineRegionsService(getSupabaseClient())
-      .elenco()
+      .geografia()
       .then((esito) => {
-        if (attivo && esito.ok) setRegioni(esito.data);
+        if (attivo && esito.ok) setGeo(esito.data);
       });
     void proposteDisponibili(getSupabaseClient()).then((disponibili) => {
       if (attivo) setProposteAttive(disponibili);
@@ -79,8 +85,12 @@ export function AggiungiScortePartner() {
       toast.error("Indica un'annata fra 1800 e 2100.");
       return;
     }
-    if (!regioni.includes(campi.regione)) {
-      toast.error("Scegli una Regione dall'elenco.");
+    if (!campi.paese) {
+      toast.error("Scegli il Paese di provenienza.");
+      return;
+    }
+    if (!regioni.some((r) => r.nome === campi.regione)) {
+      toast.error("Scegli una Regione dall'elenco del Paese.");
       return;
     }
     if (!formatoValido(campi.formato) || quantita === null) {
@@ -95,6 +105,7 @@ export function AggiungiScortePartner() {
         nome: campi.nome.trim(),
         annata,
         regione: campi.regione,
+        paese: campi.paese,
         tipo: campi.tipo,
         formato: campi.formato,
         quantita,
@@ -111,6 +122,8 @@ export function AggiungiScortePartner() {
         ripetuta: esito.data.replay,
       });
       if (avvisoCatalogo) toast.info(avvisoCatalogo);
+      const avvisoGeografia = messaggioGeografiaDichiarata(esito.data.geografia, { partner: true });
+      if (avvisoGeografia) toast.info(avvisoGeografia);
       // il consenso vale per UNA richiesta
       setConsensoCatalogo(false);
       toast.success(`${esito.data.quantita} unità aggiunte alle scorte`);
@@ -150,19 +163,43 @@ export function AggiungiScortePartner() {
         />
       </div>
       <div className="space-y-1">
+        <Label htmlFor="scorte-paese">Paese</Label>
+        <SelettorePaese
+          id="scorte-paese"
+          geo={geo}
+          valore={campi.paese}
+          onScegli={(iso) => setCampi((c) => ({ ...c, paese: iso, regione: "" }))}
+          segnaposto={geo ? "Scegli il Paese" : "Caricamento…"}
+          ammettiNonIdentificato={false}
+        />
+      </div>
+      <div className="space-y-1">
         <Label>Regione</Label>
-        <Select value={campi.regione || undefined} onValueChange={set("regione")} disabled={regioni.length === 0}>
+        <Select
+          key={campi.paese || "nessuno"}
+          value={campi.regione || undefined}
+          onValueChange={set("regione")}
+          disabled={regioni.length === 0}
+        >
           <SelectTrigger aria-label="Regione">
-            <SelectValue placeholder="Scegli la regione" />
+            <SelectValue
+              placeholder={!campi.paese ? "Scegli prima il Paese" : regioni.length === 0 ? "Nessuna regione in elenco" : "Scegli la regione"}
+            />
           </SelectTrigger>
           <SelectContent>
             {regioni.map((r) => (
-              <SelectItem key={r} value={r}>
-                {r}
+              <SelectItem key={r.nome} value={r.nome}>
+                {r.nome}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
+        {campi.paese && regioni.length === 0 && geo ? (
+          <p className="text-[11px] text-muted-foreground">
+            Per questo Paese non c&apos;è ancora un elenco di regioni: per ora il Partner può mettere in catalogo solo
+            prodotti di Paesi con regioni in elenco.
+          </p>
+        ) : null}
       </div>
       <div className="space-y-1">
         <Label>Tipologia</Label>

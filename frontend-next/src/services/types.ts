@@ -1137,7 +1137,16 @@ export type EsitoLotto = {
   replay: boolean;
   /** WI-016: esito del consenso al catalogo, presente solo alla creazione con consenso. */
   catalogo?: EsitoConsensoCatalogo;
+  /**
+   * WI-EXECUTION-11: la provenienza che l'utente ha dichiarato non coincide con la scheda condivisa. Presente solo alla
+   * creazione e solo in questi due casi; la scheda non è stata modificata.
+   */
+  geografia?: StatoGeografiaDichiarata;
 };
+
+/** `dichiarata`: la scheda condivisa è incompleta; `in_conflitto`: riporta un altro territorio. Mai una modifica alla scheda. */
+export const STATI_GEOGRAFIA_DICHIARATA = ["dichiarata", "in_conflitto"] as const;
+export type StatoGeografiaDichiarata = (typeof STATI_GEOGRAFIA_DICHIARATA)[number];
 
 /** WI-016: elenco chiuso degli esiti che la porta della Cantina può restituire per il consenso. */
 export const ESITI_CONSENSO_CATALOGO = ["ricevuta", "in_sospeso", "non_attiva", "non_valida", "limite", "non_registrata"] as const;

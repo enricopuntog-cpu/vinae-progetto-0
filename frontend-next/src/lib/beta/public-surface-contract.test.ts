@@ -53,7 +53,8 @@ describe("superfici pubbliche della beta", () => {
     // Il valore grezzo della query attraversa server e client per la
     // validazione canonica. Non viene più pre-impostato a "Tutte" sul server.
     expect(pagina).toInclude("initialRegion={regione}");
-    expect(catalogo).toInclude("risolviRegioneIniziale");
+    expect(pagina).toInclude("initialPaese={paese}");
+    expect(catalogo).toInclude("risolviProvenienzaIniziale");
   });
 
   // Fase 12a. Questo blocco sostituisce "rende irraggiungibile la community

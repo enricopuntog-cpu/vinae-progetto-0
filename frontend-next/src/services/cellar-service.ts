@@ -49,6 +49,7 @@ import type {
   Result,
 } from "@/services/types";
 import { ESITI_CONSENSO_CATALOGO, type EsitoConsensoCatalogo } from "./types";
+import { statoGeografiaDichiarata } from "@/lib/geografia/dichiarata";
 
 const IMMAGINE_ASSENTE = "/images/vinea-bottle-1.jpg";
 export const BUCKET_CANTINA = "cantina";
@@ -840,6 +841,7 @@ export function createCellarService(client: SupabaseClient | null): CellarServic
           ...(ESITI_CONSENSO_CATALOGO.includes(esito.catalogo as EsitoConsensoCatalogo)
             ? { catalogo: esito.catalogo as EsitoConsensoCatalogo }
             : {}),
+          ...(statoGeografiaDichiarata(esito) ? { geografia: statoGeografiaDichiarata(esito)! } : {}),
         },
       };
     },

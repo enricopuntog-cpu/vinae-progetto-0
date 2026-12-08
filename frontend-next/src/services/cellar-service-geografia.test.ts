@@ -121,3 +121,23 @@ describe("Cantina con regione non indicata", () => {
     expect(dati.vini[0]!.paese).toBe("FR");
   });
 });
+
+describe("esito geografico della creazione a lotti (WI-EXECUTION-11)", () => {
+  const BASE = { lottoId: "l1", wineId: "w1", formato: "0,75 L", quantita: 1, bottleUnitIds: ["a"], replay: false };
+  const con = (data: unknown) =>
+    createCellarService({ rpc: async () => ({ data, error: null }) } as unknown as SupabaseClient);
+
+  it("riporta lo stato quando la scheda condivisa non coincide con la provenienza dichiarata", async () => {
+    const e = await con({ ...BASE, geografia: { stato: "dichiarata" } }).aggiungiBottiglie(DATI);
+    expect(e.ok && e.data.geografia).toBe("dichiarata");
+    const f = await con({ ...BASE, geografia: { stato: "in_conflitto" } }).aggiungiBottiglie(DATI);
+    expect(f.ok && f.data.geografia).toBe("in_conflitto");
+  });
+
+  it("non inventa lo stato e ignora valori inattesi", async () => {
+    const e = await con(BASE).aggiungiBottiglie(DATI);
+    expect(e.ok && "geografia" in e.data).toBe(false);
+    const f = await con({ ...BASE, geografia: { stato: "coincide" } }).aggiungiBottiglie(DATI);
+    expect(f.ok && "geografia" in f.data).toBe(false);
+  });
+});

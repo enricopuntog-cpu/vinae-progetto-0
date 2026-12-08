@@ -105,6 +105,7 @@ export function CampiProvenienza({
     <>
       <Field label="Paese di provenienza" htmlFor={CAMPO_ID.paese} className="md:col-start-2 md:row-start-2">
         <SelettorePaese
+          id={CAMPO_ID.paese}
           geo={geo}
           valore={valoreSelectPaese(selezione)}
           onScegli={onPaese}
@@ -201,17 +202,23 @@ const ID_ELENCO_PAESI = "vendi-paese-elenco";
 const TRIGGER =
   "flex h-9 w-full items-center justify-between whitespace-nowrap rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm ring-offset-background cursor-pointer focus:outline-none focus:ring-1 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1";
 
-function SelettorePaese({
+/** Esportato: il flusso Partner usa lo stesso selettore (WI-EXECUTION-11), con `ammettiNonIdentificato={false}`. */
+export function SelettorePaese({
   geo,
   valore,
   onScegli,
   segnaposto,
+  id = CAMPO_ID.paese,
+  ammettiNonIdentificato = true,
 }: {
   /** `null` finche l'elenco non e stato letto: il campo c'e, ma non si apre. */
   geo: Geografia | null;
   valore: string;
   onScegli: (valore: string) => void;
   segnaposto: string;
+  id?: string;
+  /** Il Partner non può non conoscere il Paese del prodotto che mette in catalogo. */
+  ammettiNonIdentificato?: boolean;
 }) {
   const [aperto, setAperto] = useState(false);
   const etichetta =
@@ -229,7 +236,7 @@ function SelettorePaese({
       <PopoverTrigger asChild>
         <button
           type="button"
-          id={CAMPO_ID.paese}
+          id={id}
           role="combobox"
           aria-expanded={aperto}
           aria-controls={aperto ? ID_ELENCO_PAESI : undefined}
@@ -262,18 +269,20 @@ function SelettorePaese({
                 </CommandItem>
               ))}
             </CommandGroup>
-            <CommandGroup>
-              <CommandItem
-                forceMount
-                value="paese non identificato non so non lo so"
-                onSelect={() => scegli(PAESE_NON_IDENTIFICATO)}
-              >
-                <Check
-                  className={cn("mr-2 h-4 w-4", valore === PAESE_NON_IDENTIFICATO ? "opacity-100" : "opacity-0")}
-                />
-                Paese non identificato
-              </CommandItem>
-            </CommandGroup>
+            {ammettiNonIdentificato ? (
+              <CommandGroup>
+                <CommandItem
+                  forceMount
+                  value="paese non identificato non so non lo so"
+                  onSelect={() => scegli(PAESE_NON_IDENTIFICATO)}
+                >
+                  <Check
+                    className={cn("mr-2 h-4 w-4", valore === PAESE_NON_IDENTIFICATO ? "opacity-100" : "opacity-0")}
+                  />
+                  Paese non identificato
+                </CommandItem>
+              </CommandGroup>
+            ) : null}
           </CommandList>
         </Command>
       </PopoverContent>
