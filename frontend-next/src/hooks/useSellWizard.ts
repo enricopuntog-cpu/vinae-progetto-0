@@ -35,6 +35,7 @@ import {
   type SelezioneProvenienza,
 } from "@/lib/geografia/selezione";
 import { creaMotoreRicerca } from "@/lib/vendi/ricerca-vini/rpc";
+import { cercaPerCaratteristiche, type CercaPerCaratteristiche } from "@/lib/vendi/ricerca-vini/caratteristiche";
 import { campiWizardDaConferma } from "@/lib/vendi/foto-etichetta/applica";
 import type { CampiConfermati } from "@/hooks/useFotoEtichetta";
 import type { CandidatoVino } from "@/lib/vendi/foto-etichetta/candidati";
@@ -560,6 +561,13 @@ export function useSellWizard({
       );
     },
     [geo, geoPerSuggerimenti],
+  );
+
+  // WI-EXECUTION-14 / C — ricerca per caratteristiche: la RPC è concessa solo agli utenti con sessione. Il risultato entra nel wizard
+  // con `applicaRicercaManuale` (stessa scelta PERSONALE della ricerca per nome).
+  const cercaCaratteristiche = useMemo<CercaPerCaratteristiche | null>(
+    () => (supabase && autenticato ? (interpretazione, segnale) => cercaPerCaratteristiche(supabase, interpretazione, segnale) : null),
+    [supabase, autenticato],
   );
 
   // WI-EXECUTION-12 / F — codice a barre: la porta è il catalogo canonico (RPC `vini_per_codice`), solo per l'utente
@@ -1229,6 +1237,7 @@ export function useSellWizard({
     sorgenteEtichetta,
     applicaEtichetta,
     applicaRicercaManuale,
+    cercaCaratteristiche,
     portaCodici,
     applicaCodiceBarre,
     schedaScelta: schedaValida,
