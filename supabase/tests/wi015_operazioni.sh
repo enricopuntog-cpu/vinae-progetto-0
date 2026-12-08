@@ -103,7 +103,12 @@ sql "update brain.agents set enabled = true" >/dev/null
 # ------------------------------------------------------------------------------------------ Catalog Manager
 sql "select * from catalog.contribution_register('annuncio', '{\"produttore\":\"Wi015 E2E\",\"nome\":\"Primo\",\"annata\":2019}'::jsonb, null, null, 'annuncio:e2e-1')" >/dev/null
 sql "select * from catalog.contribution_register('annuncio', '{\"produttore\":\"Wi015 E2E\",\"nome\":\"Secondo\"}'::jsonb, null, null, 'annuncio:e2e-2')" >/dev/null
-sql "select brain.enqueue_catalog_work(100, 'e2e') + brain.enqueue_quality_scan('e2e')" >/dev/null
+sql "select brain.enqueue_catalog_work(100, 'e2e')" >/dev/null
+# WI-EXECUTION-11 B: senza rilievi il ciclo non accoda piu una scansione inutile.
+verifica "ciclo di qualita senza rilievi: nessuna scansione accodata" \
+  "$(sql "select brain.enqueue_quality_scan('e2e') || ' ' || count(*) from brain.tasks where task_type = 'qualita.scansione'")" "0 0"
+# Una scansione resta in coda quando era stata accodata mentre un rilievo esisteva: la si crea per la prova del processo vero.
+sql "select brain.enqueue_task('qualita.scansione', 'Scansione di qualita e2e', 3, '{\"nuove\":1,\"aggravate\":0}'::jsonb, 'qualita:e2e:prova', true, null)" >/dev/null
 r="$(worker vinea_e2e_cm 5)"
 verifica "Catalog Manager (processo vero): lavora le sole sue due proposte" \
   "$(campo "$r" esito) $(campo "$r" giri.length) $(campo "$r" giri.0.esito) $(campo "$r" giri.1.esito)" "completato 2 in_approvazione in_approvazione"
