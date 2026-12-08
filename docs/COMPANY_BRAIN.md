@@ -192,7 +192,7 @@ tutti **spenti**:
 | `attivita_ferme` | 60 min | task senza agente da 24 h, approvazioni da 7 giorni, task falliti |
 | `lavoro_catalogo` | 60 min | proposte aperte in coda (una volta per proposta) e chiusura dei task superati |
 | `proposte_dagli_annunci` | 6 h | acquisizione dagli annunci, **solo** se accesa anche in `catalog.intake_settings` |
-| `qualita_catalogo` | 24 h | una scansione di qualità al giorno, mai due aperte |
+| `qualita_catalogo` | 24 h | un ciclo di qualità al giorno (anomalie `qualita_<codice>`: nuova, persistente, aggravata, in revisione, ignorata, risolta); un task di analisi solo per un rilievo nuovo o peggiorato, che sostituisce quello in attesa (WI-EXECUTION-11 B) |
 
 Protezioni: un solo giro alla volta (lock consultivo), al massimo 4 lavori per giro, nessun arretrato dopo
 un'interruzione, `lock_timeout` 5 s, arretramento esponenziale dopo un guasto e **sospensione** con anomalia

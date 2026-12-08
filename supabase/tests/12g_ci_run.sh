@@ -459,6 +459,8 @@ run_grid "wi019 operazioni autonome" wi019_operazioni.sql 3
 # WI-020 (wi020): collegamenti della Wine Intelligence — dati approvati fino a scheda, vino collegato e Sommelier,
 # provenienza, chiusura dei task decisi, foto di autenticita consensata ed evidenze, invarianti Sentinel.
 run_grid "wi020 collegamenti Wine Intelligence" wi020_intelligence.sql 3
+# WI-EXECUTION-11 B (wi011b): ciclo di qualita separato dalla decisione sul task (anomalie nuove/persistenti/aggravate/risolte, scan non bloccato, guasto dichiarato).
+run_grid "wi011b ciclo di qualita dei dati" wi011b_ciclo_qualita.sql 3
 # WI-008 (wi008d): ricerca canonica con PostgREST e Auth veri (429 al minuto, raffica parallela, serializzazione per
 # identita, isolamento, porta di sola lettura del Sommelier, fonte revocata, ripristino dopo la finestra: attende il
 # minuto successivo). Fixture committate sul catalogo VUOTO e rimosse in trap, interruttore di nuovo spento.
