@@ -144,7 +144,18 @@ avvia_b() { # sql
   done
   echo "$attesa"
 }
-fine() { wait "$pa" 2>/dev/null || true; pa=''; wait "$pb" 2>/dev/null || true; pb=''; }
+# B parte in una sostituzione di comando (`$(avvia_b ...)`): il suo PID non arriva a questa shell e `wait` non lo aspetta.
+# Senza questa attesa la lettura di b.out corre contro la fine di B (rosso a intermittenza nel gate, verde sul banco locale).
+# Si aspetta quindi che la sessione di B sparisca da pg_stat_activity.
+fine() {
+  wait "$pa" 2>/dev/null || true; pa=''
+  local _
+  for _ in $(seq 1 300); do
+    [ "$(sql "select count(*) from pg_stat_activity where application_name = 'wi012e-$R-b'")" = 0 ] && break
+    sleep 0.1
+  done
+  pb=''
+}
 
 # ---- 1. due record della STESSA fonte, stesso vino ----------------------------------------------------------------------------
 mkfonte S1 R-1 R-2
