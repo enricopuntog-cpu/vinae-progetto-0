@@ -33,6 +33,7 @@ import { NotaPersonaleDialog } from "@/components/vinea/NotaPersonaleDialog";
 import { SelezioneCatalogoVino } from "@/components/vinea/SelezioneCatalogoVino";
 import { useSelezioniCatalogo } from "@/hooks/useSelezioniCatalogo";
 import { StimaPrezzoVino, useStimaDisponibile } from "@/components/vinea/StimaPrezzoVino";
+import { ValoreCantinaVendite } from "@/components/vinea/ValoreCantinaVendite";
 import { VinoCollegato } from "@/components/vinea/VinoCollegato";
 import { BottigliaSelezionata } from "@/components/vinea/BottigliaSelezionata";
 import { PropostaCatalogoVino } from "@/components/vinea/PropostaCatalogoVino";
@@ -496,6 +497,9 @@ function Cantina({ conSessione }: { conSessione: boolean }) {
         errore={analiticaErrore}
         inCorso={analiticaLoading}
       />
+
+      {/* WI-EXECUTION-15 E: la stima dalle vendite concluse, in un blocco a parte e spento per difetto. */}
+      <ValoreCantinaVendite analitica={analitica} />
 
       {/* Subito sotto la contabilità, perché parla dello stesso numero: qui si
           decide se quel valore lo vede anche chi passa dal profilo. Blocco a

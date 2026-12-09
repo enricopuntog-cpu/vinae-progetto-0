@@ -30,6 +30,7 @@ const analitica = (patch: Partial<AnaliticaPortafoglio> = {}): AnaliticaPortafog
   performancePercentuale: null,
   coperturaPerformance: "non_disponibile",
   confrontabile: { posizioni: 0, valoreCents: 0, costoCents: 0, differenzaCents: null, percentuale: null },
+  voci: [],
   posizioniSenzaRiferimento: 0,
   ultimoRiferimentoAt: null,
   serieValore: [],

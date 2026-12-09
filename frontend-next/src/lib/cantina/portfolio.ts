@@ -96,6 +96,19 @@ export type ConfrontoPortafoglio = {
   percentuale: number | null;
 };
 
+/**
+ * Le posizioni CORRENTI raggruppate per vino e formato: l'unica cosa che serve per chiedere una valutazione per bottiglia in
+ * lotti (una richiesta per al più 25 vini distinti, mai una per bottiglia). Il costo resta qui, nella Cantina del proprietario.
+ */
+export type VoceCantina = {
+  wineSlug: string;
+  formato: string;
+  bottiglie: number;
+  /** Bottiglie del gruppo con un esborso noto, e la somma di quegli esborsi. */
+  bottiglieConCosto: number;
+  costoNotoCents: number;
+};
+
 export type AnaliticaPortafoglio = {
   generatoAt: string;
   /** Somma dei riferimenti D3-A delle sole posizioni correnti che ne hanno uno. */
@@ -116,6 +129,8 @@ export type AnaliticaPortafoglio = {
   coperturaPerformance: CoperturaPortafoglio;
   /** Differenza valore − costo sulla SOLA parte confrontabile (stesse posizioni per valore e costo). */
   confrontabile: ConfrontoPortafoglio;
+  /** Posizioni correnti per vino e formato (per la valutazione in lotti). */
+  voci: VoceCantina[];
   /** Posizioni correnti che non hanno un riferimento: non valgono zero, non sono valutabili. */
   posizioniSenzaRiferimento: number;
   /** Data del riferimento più recente fra le posizioni valutate; `null` se nessuna lo è. */
@@ -218,6 +233,18 @@ export function calcolaAnaliticaPortafoglio(
         ? null
         : ((valoreConfrontabile - costoConfrontabile) / costoConfrontabile) * 100,
   };
+  const perVoce = new Map<string, VoceCantina>();
+  for (const p of correnti) {
+    const chiave = `${p.wineSlug}|${p.formato}`;
+    const v = perVoce.get(chiave) ?? { wineSlug: p.wineSlug, formato: p.formato, bottiglie: 0, bottiglieConCosto: 0, costoNotoCents: 0 };
+    v.bottiglie += 1;
+    const costo = esborsoNoto(p);
+    if (costo !== null) {
+      v.bottiglieConCosto += 1;
+      v.costoNotoCents += costo;
+    }
+    perVoce.set(chiave, v);
+  }
   const ultimoRiferimentoAt =
     conRiferimento
       .map((p) => p.riferimentoAt)
@@ -239,6 +266,7 @@ export function calcolaAnaliticaPortafoglio(
     performancePercentuale,
     coperturaPerformance,
     confrontabile,
+    voci: [...perVoce.values()],
     posizioniSenzaRiferimento: correnti.length - conRiferimento.length,
     ultimoRiferimentoAt,
     serieValore: serieDelValore(posizioni, storico),
