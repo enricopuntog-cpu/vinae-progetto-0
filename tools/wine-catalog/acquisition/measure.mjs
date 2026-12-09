@@ -4,34 +4,50 @@
 // annate, formati, SKU, codici a barre, osservazioni economiche e attributi sono conteggi separati. Ogni percentuale dichiara
 // il suo denominatore. Il confronto con LWIN è OFFLINE (file locale autorizzato): non è un abbinamento al catalogo canonico.
 import { foldKey } from './contract.mjs';
-import { producerRelation, countryKey } from './lwin-index.mjs';
+import { producerRelation, wineNameRelation, countryRelation, lwinDecision, countryKey } from './lwin-index.mjs';
 
 const pct = (n, d) => (d === 0 ? null : Math.round((n / d) * 1000) / 10);
 const bump = (o, k, by = 1) => { const key = k in Object.prototype ? `~${k}` : k; o[key] = (o[key] ?? 0) + by; };
 
-/** Esito d'abbinamento di un'identità ELID verso LWIN, nell'ordine di evidenza del mandato (senza catalogo canonico). */
+/**
+ * Esito d'abbinamento di un'identità ELID verso LWIN, nell'ordine di evidenza del mandato (senza catalogo canonico). WI-EXECUTION-17:
+ * stessa semantica di `catalog.source_record_match`. Un LWIN dichiarato si CONFERMA solo con produttore, nome del vino e paese coerenti;
+ * senza LWIN l'identità si cerca fra i record LWIN vivi (produttore same|variant + nome uguale + paese non contraddittorio).
+ */
 export function classifyElidAgainstLwin(rec, idx) {
-  const country = countryKey(rec.geography.country);
   const aliases = rec.wine.lwin_aliases ?? [];
   const single = rec.wine.lwin7;
+  const country = rec.geography.country;
+  if (!rec.producer.name || (!rec.wine.name && !single)) return { cls: 'insufficient_data' };
   if (single) {
     const l = idx.byLwin.get(single);
     if (!l) return { cls: 'lwin_unknown_in_snapshot', lwin: single };
     if (l.status === 'Deleted') return { cls: 'lwin_deleted', lwin: single };
     if (l.status === 'Combined') return { cls: 'lwin_combined', lwin: single, into: l.reference };
-    const rel = countryKey(l.country) === country ? producerRelation(rec.producer.name, l.producer) : 'different';
-    if (rel === 'same') return { cls: 'lwin_confirmed', lwin: single, match: l };
-    return rel === 'variant' ? { cls: 'lwin_probable_producer_variant', lwin: single, match: l } : { cls: 'lwin_conflict', lwin: single, match: l };
+    const producer = producerRelation(rec.producer.name, l.producer);
+    const name = wineNameRelation(rec.wine.name, l.wine);
+    const ctry = countryRelation(country, l.country);
+    const decision = lwinDecision(producer, name, ctry);
+    const detail = { lwin: single, match: l, producer_relation: producer, name_relation: name, country_relation: ctry };
+    if (decision === 'lwin_confirmed') return { cls: 'lwin_confirmed', ...detail };
+    return decision === 'lwin_probable_variant' ? { cls: 'lwin_probable_variant', ...detail } : { cls: 'lwin_conflict', ...detail };
   }
+  if (!rec.wine.name) return { cls: 'insufficient_data' };
   if (aliases.length > 1) {
     const live = aliases.filter((a) => idx.byLwin.get(a)?.status === 'Live');
     return { cls: 'lwin_multiple_aliases', aliases, live };
   }
-  if (!rec.producer.name || !rec.wine.name) return { cls: 'insufficient_data' };
-  const key = `${country}|${foldKey(rec.producer.name)}|${foldKey(rec.wine.name)}`;
-  const hits = idx.byIdentity.get(key);
-  if (hits?.length) return { cls: 'possible_match_by_identity', lwins: hits.slice(0, 5) };
-  const prod = idx.byProducer.get(country)?.get(foldKey(rec.producer.name));
+  const candidates = idx.byWine?.get(foldKey(rec.wine.name)) ?? [];
+  const hits = [];
+  let best = 'variant';
+  for (const c of candidates) {
+    const rel = producerRelation(rec.producer.name, c.producer);
+    if (rel === 'different' || countryRelation(country, c.country) === 'different') continue;
+    hits.push(c.lwin);
+    if (rel === 'same') best = 'same';
+  }
+  if (hits.length) return { cls: 'lwin_identity_match', lwins: hits.slice(0, 20), matches_total: hits.length, producer_relation: best };
+  const prod = idx.byProducer.get(countryKey(country))?.get(foldKey(rec.producer.name));
   return { cls: prod ? 'new_wine_known_producer' : 'new_identity_candidate', producer_lwins: prod ? prod.size : 0 };
 }
 

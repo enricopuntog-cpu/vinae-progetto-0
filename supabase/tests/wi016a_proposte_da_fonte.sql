@@ -60,7 +60,7 @@ begin
   v_run := (catalog.begin_import_run('LIVEX-LWIN7', repeat('e', 64), 'sint-lwin.xlsx', 4, 'wi016a') ->> 'run_id')::uuid;
   perform catalog.stage_source_records(v_run, jsonb_build_array(
     jsonb_build_object('external_id', '1000001', 'status', 'Live', 'scope', 'wine', 'country', 'Italy', 'region', 'Veneto',
-      'payload', jsonb_build_object('producer_name', 'Bertani', 'wine', null), 'raw', '{}'::jsonb, 'content_hash', pg_temp.h('l1')),
+      'payload', jsonb_build_object('producer_name', 'Bertani', 'wine', 'Amarone Uno'), 'raw', '{}'::jsonb, 'content_hash', pg_temp.h('l1')),
     jsonb_build_object('external_id', '1000002', 'status', 'Live', 'scope', 'wine', 'country', 'Italy', 'region', 'Toscana',
       'payload', jsonb_build_object('producer_name', 'Antinori', 'wine', null), 'raw', '{}'::jsonb, 'content_hash', pg_temp.h('l2')),
     jsonb_build_object('external_id', '1234567', 'status', 'Live', 'scope', 'wine', 'country', 'Italy', 'region', 'Toscana',
@@ -125,7 +125,7 @@ begin
     v_run := (catalog.begin_import_run('SINT-ID', repeat('a', 64), 'sint-id-1.snapshot', 16, 'wi016a') ->> 'run_id')::uuid;
     perform catalog.stage_source_records(v_run, jsonb_build_array(
       pg_temp.srow('wine_identity', 'E01', pg_temp.pl('wine_identity', 'E01', 'Bertani', 'Amarone Uno', '1000001')),
-      pg_temp.srow('wine_identity', 'E02', pg_temp.pl('wine_identity', 'E02', 'Cantine Bertani', 'Amarone Due', '1000001')),
+      pg_temp.srow('wine_identity', 'E02', pg_temp.pl('wine_identity', 'E02', 'Cantine Bertani', 'Amarone Uno', '1000001')),
       pg_temp.srow('wine_identity', 'E03', pg_temp.pl('wine_identity', 'E03', 'Frescobaldi', 'Tre', '1000002')),
       pg_temp.srow('wine_identity', 'E04', pg_temp.pl('wine_identity', 'E04', 'Sconosciuto Lwin', 'Quattro', '9999999')),
       pg_temp.srow('wine_identity', 'E05', pg_temp.pl('wine_identity', 'E05', 'Nuovo Produttore', 'Vino Nuovo')),
@@ -134,11 +134,11 @@ begin
       pg_temp.srow('wine_identity', 'E08', pg_temp.pl('wine_identity', 'E08', 'Doppio Alias', 'Otto', null, array['2000001', '2000002'])),
       pg_temp.srow('wine_identity', 'E09', pg_temp.pl('wine_identity', 'E09', null, 'Senza Produttore')),
       pg_temp.srow('wine_identity', 'E10', pg_temp.pl('wine_identity', 'E10', 'Produttore Ostile', '<script>alert(1)</script>')),
-      pg_temp.srow('wine_identity', 'E11', pg_temp.pl('wine_identity', 'E11', 'Produttore Canonico', 'Vino Canonico Lwin', '1234567')),
+      pg_temp.srow('wine_identity', 'E11', pg_temp.pl('wine_identity', 'E11', 'Produttore Canonico', 'Vino Canonico', '1234567')),
       pg_temp.srow('wine_identity', 'E12', pg_temp.pl('wine_identity', 'E12', 'Nome Del Tutto Diverso', 'Vino Canonico Lwin Due', '1234567')),
       pg_temp.srow('commercial_product', 'P01', pg_temp.pl('commercial_product', 'P01', null, null, null, '{}',
         '[{"raw":"4006381333931","key14":"04006381333931","valid":true,"zero_padded":false,"scope":"commercial_product"}]'::jsonb)),
-      pg_temp.srow('wine_identity', 'E13', pg_temp.pl('wine_identity', 'E13', 'Bertani', 'Bertani Confermato', '1000001')),
+      pg_temp.srow('wine_identity', 'E13', pg_temp.pl('wine_identity', 'E13', 'Bertani', 'Amarone Uno', '1000001')),
       pg_temp.srow('wine_identity', 'E14', pg_temp.pl('wine_identity', 'E14', 'Cantine Bertani', null, '1000001')),
       pg_temp.srow('wine_identity', 'E15', pg_temp.pl('wine_identity', 'E15', 'Bertani', null, '1000001'))));
     perform catalog.finish_import_run(v_run, 16, '{"test":true,"data_rows":16}');
@@ -173,7 +173,9 @@ begin
     'E15', catalog.source_record_match('SINT-ID', 'E15'));
   perform pg_temp.rec(6, 'LWIN dichiarato con lo stesso produttore (nella fonte LWIN) → confermato',
     r -> 'E01' ->> 'decision' = 'lwin_confirmed' and r -> 'E01' ->> 'basis' = 'lwin_source' and r -> 'E13' ->> 'decision' = 'lwin_confirmed'
-    and r -> 'E15' ->> 'decision' = 'lwin_confirmed', r ->> 'E01');
+    and r -> 'E01' ->> 'name_relation' = 'same' and r -> 'E01' ->> 'country_relation' = 'same'
+    -- WI-EXECUTION-17: produttore coerente ma NOME non verificabile (il record non lo dichiara) non è più una conferma
+    and r -> 'E15' ->> 'decision' = 'lwin_probable_variant' and r -> 'E15' ->> 'name_relation' = 'unknown', r ->> 'E01');
   perform pg_temp.rec(7, 'stesso LWIN con produttore che differisce solo per parole d''impresa → variante, mai conferma automatica',
     r -> 'E02' ->> 'decision' = 'lwin_probable_variant' and r -> 'E02' ->> 'producer_relation' = 'variant'
     and r -> 'E14' ->> 'decision' = 'lwin_probable_variant', r ->> 'E02');
@@ -209,7 +211,7 @@ begin
   insert into ctx values ('gen1', v_g::text);
   perform pg_temp.rec(14, 'prima corsa: 8 proposte (variante, due conflitti, sconosciuto, candidata, doppione, omonimo, alias); 1 testo ostile fermato dal cancello comune',
     (v_g ->> 'proposals_created')::int = 8 and (v_g ->> 'rejected_by_gate')::int = 1 and (v_g ->> 'proposals_existing')::int = 0
-    and (v_g ->> 'considered')::int = 16 and (v_g ->> 'skipped_without_wine_name')::int = 1 and v_g -> 'next_after' = 'null'::jsonb, v_g::text);
+    and (v_g ->> 'considered')::int = 16 and (v_g ->> 'skipped_without_wine_name')::int = 2 and v_g -> 'next_after' = 'null'::jsonb, v_g::text);
   perform pg_temp.rec(15, 'le proposte sono origine «partner», aperte, con il riferimento al record di fonte; nessun vino creato né collegato',
     (select count(*) from catalog.contributions c join catalog.contribution_submissions s on s.contribution_id = c.id
       where s.origin = 'partner' and s.source_ref like 'src:SINT-ID:%' and c.status = 'aperta' and s.user_id is null) = 8
@@ -367,7 +369,7 @@ begin
   v_b := catalog.source_record_match('SINT-X', 'X02');
   v_c := catalog.source_record_match('SINT-X', 'X03');
   perform pg_temp.rec(29, 'stesso produttore ma paese diverso dal record LWIN: conflitto, non conferma',
-    v_a ->> 'decision' = 'lwin_conflict' and v_a ->> 'producer_relation' = 'different', v_a::text);
+    v_a ->> 'decision' = 'lwin_conflict' and v_a ->> 'producer_relation' = 'same' and v_a ->> 'country_relation' = 'different', v_a::text);
   perform pg_temp.rec(30, 'LWIN fuso (Combined): decisione propria, mai conferma né indizio da proporre',
     v_b ->> 'decision' = 'lwin_not_live' and v_b ->> 'lwin_status' = 'Combined', v_b::text);
   perform pg_temp.rec(31, 'codici a barre malformati nel payload non abortiscono l''anteprima: resta prova di prodotto senza codici',
