@@ -10,8 +10,8 @@ set -euo pipefail
 
 die() { echo "ERRORE: $*" >&2; exit "${2:-1}"; }
 [ -n "${E2E_DB_URL:-}" ] || die "E2E_DB_URL mancante." 2
-case "$E2E_DB_URL" in
-  *@127.0.0.1:*|*@localhost:*) ;;
+case "${E2E_DB_URL##*@}" in
+  127.0.0.1:*|localhost:*) ;;
   *) die "solo destinazioni loopback." 2 ;;
 esac
 PSQL=(psql "$E2E_DB_URL" -X -q -v ON_ERROR_STOP=1 --no-psqlrc)
@@ -19,55 +19,78 @@ sql() { "${PSQL[@]}" -At -c "$1"; }
 
 [ "$(sql "select count(*) from auth.users where email is null or email not like '%.test'")" = "0" ] \
   || die "il database contiene utenti reali." 2
-[ "$(sql "select count(*) from catalog.contributions")" = "0" ] || die "proposte gia presenti: prova rifiutata." 2
-[ "$(sql "select count(*) from catalog.wines")" = "0" ] || die "catalogo canonico non vuoto: prova rifiutata." 2
-
 ADMIN='18a00000-0000-4000-8000-0000000c0ad1'
 SRC='SINT-CONC'
 OUT="$(mktemp -d)"
-eventi_prima="$(sql 'select coalesce(max(id), 0) from catalog.canonical_events')"
-inizio="$(sql 'select clock_timestamp()')"
-conteggi_prima="$(sql "select string_agg(c.relname || '=' || (xpath('/row/n/text()', query_to_xml(format('select count(*) as n from catalog.%I', c.relname), false, true, '')))[1]::text, ',' order by c.relname) from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'catalog' and c.relkind = 'r' and c.relname not in ('canonical_events')")"
 
-pulizia() {
-  local stato=$?
-  wait 2>/dev/null || true
-  "${PSQL[@]}" >/dev/null <<SQL || stato=1
+# Pulizia circoscritta ai soli dati sintetici di questa prova (fonte ${SRC}, utente ${ADMIN}, nomi «Conc…»). Idempotente: serve sia
+# all'ingresso (residui di una corsa interrotta) sia all'uscita. Il blocco catalog gira con i trigger append-only sospesi
+# (session_replication_role = replica); l'utente di prova viene invece cancellato SENZA sospendere i trigger, perché le chiavi
+# esterne verso auth.users (profili, ruoli, sottomissioni) devono cascare. Con replica restava il profilo orfano e la corsa
+# successiva falliva nella creazione dell'utente (profiles_pkey): è la causa del difetto della prima versione.
+pulisci_fixture() { # $1 = cursore degli eventi di audit (id > cursore); vuoto = eventi della prova riconosciuti per attore
+  local filtro_eventi filtro_archi
+  if [ -n "${1:-}" ]; then filtro_eventi="id > $1"; else filtro_eventi="actor in ('wi018a-conc','wi018a-conc-1','wi018a-conc-2','${ADMIN}')"; fi
+  if [ -n "${2:-}" ]; then filtro_archi="created_at >= '$2'"; else filtro_archi="false"; fi
+  "${PSQL[@]}" >/dev/null <<SQL
 begin;
 set local session_replication_role = replica;
 do \$\$
 declare v_src uuid := (select id from catalog.sources where code = '${SRC}'); v_t record;
 begin
-  delete from catalog.canonical_events where id > ${eventi_prima};
+  delete from catalog.canonical_events where ${filtro_eventi};
   delete from catalog.source_proposal_revisions where source_record_id in (select id from catalog.source_records where source_id = v_src);
   delete from catalog.source_record_events where source_record_id in (select id from catalog.source_records where source_id = v_src);
-  delete from catalog.territory_edges where created_at >= '${inizio}';
+  delete from catalog.territory_edges where ${filtro_archi};
   delete from catalog.contribution_submissions where contribution_id in (select contribution_id from catalog.source_proposal_evidence where source_id = v_src);
   delete from catalog.contributions where id in (select contribution_id from catalog.source_proposal_evidence where source_id = v_src);
-  delete from catalog.wine_formats where vintage_id in (select id from catalog.wine_vintages where wine_id in (select id from catalog.wines where name like 'Conc%'));
-  delete from catalog.wine_vintages where wine_id in (select id from catalog.wines where name like 'Conc%');
+  delete from catalog.wine_formats where vintage_id in (select id from catalog.wine_vintages where wine_id in (select id from catalog.wines where name like 'Conc Vino %'));
+  delete from catalog.wine_vintages where wine_id in (select id from catalog.wines where name like 'Conc Vino %');
   for v_t in select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
               join pg_attribute a on a.attrelid = c.oid and a.attname = 'source_id' and not a.attisdropped
              where n.nspname = 'catalog' and c.relkind = 'r' and c.relname not in ('sources') loop
     execute format('delete from catalog.%I where source_id = %L', v_t.relname, v_src);
   end loop;
-  delete from catalog.wines where name like 'Conc%';
-  delete from catalog.producers where name like 'Conc%';
+  delete from catalog.wines where name like 'Conc Vino %';
+  delete from catalog.producers where name like 'Conc Cantina %';
   delete from catalog.source_ingest_rules where source_id = v_src;
   delete from catalog.import_runs where source_id = v_src;
   delete from catalog.sources where id = v_src;
-  delete from public.user_roles where user_id = '${ADMIN}';
-  delete from auth.users where id = '${ADMIN}';
 end \$\$;
 commit;
+begin;
+delete from public.user_roles where user_id = '${ADMIN}';
+-- il profilo cascata da auth.users; la cancellazione esplicita rimuove anche un profilo già orfano (corsa interrotta)
+delete from public.profiles where id = '${ADMIN}';
+delete from auth.users where id = '${ADMIN}';
+commit;
 SQL
+}
+conteggi() {
+  sql "select string_agg(c.relname || '=' || (xpath('/row/n/text()', query_to_xml(format('select count(*) as n from catalog.%I', c.relname), false, true, '')))[1]::text, ',' order by c.relname) from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'catalog' and c.relkind = 'r' and c.relname not in ('canonical_events')"
+}
+pulizia() {
+  local stato=$?
+  wait 2>/dev/null || true
+  pulisci_fixture "$eventi_prima" "$inizio" || stato=1
   rm -rf "$OUT"
   local dopo
-  dopo="$(sql "select string_agg(c.relname || '=' || (xpath('/row/n/text()', query_to_xml(format('select count(*) as n from catalog.%I', c.relname), false, true, '')))[1]::text, ',' order by c.relname) from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'catalog' and c.relkind = 'r' and c.relname not in ('canonical_events')")"
-  [ "$dopo" = "$conteggi_prima" ] || { echo "ERRORE: residui wi018a in catalog: prima/dopo diversi" >&2; echo "$conteggi_prima" | tr ',' '\n' > "$OUT.a" 2>/dev/null || true; diff <(echo "$conteggi_prima" | tr ',' '\n') <(echo "$dopo" | tr ',' '\n') >&2 || true; stato=1; }
-  [ "$(sql "select count(*) from auth.users where id = '${ADMIN}'")" = "0" ] || { echo "ERRORE: utente di prova residuo" >&2; stato=1; }
+  dopo="$(conteggi)"
+  [ "$dopo" = "$conteggi_prima" ] || { echo "ERRORE: residui wi018a in catalog: prima/dopo diversi" >&2; diff <(echo "$conteggi_prima" | tr ',' '\n') <(echo "$dopo" | tr ',' '\n') >&2 || true; stato=1; }
+  [ "$(sql "select (select count(*) from auth.users where id = '${ADMIN}') + (select count(*) from public.profiles where id = '${ADMIN}') + (select count(*) from public.user_roles where user_id = '${ADMIN}')")" = "0" ] \
+    || { echo "ERRORE: utente di prova (o profilo/ruolo) residuo" >&2; stato=1; }
+  [ "$(sql "select count(*) from catalog.canonical_events where id > ${eventi_prima}")" = "0" ] || { echo "ERRORE: eventi di audit residui" >&2; stato=1; }
   exit "$stato"
 }
+
+# Ingresso: elimina gli eventuali residui sintetici di una corsa interrotta (circoscritto: fonte ${SRC}, utente ${ADMIN}, nomi «Conc…»),
+# poi rifiuta se il banco contiene altro (proposte o vini che non sono nostri).
+pulisci_fixture "" ""
+[ "$(sql "select count(*) from catalog.contributions")" = "0" ] || die "proposte gia presenti: prova rifiutata." 2
+[ "$(sql "select count(*) from catalog.wines")" = "0" ] || die "catalogo canonico non vuoto: prova rifiutata." 2
+eventi_prima="$(sql 'select coalesce(max(id), 0) from catalog.canonical_events')"
+inizio="$(sql 'select clock_timestamp()')"
+conteggi_prima="$(conteggi)"
 trap pulizia EXIT
 
 passati=0
@@ -121,6 +144,7 @@ verifica "1. l'aggiornamento ha ATTESO la fine della decisione (>= 1,2 s)" "$([ 
 verifica "1. la decisione vale per la revisione 1 che il curatore ha visto" "$(sql "select (i.evidence ->> 'revision') from catalog.external_identifiers i where i.scheme = 'source_record' and i.value = 'K1' and i.status = 'active'")" "1"
 verifica "1. il record è poi passato alla revisione 2" "$(sql "select r.revision from catalog.source_records r where r.external_id = 'K1' and r.source_id = (select id from catalog.sources where code = '${SRC}')")" "2"
 verifica "1. nessun errore dell'aggiornamento" "$(grep -c ERROR "$OUT/b1.err" || true)" "0"
+verifica "1. la fonte è viva: l'annata approvata di K1 resta presentata come verificata" "$(sql "select catalog.variant_documented(k.resolved_vintage_id) from catalog.contributions k where k.id = ${K1}")" "t"
 
 # 2. revoca durante l'approvazione ----------------------------------------------------------------------------------------------------
 K2="$(cid K2)"
@@ -133,6 +157,7 @@ wait
 verifica "2. l'approvazione passa (nessun errore, nessuno stallo)" "$(cat "$OUT/a2.err" "$OUT/b2.err" | grep -c -E "ERROR|deadlock" || true)" "0"
 verifica "2. la revoca ha ATTESO la fine della decisione (>= 1,2 s)" "$([ $((t1 - t0)) -ge 1200 ] && echo si || echo "no:$((t1 - t0))ms")" "si"
 verifica "2. dopo la revoca l'identificativo di K2 è revocato, la fonte revocata" "$(sql "select i.status || '/' || s.authorization_status from catalog.external_identifiers i join catalog.sources s on s.id = i.source_id where i.scheme = 'source_record' and i.value = 'K2'")" "revoked/revoked"
+verifica "2. revoca concorrente: l'annata di K2 (riga conservata) non è più presentata come verificata" "$(sql "select catalog.variant_documented(k.resolved_vintage_id)::text || '/' || (select count(*) from catalog.wine_vintages a where a.id = k.resolved_vintage_id) from catalog.contributions k where k.id = ${K2}")" "false/1"
 
 # 3. due generatori simultanei (fonte riautorizzata per la prova) --------------------------------------------------------------------
 "${PSQL[@]}" >/dev/null <<SQL

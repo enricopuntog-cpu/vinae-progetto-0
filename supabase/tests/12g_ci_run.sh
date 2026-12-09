@@ -439,6 +439,17 @@ run_grid "wi017b matching attendibile (WI-EXECUTION-17)" wi017b_matching_attendi
 run_grid "wi017c arricchimento da fonte (WI-EXECUTION-17)" wi017c_arricchimento_da_fonte.sql 3
 # WI-EXECUTION-17 / Fase E (wi017e): ricerca per caratteristiche con annata, non millesimato, formato e denominazione (stesso motore di WI-14)
 run_grid "wi017e ricerca per annata, formato e denominazione (WI-EXECUTION-17)" wi017e_ricerca_annata_formato.sql 3
+# WI-EXECUTION-18 / Fase A (wi018a): ciclo delle revisioni delle proposte da fonte (revisione nuova = proposta nuova, superata la precedente, riesame
+# a cursore, lock fonte→record→proposta, legame controllato, attributi incrementali) e A.2/A.3 (wi018a2): annate e formati sostenuti da evidenze
+# ritirate non sono presentati come verificati (ricerca, scheda, barcode, contesto), revisione ripristinata dopo un rifiuto, task riconciliato.
+run_grid "wi018a ciclo delle revisioni delle proposte da fonte (WI-EXECUTION-18)" wi018a_ciclo_revisioni.sql 3
+run_grid "wi018a2 sostegno di annate e formati, revisioni ripristinate (WI-EXECUTION-18)" wi018a2_sostegno_varianti.sql 3
+# Sessioni PostgreSQL separate: aggiornamento del record e revoca della fonte durante l'approvazione, due generatori simultanei. Fixture committate,
+# pulizia idempotente e circoscritta (anche dopo una corsa interrotta), residui verificati.
+wi018a_conc="$(E2E_DB_URL="$E2E_DB_URL" bash "$TESTS/wi018a_concorrenza.sh")" \
+  || { printf '%s\n' "$wi018a_conc"; die "wi018a concorrenza: fallita."; }
+printf '%s\n' "$wi018a_conc"
+summary "- $(printf '%s\n' "$wi018a_conc" | grep 'wi018a concorrenza:' | tail -n 1)"
 run_grid "wi016 infrastruttura AI" wi016_infrastruttura.sql 3
 wi016_conc="$(E2E_DB_URL="$E2E_DB_URL" bash "$TESTS/wi016_concorrenza.sh")" \
   || { printf '%s\n' "$wi016_conc" | tail -n 40; die "wi016 concorrenza e processi veri: fallita."; }

@@ -102,7 +102,10 @@ begin
     -- WI-015: due definer interne senza EXECUTE (contatore delle partecipazioni e minimizzazione del proprietario)
     -- WI-EXECUTION-16: +2 definer (generatore di proposte da fonte, porta del curatore; coda di riesame, rapporto di sola lettura)
     -- WI-EXECUTION-17 C: +4 definer (riesame, porta del curatore; stato attuale, controllo di attualità e legame al record di fonte, interne senza EXECUTE)
-    and (select count(*) from pg_proc p where p.pronamespace = 'catalog'::regnamespace and p.prosecdef) = 37
+    -- WI-EXECUTION-18 A: +5 definer interne senza EXECUTE (lock fonte→record, controllo del legame, superamento delle proposte, attributi nuovi rispetto al
+    --   canonico, rivendicazioni proposte) e A.2: +6 (sostegno di fonte di una proposta, annata e formato documentati, variante sostenuta da fonte,
+    --   conferma indipendente del curatore, registrazione del sostegno); il riesame cambia firma (4 argomenti, cursore) senza cambiare numero
+    and (select count(*) from pg_proc p where p.pronamespace = 'catalog'::regnamespace and p.prosecdef) = 48
     and (select count(*) from catalog.surface_audit() where kind = 'internal' and fn in
           ('catalog.contribution_submissions_removed()', 'catalog.minimize_decided_submissions(text)') and ok) = 2
     and (select count(*) from catalog.surface_audit() where kind = 'curator_door') = 27

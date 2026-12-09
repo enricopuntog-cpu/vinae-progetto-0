@@ -64,7 +64,9 @@ on conflict do nothing;
 insert into catalog.attribute_definitions (key, subject_type, value_type, description) values
   ('declared_designation', 'wine', 'text', 'Denominazione dichiarata da una fonte (non sostituisce quella canonica)'),
   ('declared_wine_type', 'wine', 'text', 'Tipologia dichiarata da una fonte'),
-  ('declared_format_ml', 'wine', 'list', 'Formati (ml) dichiarati da una fonte per il vino, senza annata: non creano una variante')
+  ('declared_format_ml', 'wine', 'list', 'Formati (ml) dichiarati da una fonte per il vino, senza annata: non creano una variante'),
+  ('vintage_documented', 'vintage', 'json', 'Conferma indipendente del curatore di un''annata (non dipende dalla fonte che l''ha proposta)'),
+  ('format_documented', 'format', 'json', 'Conferma indipendente del curatore di un formato (non dipende dalla fonte che l''ha proposto)')
 on conflict (key) do nothing;
 
 -- [4] stato di attualità letto dal vivo (aggiunge «superata») --------------------------------------------------------------------
@@ -102,7 +104,8 @@ begin
     join catalog.external_identifiers i on i.source_id = e.source_id and i.scheme = 'source_record' and i.value = e.external_id and i.status = 'active'
     join catalog.wines w on w.id = i.wine_id
    where e.contribution_id = p_contribution_id;
-  if found and (p_wine_id is null or v_bound.wine_id <> p_wine_id) then
+  -- il confronto è fra identità EFFETTIVE: un vino poi fuso nel vino scelto è la stessa identità
+  if found and (p_wine_id is null or catalog.wine_effective(v_bound.wine_id) <> catalog.wine_effective(p_wine_id)) then
     raise exception 'catalog: il record di fonte è già collegato a un''altra identità canonica (%, %): non si crea né si collega altrove; si decide su quella identità',
       v_bound.name, v_bound.status using errcode = '55000';
   end if;
@@ -114,6 +117,7 @@ create or replace function catalog.source_proposal_supersede_others(p_record_id 
 returns integer language plpgsql volatile security definer set search_path = '' as $$
 declare
   v_row record;
+  v_alt record;
   v_n integer := 0;
 begin
   for v_row in
@@ -126,6 +130,24 @@ begin
      order by e.contribution_id
   loop
     perform 1 from catalog.contributions c where c.id = v_row.contribution_id for update;
+    -- una proposta CONDIVISA con un altro record vivo di una fonte autorizzata (stessa identità, altra fonte) non si ritira: quel record
+    -- la dichiara ancora. L'evidenza passa a quel record (stato corrente, nessun attributo: erano quelli del record che è cambiato)
+    select r2.id, r2.source_id, r2.external_id, r2.revision, r2.content_hash into v_alt
+      from catalog.contribution_submissions u
+      cross join lateral (select regexp_replace(u.source_ref, '#[0-9a-f]{16}$', '') as ref) x
+      join catalog.sources s2 on s2.code = split_part(x.ref, ':', 2) and s2.authorization_status = 'authorized'
+      join catalog.source_records r2 on r2.source_id = s2.id and r2.external_id = substr(x.ref, length('src:' || s2.code || ':') + 1)
+                                    and r2.removed_from_source_at is null and r2.id <> p_record_id
+     where u.contribution_id = v_row.contribution_id and u.source_ref like 'src:%'
+     order by r2.id limit 1;
+    if found then
+      update catalog.source_proposal_evidence
+         set source_id = v_alt.source_id, external_id = v_alt.external_id, source_record_id = v_alt.id, revision = v_alt.revision,
+             content_hash = v_alt.content_hash, state = 'current', state_at = now(), attributes = '{}'::jsonb,
+             superseded_by = null, superseded_at = null
+       where contribution_id = v_row.contribution_id;
+      continue;
+    end if;
     update catalog.contributions c
        set status = 'ritirata', review_note = left('Superata dalla revisione ' || p_revision || ' del record di fonte (proposta ' || p_keep || ').', 1000)
      where c.id = v_row.contribution_id and c.status = 'aperta';
@@ -149,10 +171,12 @@ declare
 begin
   select * into v_w from catalog.wines where id = catalog.wine_effective(p_wine_id);
   if not found then return p_attrs; end if;
-  if p_attrs ? 'designation' and public.vini_normalizza(coalesce(v_w.designation, '')) is distinct from public.vini_normalizza(p_attrs ->> 'designation') then
+  -- denominazione e tipologia si propongono solo dove il canonico è VUOTO: i vocabolari di fonte e canonico non coincidono
+  -- ('Red' / 'Still') e una differenza di parole non è un'informazione nuova
+  if p_attrs ? 'designation' and public.vini_normalizza(coalesce(v_w.designation, '')) = '' then
     v_out := v_out || jsonb_build_object('designation', p_attrs -> 'designation');
   end if;
-  if p_attrs ? 'wine_type' and public.vini_normalizza(coalesce(v_w.wine_type, '')) is distinct from public.vini_normalizza(p_attrs ->> 'wine_type') then
+  if p_attrs ? 'wine_type' and public.vini_normalizza(coalesce(v_w.wine_type, '')) = '' then
     v_out := v_out || jsonb_build_object('wine_type', p_attrs -> 'wine_type');
   end if;
   if p_attrs ? 'format_ml' then
@@ -169,6 +193,151 @@ begin
     v_out := v_out || jsonb_build_object('grapes', p_attrs -> 'grapes');
   end if;
   return v_out;
+end;
+$$;
+
+-- [7b] SOSTEGNO delle varianti (annate e formati) ----------------------------------------------------------------------------------
+-- Nessun registro nuovo: il sostegno di una fonte è l'evidenza che esiste già. Quando il curatore approva una proposta di fonte, la
+-- proposta porta `resolved_vintage_id` / `resolved_format_id`, l'evidenza della fonte (`source_proposal_evidence`) e le sottomissioni di ogni
+-- altra fonte che ha proposto la stessa identità: è questo il legame tra la variante e ciò che la sostiene. La conferma INDIPENDENTE del curatore (variante già sua prima della fonte, o confermata di
+-- persona dopo) è un'unica rivendicazione accettata «vintage_documented» / «format_documented» della fonte VINEA-CURATORE (l'indice
+-- `attribute_claims_one_accepted` ne ammette una per soggetto: le evidenze di più fonti stanno nelle proposte, non qui).
+-- Regola di presentazione, letta dal vivo (nessun lavoro in blocco, nessuna finestra in cui una fonte ritirata sostiene ancora):
+--   · variante senza alcuna proposta di fonte alle spalle (creata dal curatore o da LWIN)  → indipendente, sempre presentata;
+--   · confermata dal curatore                                                                → presentata;
+--   · sostenuta da almeno una proposta approvata il cui record è vivo e la cui fonte è autorizzata → presentata;
+--   · altrimenti (tutte le evidenze di fonte ritirate o revocate)                            → NON presentata come verificata.
+-- La riga resta (identità, bottiglie, collegamenti e rivendicazioni non si toccano) e riappare se il record torna o un'altra evidenza la sostiene.
+-- Il sostegno di una proposta, letto dal vivo: l'evidenza della fonte che l'ha generata E le sottomissioni di ogni altra fonte che ha proposto
+-- la stessa identità (le proposte con la stessa impronta d'identità sono CONDIVISE fra le fonti: ognuna lascia una riga in
+-- `contribution_submissions` con `source_ref = 'src:<fonte>:<record>'`, eventualmente seguito da '#<impronta>'). Vale se la fonte è ancora
+-- autorizzata e il record non è stato ritirato.
+create or replace function catalog.contribution_source_support(p_contribution bigint)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from catalog.source_proposal_evidence e
+                   join catalog.sources s on s.id = e.source_id and s.authorization_status = 'authorized'
+                   join catalog.source_records r on r.id = e.source_record_id and r.removed_from_source_at is null
+                  where e.contribution_id = p_contribution)
+      or exists (select 1 from catalog.contribution_submissions u
+                   cross join lateral (select regexp_replace(u.source_ref, '#[0-9a-f]{16}$', '') as ref) x
+                   join catalog.sources s on s.code = split_part(x.ref, ':', 2) and s.authorization_status = 'authorized'
+                   join catalog.source_records r on r.source_id = s.id and r.external_id = substr(x.ref, length('src:' || s.code || ':') + 1)
+                                                and r.removed_from_source_at is null
+                  where u.contribution_id = p_contribution and u.source_ref like 'src:%');
+$$;
+
+create or replace function catalog.variant_documented(p_vintage uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from catalog.attribute_claims c where c.vintage_id = p_vintage and c.attribute_key = 'vintage_documented' and c.status = 'accepted')
+      or not exists (select 1 from catalog.contributions k join catalog.source_proposal_evidence e on e.contribution_id = k.id
+                      where k.resolved_vintage_id = p_vintage and k.status in ('creata', 'collegata'))
+      or exists (select 1 from catalog.contributions k join catalog.source_proposal_evidence e on e.contribution_id = k.id
+                  where k.resolved_vintage_id = p_vintage and k.status in ('creata', 'collegata') and catalog.contribution_source_support(k.id));
+$$;
+
+create or replace function catalog.format_documented(p_format uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from catalog.attribute_claims c where c.format_id = p_format and c.attribute_key = 'format_documented' and c.status = 'accepted')
+      or not exists (select 1 from catalog.contributions k join catalog.source_proposal_evidence e on e.contribution_id = k.id
+                      where k.resolved_format_id = p_format and k.status in ('creata', 'collegata'))
+      or exists (select 1 from catalog.contributions k join catalog.source_proposal_evidence e on e.contribution_id = k.id
+                  where k.resolved_format_id = p_format and k.status in ('creata', 'collegata') and catalog.contribution_source_support(k.id));
+$$;
+
+-- la variante è già sostenuta da una proposta di fonte approvata? (per decidere se serve la conferma indipendente)
+create or replace function catalog.variant_source_backed(p_kind text, p_subject uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from catalog.contributions k join catalog.source_proposal_evidence e on e.contribution_id = k.id
+                  where k.status in ('creata', 'collegata')
+                    and (case p_kind when 'vintage' then k.resolved_vintage_id else k.resolved_format_id end) = p_subject);
+$$;
+
+-- la conferma indipendente del curatore: un'unica rivendicazione accettata per soggetto (nasce proposta, come impone la guardia); idempotente
+create or replace function catalog.variant_curator_confirm(p_kind text, p_subject uuid, p_value jsonb, p_note text, p_actor text)
+returns boolean language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_key text := p_kind || '_documented';
+  v_cur uuid := (select id from catalog.sources where code = 'VINEA-CURATORE' and authorization_status = 'authorized');
+  v_id bigint;
+begin
+  if p_subject is null or v_cur is null then return false; end if;
+  if exists (select 1 from catalog.attribute_claims c
+              where c.attribute_key = v_key and c.status = 'accepted' and coalesce(c.vintage_id, c.format_id) = p_subject) then
+    return false;
+  end if;
+  insert into catalog.attribute_claims (attribute_key, vintage_id, format_id, value, source_id, evidence_note)
+  values (v_key, case p_kind when 'vintage' then p_subject end, case p_kind when 'format' then p_subject end, p_value, v_cur,
+          left(coalesce(nullif(btrim(p_note), ''), 'Confermata dal curatore'), 1000))
+  returning id into v_id;
+  update catalog.attribute_claims set status = 'accepted', reviewed_by = p_actor, reviewed_at = now() where id = v_id;
+  perform catalog.record_canonical_event('variant_confirmed', 'attribute_claim', v_id::text, p_actor,
+    jsonb_build_object('kind', p_kind, 'subject', p_subject));
+  return true;
+end;
+$$;
+
+-- una variante PREESISTENTE e indipendente (senza proposte di fonte alle spalle) non perde il suo sostegno quando se ne aggiunge uno di
+-- fonte: prima della decisione del curatore le si registra la conferma indipendente
+create or replace function catalog.variant_evidence_register(p_contribution_id bigint, p_vintage uuid, p_format uuid,
+                                                             p_vintage_prior boolean, p_format_prior boolean, p_actor text)
+returns integer language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_n integer := 0;
+  v_year integer; v_nv boolean; v_ml integer;
+begin
+  if not exists (select 1 from catalog.source_proposal_evidence e where e.contribution_id = p_contribution_id) then
+    return 0;   -- proposta di utenti, senza fonte: la variante resta quella del curatore
+  end if;
+  if p_vintage is not null and p_vintage_prior and not catalog.variant_source_backed('vintage', p_vintage) then
+    select a.vintage_year, a.is_non_vintage into v_year, v_nv from catalog.wine_vintages a where a.id = p_vintage;
+    if catalog.variant_curator_confirm('vintage', p_vintage, jsonb_build_object('year', v_year, 'non_vintage', v_nv),
+                                       'Annata già registrata dal curatore, indipendente dalla fonte', p_actor) then v_n := v_n + 1; end if;
+  end if;
+  if p_format is not null and p_format_prior and not catalog.variant_source_backed('format', p_format) then
+    select f.volume_ml into v_ml from catalog.wine_formats f where f.id = p_format;
+    if catalog.variant_curator_confirm('format', p_format, jsonb_build_object('volume_ml', v_ml),
+                                       'Formato già registrato dal curatore, indipendente dalla fonte', p_actor) then v_n := v_n + 1; end if;
+  end if;
+  return v_n;
+end;
+$$;
+
+-- annata e formato per il curatore: stesso contratto di prima (idempotente); se la variante esiste già ed è sostenuta da una fonte, la
+-- conferma DIRETTA del curatore ne è un sostegno indipendente. Dalla decisione su una proposta si passa p_independent = false.
+drop function if exists private.catalog_admin_annata(uuid, integer, boolean, text, text);
+create or replace function private.catalog_admin_annata(p_wine uuid, p_year integer, p_non_vintage boolean, p_note text, p_actor text, p_independent boolean default true)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare v_id uuid;
+begin
+  if p_year is null and not coalesce(p_non_vintage, false) then
+    return null;
+  end if;
+  select a.id into v_id from catalog.wine_vintages a
+   where a.wine_id = p_wine and ((p_year is not null and a.vintage_year = p_year)
+                                 or (coalesce(p_non_vintage, false) and a.is_non_vintage));
+  if v_id is null then
+    v_id := catalog.add_wine_vintage(p_wine, p_year, coalesce(p_non_vintage, false), null, null, null, p_note, p_actor);
+  elsif p_independent and catalog.variant_source_backed('vintage', v_id) then
+    perform catalog.variant_curator_confirm('vintage', v_id, jsonb_build_object('year', p_year, 'non_vintage', coalesce(p_non_vintage, false)), p_note, p_actor);
+  end if;
+  return v_id;
+end;
+$$;
+drop function if exists private.catalog_admin_formato(uuid, integer, text, text);
+create or replace function private.catalog_admin_formato(p_vintage uuid, p_ml integer, p_note text, p_actor text, p_independent boolean default true)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare v_id uuid;
+begin
+  if p_vintage is null or p_ml is null then
+    return null;
+  end if;
+  select f.id into v_id from catalog.wine_formats f where f.vintage_id = p_vintage and f.volume_ml = p_ml and f.units_per_pack = 1;
+  if v_id is null then
+    v_id := catalog.add_wine_format(p_vintage, p_ml, 1, null, null, null, null, p_note, p_actor);
+  elsif p_independent and catalog.variant_source_backed('format', v_id) then
+    perform catalog.variant_curator_confirm('format', v_id, jsonb_build_object('volume_ml', p_ml), p_note, p_actor);
+  end if;
+  return v_id;
 end;
 $$;
 
@@ -288,6 +457,7 @@ declare
   v_superseded integer := 0;
   v_rejected integer := 0;
   v_no_name integer := 0;
+  v_busy integer := 0;
   v_enrich_nothing integer := 0;
   v_rejected_codes jsonb := '{}'::jsonb;
   v_state text;
@@ -324,10 +494,13 @@ begin
     end if;
     v_considered := v_considered + 1;
     v_last := v_row.id;
-    -- il record si rilegge IN CONDIVISIONE (fonte → record): un aggiornamento concorrente attende la fine di questa transazione
+    -- il record si rilegge IN CONDIVISIONE (fonte → record): un aggiornamento concorrente attende la fine di questa transazione.
+    -- SKIP LOCKED: se un import lo tiene in scrittura il generatore NON attende (niente stallo, niente latenza): lo salta e lo conta,
+    -- sarà ripreso alla corsa successiva
     select r.id, r.external_id, r.payload, r.revision, r.content_hash into v_rec
-      from catalog.source_records r where r.id = v_row.id and r.removed_from_source_at is null for share;
+      from catalog.source_records r where r.id = v_row.id and r.removed_from_source_at is null for share skip locked;
     if not found then
+      v_busy := v_busy + 1;
       continue;
     end if;
     begin
@@ -348,7 +521,9 @@ begin
     v_attrs := jsonb_strip_nulls(jsonb_build_object(
       'designation', nullif(btrim(v_p #>> '{classification,designation}'), ''),
       'wine_type', nullif(btrim(v_p #>> '{classification,type}'), ''),
-      'format_ml', case when jsonb_typeof(v_p #> '{format,volume_ml}') = 'number' then v_p #> '{format,volume_ml}' end,
+      -- il formato entra solo se è un intero plausibile (stessi limiti della ricerca): un record malformato non ferma mai la corsa
+      'format_ml', case when jsonb_typeof(v_p #> '{format,volume_ml}') = 'number' and (v_p #>> '{format,volume_ml}') ~ '^[0-9]{2,6}$'
+                        then case when (v_p #>> '{format,volume_ml}')::integer between 50 and 100000 then v_p #> '{format,volume_ml}' end end,
       'grapes', case when v_p #>> '{grapes_basis}' = 'explicit_field' and jsonb_typeof(v_p -> 'grapes') = 'array' and jsonb_array_length(v_p -> 'grapes') between 1 and 12
                      then v_p -> 'grapes' end));
     v_proposal_class := v_class;
@@ -391,10 +566,16 @@ begin
             v_reopened := v_reopened + 1;
             continue;
           elsif v_c.status = 'aperta' and (v_ev.content_hash <> v_rec.content_hash or v_ev.state <> 'current') then
-            update catalog.source_proposal_evidence set state = 'current', state_at = now(), revision = v_rec.revision, content_hash = v_rec.content_hash
+            update catalog.source_proposal_evidence set state = 'current', state_at = now(), revision = v_rec.revision, content_hash = v_rec.content_hash,
+                   superseded_by = null, superseded_at = null
              where contribution_id = v_c.id;
+            v_superseded := v_superseded + catalog.source_proposal_supersede_others(v_rec.id, v_c.id, v_rec.revision);
             v_refreshed := v_refreshed + 1;
             continue;
+          elsif v_c.status <> 'aperta' and v_c.status <> 'ritirata' then
+            -- il record è tornato a un'impronta già DECISA (respinta, collegata, creata…): quella decisione resta, non si riapre e non
+            -- nasce nulla; le altre proposte aperte dello stesso record non rappresentano più il record e sono superate
+            v_superseded := v_superseded + catalog.source_proposal_supersede_others(v_rec.id, v_c.id, v_rec.revision);
           end if;
         end if;
       end if;
@@ -462,7 +643,7 @@ begin
   return jsonb_build_object('source', p_source_code, 'considered', v_considered, 'classes', v_classes, 'proposals_created', v_created,
     'proposals_existing', v_existing, 'proposals_refreshed', v_refreshed, 'proposals_reopened', v_reopened, 'proposals_superseded', v_superseded,
     'rejected_by_gate', v_rejected, 'rejected_codes', v_rejected_codes, 'skipped_without_wine_name', v_no_name,
-    'enrichment_nothing_to_add', v_enrich_nothing, 'next_after', case when v_more then v_last end);
+    'enrichment_nothing_to_add', v_enrich_nothing, 'skipped_busy_or_removed', v_busy, 'next_after', case when v_more then v_last end);
 end;
 $$;
 
@@ -486,6 +667,8 @@ declare
   v_public record;
   v_bound bigint;
   v_claims integer := 0;
+  v_prior_v boolean := false;
+  v_prior_f boolean := false;
 begin
   -- Ordine dei lock: fonte e record in condivisione (un aggiornamento, un ritiro o una revoca concorrenti attendono la fine della
   -- decisione o la precedono e si vedono), poi la proposta. Due decisioni concorrenti sulla stessa proposta non passano entrambe.
@@ -526,8 +709,13 @@ begin
       v_year := (c.identity ->> 'annata')::integer;
       v_nv := coalesce((c.identity ->> 'non_millesimato')::boolean, false);
       v_ml := (c.identity ->> 'formato_ml')::integer;
-      v_vintage := private.catalog_admin_annata(v_wine, v_year, v_nv, v_provenance, v_actor);
-      v_format := private.catalog_admin_formato(v_vintage, v_ml, v_provenance, v_actor);
+      -- la variante esisteva già prima di questa decisione? (se sì e non ha sostegno di fonte, è indipendente e lo resta)
+      v_prior_v := exists (select 1 from catalog.wine_vintages a where a.wine_id = v_wine
+                            and ((v_year is not null and a.vintage_year = v_year) or (v_nv and a.is_non_vintage)));
+      v_vintage := private.catalog_admin_annata(v_wine, v_year, v_nv, v_provenance, v_actor, false);
+      v_prior_f := v_ml is not null and exists (select 1 from catalog.wine_formats f where f.vintage_id = v_vintage and f.volume_ml = v_ml and f.units_per_pack = 1);
+      v_format := private.catalog_admin_formato(v_vintage, v_ml, v_provenance, v_actor, false);
+      perform catalog.variant_evidence_register(c.id, v_vintage, v_format, v_prior_v, v_prior_f, v_actor);
     end if;
     if coalesce((v_data ->> 'collega_vino_app')::boolean, false) and v_vintage is not null then
       select w.id, w.slug into v_public
@@ -558,7 +746,11 @@ $$;
 revoke all on function catalog.source_proposal_current_state(bigint), catalog.source_proposal_lock_sources(bigint),
   catalog.source_proposal_binding_check(bigint, uuid), catalog.source_proposal_supersede_others(bigint, bigint, integer),
   catalog.source_enrichment_gap(uuid, jsonb), catalog.source_proposal_claims_register(bigint, uuid, text),
-  catalog.source_proposals_reexamine(text, integer, text, bigint), catalog.source_proposals_generate(text, integer, bigint, text)
+  catalog.source_proposals_reexamine(text, integer, text, bigint), catalog.source_proposals_generate(text, integer, bigint, text),
+  catalog.contribution_source_support(bigint), catalog.variant_documented(uuid), catalog.format_documented(uuid), catalog.variant_source_backed(text, uuid),
+  catalog.variant_curator_confirm(text, uuid, jsonb, text, text),
+  catalog.variant_evidence_register(bigint, uuid, uuid, boolean, boolean, text),
+  private.catalog_admin_annata(uuid, integer, boolean, text, text, boolean), private.catalog_admin_formato(uuid, integer, text, text, boolean)
   from public, anon, authenticated, service_role, catalog_loader, catalog_curator;
 grant execute on function catalog.source_proposals_reexamine(text, integer, text, bigint), catalog.source_proposals_generate(text, integer, bigint, text) to catalog_curator;
 -- le altre sono chiamate dalla porta admin o dal generatore (SECURITY DEFINER dello stesso proprietario): nessun ruolo applicativo le esegue
