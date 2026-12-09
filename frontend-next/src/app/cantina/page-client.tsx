@@ -33,6 +33,7 @@ import { NotaPersonaleDialog } from "@/components/vinea/NotaPersonaleDialog";
 import { SelezioneCatalogoVino } from "@/components/vinea/SelezioneCatalogoVino";
 import { useSelezioniCatalogo } from "@/hooks/useSelezioniCatalogo";
 import { StimaPrezzoVino, useStimaDisponibile } from "@/components/vinea/StimaPrezzoVino";
+import { ValoreCantinaVendite } from "@/components/vinea/ValoreCantinaVendite";
 import { VinoCollegato } from "@/components/vinea/VinoCollegato";
 import { BottigliaSelezionata } from "@/components/vinea/BottigliaSelezionata";
 import { PropostaCatalogoVino } from "@/components/vinea/PropostaCatalogoVino";
@@ -53,6 +54,8 @@ import {
 } from "@/lib/cantina/gruppo";
 import {
   performanceConfrontabile,
+  tendenzaCantina,
+  voceConfrontoParte,
   voceCapitaleNoto,
   voceIncassiTrasferiti,
   vocePerformance,
@@ -495,6 +498,9 @@ function Cantina({ conSessione }: { conSessione: boolean }) {
         inCorso={analiticaLoading}
       />
 
+      {/* WI-EXECUTION-15 E: la stima dalle vendite concluse, in un blocco a parte e spento per difetto. */}
+      <ValoreCantinaVendite analitica={analitica} />
+
       {/* Subito sotto la contabilità, perché parla dello stesso numero: qui si
           decide se quel valore lo vede anche chi passa dal profilo. Blocco a
           parte e non una riga dentro la card: è una scelta, non una voce. */}
@@ -618,6 +624,8 @@ function ContabilitaCantina({
   const capitale = voceCapitaleNoto(analitica);
   const incassi = voceIncassiTrasferiti(analitica);
   const performance = vocePerformance(analitica);
+  const parteConfrontabile = voceConfrontoParte(analitica);
+  const tendenzaParte = tendenzaCantina(analitica);
   // La freccia esiste solo dove esiste il segno: senza un esborso noto la
   // performance non è zero, è un conto che non si può fare, e una freccia
   // piatta lo racconterebbe come un pareggio.
@@ -650,6 +658,24 @@ function ContabilitaCantina({
           </p>
           <p className="mt-2 text-sm text-muted-foreground">{valore.nota}</p>
         </div>
+        {!segno && tendenzaParte && (
+          <p
+            data-testid="cantina-tendenza-parte"
+            className={`inline-flex shrink-0 items-center gap-2 self-start rounded-full border px-3 py-1.5 text-sm sm:self-end ${
+              tendenzaParte.segno === "positivo"
+                ? "border-salvia/40 bg-salvia/10 text-antracite"
+                : "border-bordeaux/30 bg-bordeaux/5 text-bordeaux"
+            }`}
+          >
+            {tendenzaParte.segno === "positivo" ? (
+              <TrendingUp className="h-4 w-4" aria-hidden />
+            ) : (
+              <TrendingDown className="h-4 w-4" aria-hidden />
+            )}
+            <span className="font-semibold">{tendenzaParte.valore}</span>
+            <span className="text-xs text-muted-foreground">{tendenzaParte.nota}</span>
+          </p>
+        )}
         {segno && (
           <p
             data-testid="cantina-tendenza"
@@ -670,11 +696,12 @@ function ContabilitaCantina({
         )}
       </div>
 
-      <dl className="grid grid-cols-1 divide-y divide-border sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+      <dl className="grid grid-cols-1 divide-y divide-border sm:grid-cols-2 sm:divide-x sm:divide-y-0 lg:grid-cols-4">
         {[
           { label: "Capitale noto", voce: capitale },
           { label: "Incassi trasferiti", voce: incassi },
           { label: "Performance netta", voce: performance },
+          { label: "Differenza sulla parte confrontabile", voce: parteConfrontabile },
         ].map(({ label, voce }) => (
           <div key={label} className="p-5 md:p-6">
             <dt className="text-xs uppercase tracking-wide text-muted-foreground">{label}</dt>
@@ -888,6 +915,7 @@ function View3D() {
   const { ambienti, moduli, bottiglieCantina, viniCantina, reduceMotion, moveBottle, authUser } = useVinea();
   // solo per il pannello della bottiglia scelta: la scena non riceve dati di catalogo
   const catalogo = useSelezioniCatalogo(authUser?.userId ?? null);
+  const stimaDisponibile3D = useStimaDisponibile(authUser?.userId ? catalogo.client : null);
   const [envId, setEnvId] = useState(ambienti[0]?.id ?? "");
   const [selected, setSelected] = useState<StorageSlot | null>(null);
   const [highlight, setHighlight] = useState<string | undefined>();
@@ -1085,6 +1113,7 @@ function View3D() {
             vino={selWine}
             catalogo={catalogo.client}
             catalogoDisponibile={catalogo.stato.disponibile}
+            stimaDisponibile={stimaDisponibile3D}
             posizione={
               <>
                 {/* Con id reali il modulo è un UUID: si mostra l'etichetta, che è

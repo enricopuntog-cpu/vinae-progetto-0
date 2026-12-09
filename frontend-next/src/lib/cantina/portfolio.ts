@@ -81,6 +81,34 @@ export type PuntoValorePortafoglio = {
   scoperte: number;
 };
 
+/**
+ * La parte CONFRONTABILE: le sole posizioni correnti che hanno INSIEME un riferimento di valore e un esborso noto. Il valore e il
+ * costo si sommano sulle stesse posizioni, mai su insiemi diversi: confrontare il valore di alcune bottiglie con il costo di
+ * tutte (o il costo di alcune con il valore di tutte) racconta guadagni o perdite mai avvenuti.
+ */
+export type ConfrontoPortafoglio = {
+  posizioni: number;
+  valoreCents: number;
+  costoCents: number;
+  /** `null` se nessuna posizione è confrontabile: non è un pareggio. */
+  differenzaCents: number | null;
+  /** Solo con un costo maggiore di zero: dividere per zero non è un dato. */
+  percentuale: number | null;
+};
+
+/**
+ * Le posizioni CORRENTI raggruppate per vino e formato: l'unica cosa che serve per chiedere una valutazione per bottiglia in
+ * lotti (una richiesta per al più 25 vini distinti, mai una per bottiglia). Il costo resta qui, nella Cantina del proprietario.
+ */
+export type VoceCantina = {
+  wineSlug: string;
+  formato: string;
+  bottiglie: number;
+  /** Bottiglie del gruppo con un esborso noto, e la somma di quegli esborsi. */
+  bottiglieConCosto: number;
+  costoNotoCents: number;
+};
+
 export type AnaliticaPortafoglio = {
   generatoAt: string;
   /** Somma dei riferimenti D3-A delle sole posizioni correnti che ne hanno uno. */
@@ -99,6 +127,14 @@ export type AnaliticaPortafoglio = {
   /** Solo con esborsi noti maggiori di zero: dividere per zero non è un dato. */
   performancePercentuale: number | null;
   coperturaPerformance: CoperturaPortafoglio;
+  /** Differenza valore − costo sulla SOLA parte confrontabile (stesse posizioni per valore e costo). */
+  confrontabile: ConfrontoPortafoglio;
+  /** Posizioni correnti per vino e formato (per la valutazione in lotti). */
+  voci: VoceCantina[];
+  /** Posizioni correnti che non hanno un riferimento: non valgono zero, non sono valutabili. */
+  posizioniSenzaRiferimento: number;
+  /** Data del riferimento più recente fra le posizioni valutate; `null` se nessuna lo è. */
+  ultimoRiferimentoAt: string | null;
   /** Storico del riferimento, solo in avanti dal primo snapshot reale. */
   serieValore: PuntoValorePortafoglio[];
 };
@@ -184,6 +220,38 @@ export function calcolaAnaliticaPortafoglio(
       ? (performanceCents / capitaleNotoCents) * 100
       : null;
 
+  const confrontabili = conRiferimento.filter((p) => esborsoNoto(p) !== null);
+  const valoreConfrontabile = confrontabili.reduce((s, p) => s + (p.riferimentoCents ?? 0), 0);
+  const costoConfrontabile = confrontabili.reduce((s, p) => s + (esborsoNoto(p) ?? 0), 0);
+  const confrontabile: ConfrontoPortafoglio = {
+    posizioni: confrontabili.length,
+    valoreCents: valoreConfrontabile,
+    costoCents: costoConfrontabile,
+    differenzaCents: confrontabili.length === 0 ? null : valoreConfrontabile - costoConfrontabile,
+    percentuale:
+      confrontabili.length === 0 || costoConfrontabile <= 0
+        ? null
+        : ((valoreConfrontabile - costoConfrontabile) / costoConfrontabile) * 100,
+  };
+  const perVoce = new Map<string, VoceCantina>();
+  for (const p of correnti) {
+    const chiave = `${p.wineSlug}|${p.formato}`;
+    const v = perVoce.get(chiave) ?? { wineSlug: p.wineSlug, formato: p.formato, bottiglie: 0, bottiglieConCosto: 0, costoNotoCents: 0 };
+    v.bottiglie += 1;
+    const costo = esborsoNoto(p);
+    if (costo !== null) {
+      v.bottiglieConCosto += 1;
+      v.costoNotoCents += costo;
+    }
+    perVoce.set(chiave, v);
+  }
+  const ultimoRiferimentoAt =
+    conRiferimento
+      .map((p) => p.riferimentoAt)
+      .filter((t): t is string => t !== null)
+      .sort()
+      .at(-1) ?? null;
+
   return {
     generatoAt: risposta.generatoAt,
     valoreRiferimentoCents,
@@ -197,6 +265,10 @@ export function calcolaAnaliticaPortafoglio(
     performanceCents,
     performancePercentuale,
     coperturaPerformance,
+    confrontabile,
+    voci: [...perVoce.values()],
+    posizioniSenzaRiferimento: correnti.length - conRiferimento.length,
+    ultimoRiferimentoAt,
     serieValore: serieDelValore(posizioni, storico),
   };
 }

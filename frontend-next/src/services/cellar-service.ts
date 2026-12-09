@@ -811,6 +811,8 @@ export function createCellarService(client: SupabaseClient | null): CellarServic
         ...(dati.propostaCatalogo ? { p_catalogo_consenso: dati.propostaCatalogo } : {}),
         // il codice viaggia solo con il consenso: senza proposta non ha alcun destinatario
         ...(dati.propostaCatalogo && dati.catalogoLwin7 ? { p_catalogo_lwin7: dati.catalogoLwin7 } : {}),
+        // WI-EXECUTION-15: l'identità canonica per UUID (anche senza LWIN); come il codice, solo con il consenso
+        ...(dati.propostaCatalogo && dati.catalogoVinoId ? { p_catalogo_vino_id: dati.catalogoVinoId } : {}),
         // WI-EXECUTION-09: solo quando ci sono. Un client già distribuito non li manda e la richiesta non cambia.
         ...(dati.paese ? { p_paese: dati.paese } : {}),
         ...(dati.regioneDichiarata ? { p_regione_dichiarata: dati.regioneDichiarata } : {}),

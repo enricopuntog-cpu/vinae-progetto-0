@@ -60,7 +60,7 @@ export type Valutazione =
     };
 
 /** Quantile per interpolazione lineare su valori già ordinati, arrotondato al centesimo. */
-const quantile = (ordinati: number[], q: number): number => {
+export const quantile = (ordinati: number[], q: number): number => {
   const posizione = (ordinati.length - 1) * q;
   const basso = Math.floor(posizione);
   const sopra = ordinati[Math.min(basso + 1, ordinati.length - 1)]!;

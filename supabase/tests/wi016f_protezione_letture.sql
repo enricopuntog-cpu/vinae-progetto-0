@@ -108,8 +108,8 @@ select x.id::uuid, '00000000-0000-0000-0000-000000000000', 'authenticated', 'aut
   from (values ('16f00000-0000-4000-8000-00000000000a', 'a@wi016f.test'),
                ('16f00000-0000-4000-8000-00000000000b', 'b@wi016f.test')) x(id, email);
 
-select pg_temp.rec(1, 'valori di nascita: protezione accesa sulle tre ricerche (vini, canonica, per caratteristiche), utenti più larghi degli anonimi',
-  (select count(*) = 3 and bool_and(attiva and utente_minuto >= anonimo_minuto and utenti_globale_minuto >= anonimi_globale_minuto)
+select pg_temp.rec(1, 'valori di nascita: protezione accesa sulle tre ricerche (vini, canonica, per caratteristiche) e sulla valutazione dei prezzi (WI-EXECUTION-15), utenti più larghi degli anonimi',
+  (select count(*) = 4 and bool_and(attiva and utente_minuto >= anonimo_minuto and utenti_globale_minuto >= anonimi_globale_minuto)
      from private.protezione_letture)
   -- WI-016H: la protezione comune non restringe il contratto di WI-008 (40 ricerche canoniche di seguito)
   and (select utente_raffica >= 40 and utente_minuto >= 40 from private.protezione_letture where superficie = 'ricerca_canonica'),

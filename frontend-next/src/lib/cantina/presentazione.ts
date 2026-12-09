@@ -23,6 +23,12 @@ import type {
 /** Il testo che sostituisce un numero quando il numero non esiste. */
 export const NON_DISPONIBILE = "Non disponibile";
 
+/** Percentuale con segno deciso sul valore ARROTONDATO: −0,04 si legge «+0,0%», mai «−0,0%». */
+export const formattaPercentuale = (p: number): string => {
+  const r = p.toFixed(1).replace(/^-0.0$/, "0.0");
+  return `${r.startsWith("-") ? "" : "+"}${r.replace(".", ",")}%`;
+};
+
 /** I centesimi sono l'unità del database; l'euro è quella dell'interfaccia. */
 export const euro = (cents: number): string => formatEUR(cents / 100);
 
@@ -82,6 +88,10 @@ export function voceIncassiTrasferiti(a: AnaliticaPortafoglio): VoceAnalitica {
  */
 export function performanceConfrontabile(a: AnaliticaPortafoglio): boolean {
   if (a.performanceCents === null || !Number.isFinite(a.performanceCents)) return false;
+  // WI-EXECUTION-15 E: questo conto confronta valore, incassi e costo di TUTTE le posizioni. Con copertura parziale il
+  // valore di alcune bottiglie finirebbe contro il costo di tutte (o viceversa): un guadagno o una perdita mai avvenuti. In
+  // quel caso si mostra solo il confronto sulla parte confrontabile (`voceConfrontoParte`).
+  if (a.coperturaPerformance !== "completa") return false;
   return !(a.posizioniCorrenti > 0 && a.posizioniConRiferimento === 0);
 }
 
@@ -95,16 +105,20 @@ export function vocePerformance(a: AnaliticaPortafoglio): VoceAnalitica {
   if (a.performanceCents === null) {
     return { valore: NON_DISPONIBILE, nota: "Serve almeno un costo di acquisto" };
   }
-  if (!performanceConfrontabile(a)) {
+  if (a.posizioniCorrenti > 0 && a.posizioniConRiferimento === 0) {
     return { valore: NON_DISPONIBILE, nota: "Serve almeno un riferimento di valore" };
+  }
+  if (!performanceConfrontabile(a)) {
+    return {
+      valore: NON_DISPONIBILE,
+      nota: "Serve la copertura completa di costi, riferimenti e incassi: guarda il confronto sulla parte confrontabile",
+    };
   }
   const percentuale =
     a.performancePercentuale === null || !Number.isFinite(a.performancePercentuale)
       ? null
-      : `${a.performancePercentuale >= 0 ? "+" : ""}${a.performancePercentuale
-          .toFixed(1)
-          .replace(".", ",")}%`;
-  const copertura = a.coperturaPerformance === "completa" ? "su dati completi" : "su dati parziali";
+      : formattaPercentuale(a.performancePercentuale);
+  const copertura = "su dati completi";
   const notaBreve = percentuale === null ? `Calcolata ${copertura}` : `${percentuale} · ${copertura}`;
   return {
     valore: euro(a.performanceCents),
@@ -114,6 +128,48 @@ export function vocePerformance(a: AnaliticaPortafoglio): VoceAnalitica {
         ? notaBreve
         : `${notaBreve}: mancano costi, riferimenti o incassi di alcune bottiglie`,
   };
+}
+
+/**
+ * La differenza valore − costo sulle SOLE posizioni che hanno insieme un riferimento e un costo noto. Dice su quante bottiglie
+ * vale: mai il costo di tutte contro il valore di alcune.
+ */
+export function voceConfrontoParte(a: AnaliticaPortafoglio): VoceAnalitica {
+  const c = a.confrontabile;
+  if (c.posizioni === 0 || c.differenzaCents === null) {
+    return { valore: NON_DISPONIBILE, nota: "Nessuna bottiglia ha insieme un riferimento di valore e un costo noto" };
+  }
+  const percentuale =
+    c.percentuale === null || !Number.isFinite(c.percentuale)
+      ? null
+      : formattaPercentuale(c.percentuale);
+  const su = `${c.posizioni} ${c.posizioni === 1 ? "bottiglia" : "bottiglie"} di ${a.posizioniCorrenti}`;
+  const notaBreve = percentuale === null ? `Su ${su}` : `${percentuale} · su ${su}`;
+  return {
+    valore: euro(c.differenzaCents),
+    notaBreve,
+    nota: `${percentuale === null ? "" : `${percentuale} · `}Valore ${euro(c.valoreCents)} contro costo ${euro(c.costoCents)} su ${su}`,
+  };
+}
+
+export type TendenzaCantina = { segno: "positivo" | "negativo"; valore: string; nota: string; origine: "performance" | "parte_confrontabile" };
+
+/** Il segno in testa alla card: la performance completa se c'è, altrimenti la parte confrontabile, altrimenti nulla. */
+export function tendenzaCantina(a: AnaliticaPortafoglio): TendenzaCantina | null {
+  if (a.performanceCents !== null && performanceConfrontabile(a)) {
+    const v = vocePerformance(a);
+    return { segno: a.performanceCents >= 0 ? "positivo" : "negativo", valore: v.valore, nota: v.notaBreve ?? v.nota, origine: "performance" };
+  }
+  if (a.confrontabile.differenzaCents !== null && a.confrontabile.posizioni > 0) {
+    const v = voceConfrontoParte(a);
+    return {
+      segno: a.confrontabile.differenzaCents >= 0 ? "positivo" : "negativo",
+      valore: v.valore,
+      nota: v.notaBreve ?? v.nota,
+      origine: "parte_confrontabile",
+    };
+  }
+  return null;
 }
 
 // ---- Serie del valore -------------------------------------------------------

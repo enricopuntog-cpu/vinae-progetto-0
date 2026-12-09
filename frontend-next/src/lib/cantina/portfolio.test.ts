@@ -312,3 +312,72 @@ describe("portafoglio — serie del valore nel tempo", () => {
     ]);
   });
 });
+
+describe("WI-EXECUTION-15 E — il confronto vale solo sulla stessa parte confrontabile", () => {
+  // Dieci bottiglie da 100 € ciascuna; una sola ha un riferimento (120 €). Il vecchio conto «valore parziale − costo totale»
+  // raccontava una perdita di 880 € (−88%) mai avvenuta: il valore delle altre nove è sconosciuto, non zero.
+  const dieci = () => [
+    posizione({ wineId: "w-a", costoManualeCents: 10000, riferimentoCents: 12000, riferimentoAt: "2026-08-20T00:00:00.000Z" }),
+    ...Array.from({ length: 9 }, (_, i) => posizione({ wineId: `w-${i + 2}`, costoManualeCents: 10000 })),
+  ];
+
+  it("la differenza si calcola SOLO sulle posizioni con riferimento E costo noto, mai sul costo totale", () => {
+    const a = calcola(dieci());
+    expect(a.confrontabile).toEqual({ posizioni: 1, valoreCents: 12000, costoCents: 10000, differenzaCents: 2000, percentuale: 20 });
+    expect(a.posizioniSenzaRiferimento).toBe(9);
+    expect(a.ultimoRiferimentoAt).toBe("2026-08-20T00:00:00.000Z");
+  });
+
+  it("riferimenti senza costo e costi senza riferimento non entrano nel confronto", () => {
+    const a = calcola([
+      posizione({ costoManualeCents: null, riferimentoCents: 9000 }),
+      posizione({ costoManualeCents: 4000, riferimentoCents: null }),
+    ]);
+    expect(a.confrontabile).toEqual({ posizioni: 0, valoreCents: 0, costoCents: 0, differenzaCents: null, percentuale: null });
+  });
+
+  it("un costo noto zero con riferimento è confrontabile (differenza positiva, percentuale non definita)", () => {
+    const a = calcola([posizione({ costoManualeCents: 0, riferimentoCents: 5000 })]);
+    expect(a.confrontabile).toMatchObject({ posizioni: 1, differenzaCents: 5000, percentuale: null });
+  });
+
+  it("le bottiglie consumate, cedute o eliminate non fanno parte del confronto corrente", () => {
+    const a = calcola([
+      posizione({ costoManualeCents: 4000, riferimentoCents: 6000 }),
+      posizione({ costoManualeCents: 4000, riferimentoCents: 6000, consumedAt: "2026-02-01T00:00:00.000Z" }),
+      posizione({ costoManualeCents: 4000, riferimentoCents: 6000, deletedAt: "2026-02-01T00:00:00.000Z" }),
+      posizione({ costoManualeCents: 4000, riferimentoCents: 6000, cedutaAt: "2026-02-01T00:00:00.000Z" }),
+    ]);
+    expect(a.confrontabile.posizioni).toBe(1);
+    expect(a.confrontabile.differenzaCents).toBe(2000);
+  });
+
+  it("formati e costi diversi dello stesso vino si sommano per posizione, ognuna col suo costo", () => {
+    const a = calcola([
+      posizione({ wineId: "w-1", formato: "0,75 L", costoManualeCents: 3000, riferimentoCents: 5000 }),
+      posizione({ wineId: "w-1", formato: "1,5 L", costoManualeCents: 9000, riferimentoCents: 12000 }),
+    ]);
+    expect(a.confrontabile).toMatchObject({ posizioni: 2, valoreCents: 17000, costoCents: 12000, differenzaCents: 5000 });
+  });
+
+  it("l'ultima data di riferimento è la più recente fra le posizioni valutate; assente se nessuna lo è", () => {
+    const a = calcola([
+      posizione({ riferimentoCents: 100, riferimentoAt: "2026-05-01T00:00:00.000Z" }),
+      posizione({ riferimentoCents: 100, riferimentoAt: "2026-07-01T00:00:00.000Z" }),
+    ]);
+    expect(a.ultimoRiferimentoAt).toBe("2026-07-01T00:00:00.000Z");
+    expect(calcola([posizione({})]).ultimoRiferimentoAt).toBeNull();
+  });
+
+  it("una Cantina grande (2.000 bottiglie) resta lineare e coerente", () => {
+    const molte = Array.from({ length: 2000 }, (_, i) =>
+      posizione({ wineId: `w-${i % 200}`, costoManualeCents: i % 2 === 0 ? 1000 : null, riferimentoCents: i % 4 === 0 ? 1500 : null }),
+    );
+    const t0 = performance.now();
+    const a = calcola(molte);
+    expect(performance.now() - t0).toBeLessThan(500);
+    expect(a.confrontabile.posizioni).toBe(500);
+    expect(a.confrontabile.differenzaCents).toBe(500 * 500);
+    expect(a.posizioniSenzaRiferimento).toBe(1500);
+  });
+});
