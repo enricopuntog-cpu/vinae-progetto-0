@@ -353,9 +353,9 @@ begin
       and not has_function_privilege('authenticated',
         'private.inventario_lotto_crea(uuid, public.inventario_classe, uuid, text, text, integer, text, text, text, integer, public.bottle_unit_visibilita, text[], integer, timestamptz, text, text, text)', 'EXECUTE')
       and not has_function_privilege('anon',
-        'public.cellar_bottiglie_aggiungi(text, text, integer, text, text, text, integer, text, public.bottle_unit_visibilita, text[], integer, timestamptz, text, text, text, text)', 'EXECUTE')
+        'public.cellar_bottiglie_aggiungi(text, text, integer, text, text, text, integer, text, public.bottle_unit_visibilita, text[], integer, timestamptz, text, text, text, text, uuid)', 'EXECUTE')
       and has_function_privilege('authenticated',
-        'public.cellar_bottiglie_aggiungi(text, text, integer, text, text, text, integer, text, public.bottle_unit_visibilita, text[], integer, timestamptz, text, text, text, text)', 'EXECUTE'),
+        'public.cellar_bottiglie_aggiungi(text, text, integer, text, text, text, integer, text, public.bottle_unit_visibilita, text[], integer, timestamptz, text, text, text, text, uuid)', 'EXECUTE'),
     '');
 
   -- 28. Lettura pubblica della geografia; wines.paese leggibile, non scrivibile da anon.

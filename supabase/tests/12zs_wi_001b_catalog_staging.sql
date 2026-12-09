@@ -127,7 +127,10 @@ begin
                         -- cancellazione dell'account) e minimizzazione del solo proprietario; nessuno dei due ha EXECUTE.
                         'catalog.contribution_submissions_removed()', 'catalog.minimize_decided_submissions(text)',
                         -- WI-015B: rapporto di sola lettura dell'aggiornamento LWIN (classe curator_report in surface_audit)
-                        'catalog.update_summary()'])));
+                        'catalog.update_summary()',
+                        -- WI-EXECUTION-15 C: osservazioni economiche (porta del caricatore, due porte del curatore)
+                        'catalog.price_observation_register(text,jsonb)', 'catalog.price_observation_revoke(text,bigint,text)',
+                        'catalog.source_purpose_set(text,text,text,boolean,text)'])));
 
   perform pg_temp.rec('A04', 'nessuna funzione con EXECUTE a PUBLIC (acl presente e senza grantee 0)',
     not exists (select 1 from pg_proc p where p.pronamespace = 'catalog'::regnamespace
