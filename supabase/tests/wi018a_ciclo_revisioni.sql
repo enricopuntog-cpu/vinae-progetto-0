@@ -138,7 +138,7 @@ begin
     and (select count(*) from catalog.source_proposal_evidence where state = 'current') = 5, v_g::text || v_g2::text);
 end $$;
 
-select brain.enqueue_catalog_work(200, 'wi018a') as task_iniziali;
+do $$ begin perform brain.enqueue_catalog_work(200, 'wi018a'); end $$;
 
 -- ===================================================================================================
 -- 2. Revisione significativa: R1 cambia annata. La precedente è superata, ne nasce una nuova
