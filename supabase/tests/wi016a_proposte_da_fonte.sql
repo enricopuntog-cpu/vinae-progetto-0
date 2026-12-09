@@ -69,7 +69,7 @@ begin
       'payload', jsonb_build_object('producer_name', 'Bertani', 'wine', null), 'raw', '{}'::jsonb, 'content_hash', pg_temp.h('l4'))));
   perform catalog.finish_import_run(v_run, 4, '{"test":true,"data_rows":4}');
   v_prod := catalog.add_manual_producer('Produttore Canonico', null, 'wi016a', 'wi016a');
-  v_wine := catalog.add_manual_wine(v_prod, 'Vino Canonico', null, null, null, null, null, null, 'wi016a', 'wi016a');
+  v_wine := catalog.add_manual_wine(v_prod, 'Vino Canonico', null, null, null, 'DOCG', null, null, 'wi016a', 'wi016a');
   perform catalog.assign_official_lwin(v_wine, '1234567', 'wi016a', 'wi016a');
   insert into ctx values ('wine', v_wine::text), ('prod', v_prod::text);
 end $$;

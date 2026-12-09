@@ -235,12 +235,13 @@ begin
   v_approve := pg_temp.admin(format('select public.catalogo_admin_proposta_decidi(%s, ''rifiuta'', ''{}'', ''superata dalla revisione'')', pg_temp.cid('C6')));
   perform pg_temp.rec(17, 'rifiutare una proposta superata resta sempre possibile',
     v_approve like 'OK:%' and (select status from catalog.contributions where id = pg_temp.cid('C6')) = 'rifiutata', v_approve);
-  -- l'impronta della proposta resta quella VISTA dal curatore: la rigenerazione non la sposta in silenzio
+  -- WI-EXECUTION-18: la revisione nuova di un record fa nascere la SUA proposta; la vecchia conserva lo storico (revisione 1) ed è superata
   v_g := catalog.source_proposals_generate('SINT-C', 100, 0, 'wi017c');
-  perform pg_temp.rec(18, 'la rigenerazione non riscrive l''evidenza né duplica: le proposte superate restano superate finché il curatore non decide',
-    (v_g ->> 'proposals_created')::int = 0
-    and (select e.revision from catalog.source_proposal_evidence e where e.contribution_id = pg_temp.cid('C6')) = 1
-    and (select e.state from catalog.source_proposal_evidence e where e.contribution_id = pg_temp.cid('C4')) = 'stale_changed', v_g::text);
+  perform pg_temp.rec(18, 'la rigenerazione dà una proposta alle due revisioni nuove (C4, C6): le vecchie conservano la prova (revisione 1) e sono superate; nessun doppione',
+    (v_g ->> 'proposals_created')::int = 2
+    and (select min(e.revision) from catalog.source_proposal_evidence e where e.external_id = 'C6') = 1
+    and (select count(*) from catalog.source_proposal_evidence e where e.external_id = 'C4') = 2
+    and (select c.status from catalog.contributions c where c.id = pg_temp.cid('C4')) = 'ritirata', v_g::text);
 end $$;
 
 -- ===================================================================================================
@@ -253,7 +254,7 @@ begin
   v_r := catalog.source_proposals_reexamine('SINT-C', 100, 'wi017c');
   v_approve := pg_temp.admin(format('select public.catalogo_admin_proposta_decidi(%s, ''crea'', ''{}'', ''fonte revocata'')', pg_temp.cid('C3')));
   perform pg_temp.rec(19, 'fonte revocata: le proposte aperte passano a «stale_source» e l''approvazione è rifiutata (55000)',
-    (v_r -> 'counts' ->> 'stale_source')::int = 3 and v_approve = '55000' and not exists (select 1 from catalog.wines w where w.name = 'Terzo Vino C 2018'), v_r::text || v_approve);
+    (v_r -> 'counts' ->> 'stale_source')::int = 4 and v_approve = '55000' and not exists (select 1 from catalog.wines w where w.name = 'Terzo Vino C 2018'), v_r::text || v_approve);
 end $$;
 
 -- ===================================================================================================
@@ -265,9 +266,9 @@ select pg_temp.rec(20, 'l''evidenza non è leggibile né scrivibile da anon, aut
   and not has_table_privilege('catalog_loader', 'catalog.source_proposal_evidence', 'insert')
   and (select relrowsecurity from pg_class where oid = 'catalog.source_proposal_evidence'::regclass));
 select pg_temp.rec(21, 'ACL: riesame e generatore solo al curatore; legame e controllo di attualità non raggiungibili da nessun ruolo applicativo',
-  has_function_privilege('catalog_curator', 'catalog.source_proposals_reexamine(text,integer,text)', 'execute')
-  and not has_function_privilege('authenticated', 'catalog.source_proposals_reexamine(text,integer,text)', 'execute')
-  and not has_function_privilege('anon', 'catalog.source_proposals_reexamine(text,integer,text)', 'execute')
+  has_function_privilege('catalog_curator', 'catalog.source_proposals_reexamine(text,integer,text,bigint)', 'execute')
+  and not has_function_privilege('authenticated', 'catalog.source_proposals_reexamine(text,integer,text,bigint)', 'execute')
+  and not has_function_privilege('anon', 'catalog.source_proposals_reexamine(text,integer,text,bigint)', 'execute')
   and not has_function_privilege('authenticated', 'catalog.source_proposal_bind(bigint,uuid,text,text)', 'execute')
   and not has_function_privilege('catalog_curator', 'catalog.source_proposal_bind(bigint,uuid,text,text)', 'execute')
   and not has_function_privilege('authenticated', 'catalog.source_proposal_assert_current(bigint)', 'execute')

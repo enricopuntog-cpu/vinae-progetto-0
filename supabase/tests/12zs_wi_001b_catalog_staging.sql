@@ -125,7 +125,13 @@ begin
                         'catalog.source_proposals_generate(text,integer,bigint,text)',
                         'catalog.source_proposals_unauthorized_list(integer)',
                         -- WI-EXECUTION-17 C: riesame (porta del curatore) e funzioni interne dell'evidenza della proposta (nessuno le esegue direttamente)
-                        'catalog.source_proposals_reexamine(text,integer,text)', 'catalog.source_proposal_current_state(bigint)',
+                        'catalog.source_proposals_reexamine(text,integer,text,bigint)', 'catalog.source_proposal_current_state(bigint)',
+                        -- WI-EXECUTION-18 A e A.2: ciclo delle revisioni (riesame a cursore) e sostegno di annate e formati; le nuove sono interne, senza EXECUTE
+                        'catalog.source_proposal_lock_sources(bigint)', 'catalog.source_proposal_binding_check(bigint,uuid)',
+                        'catalog.source_proposal_supersede_others(bigint,bigint,integer)', 'catalog.source_enrichment_gap(uuid,jsonb)',
+                        'catalog.source_proposal_claims_register(bigint,uuid,text)', 'catalog.contribution_source_support(bigint)',
+                        'catalog.variant_documented(uuid)', 'catalog.format_documented(uuid)', 'catalog.variant_source_backed(text,uuid)',
+                        'catalog.variant_curator_confirm(text,uuid,jsonb,text,text)', 'catalog.variant_evidence_register(bigint,uuid,uuid,boolean,boolean,text)',
                         'catalog.source_proposal_assert_current(bigint)', 'catalog.source_proposal_bind(bigint,uuid,text,text)',
                         -- WI-EXECUTION-12 F: registrazione e ritiro dell'associazione di un codice a barre
                         'catalog.gtin_link(text,uuid,uuid,uuid,text,text,text,text,integer,text,text)', 'catalog.gtin_unlink(bigint,text,text)',
