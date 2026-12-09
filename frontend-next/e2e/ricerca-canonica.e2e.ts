@@ -318,7 +318,14 @@ test.describe.serial("Ricerca canonica nel wizard: catalogo acceso solo in prova
     // Nulla parte da solo.
     expect(richieste.filter((r) => /vini_canonici_per_caratteristiche/.test(r.url))).toEqual([]);
 
-    await page.getByTestId("ricerca-caratteristiche-input").fill("rosso toscano 2016 corposo");
+    // WI-EXECUTION-17 E: l'annata è un vincolo OBBLIGATORIO sull'annata registrata. Nessuna scheda del catalogo di prova ha un'annata
+    // registrata: «2016» non produce risultati e non allarga la ricerca (mai per approssimazione).
+    await page.getByTestId("ricerca-caratteristiche-input").fill("rosso toscano 2016");
+    await page.getByTestId("ricerca-caratteristiche-cerca-btn").click();
+    await expect(page.getByTestId("ricerca-caratteristiche-nessuno-trovato")).toBeVisible();
+    await expect(page.getByTestId("ricerca-caratteristiche-interpretazione")).toContainText("annata 2016");
+
+    await page.getByTestId("ricerca-caratteristiche-input").fill("rosso toscano corposo");
     await page.getByTestId("ricerca-caratteristiche-cerca-btn").click();
     const risultati = page.getByTestId("ricerca-caratteristiche-risultati");
     await expect(risultati).toBeVisible();
@@ -330,7 +337,6 @@ test.describe.serial("Ricerca canonica nel wizard: catalogo acceso solo in prova
     // Ciò che è stato capito e ciò che no, in chiaro.
     await expect(page.getByTestId("ricerca-caratteristiche-interpretazione")).toContainText("luogo Toscana");
     await expect(page.getByTestId("ricerca-caratteristiche-equivalenze")).toContainText("«toscano» come Toscana");
-    await expect(page.getByTestId("ricerca-caratteristiche-preferenze")).toContainText("annata 2016");
     await expect(page.getByTestId("ricerca-caratteristiche-non-interpretabili")).toContainText("gusto");
 
     // Scegliere non applica: serve «Usa questo vino».

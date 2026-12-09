@@ -1,10 +1,10 @@
 "use client";
 
 // WI-EXECUTION-14 / C — «Descrivi il vino» nel passo Identificazione: ricerca per caratteristiche strutturate sul catalogo
-// canonico (colore, stile, luogo, parole del nome). Non è una ricerca vettoriale e non cerca nella tua Cantina né negli annunci.
+// canonico (colore, stile, luogo, annata, non millesimato, formato, denominazione, parole del nome). Non è una ricerca vettoriale e non cerca nella tua Cantina né negli annunci.
 //
 // L'interfaccia dice SEMPRE che cosa è stato capito e che cosa no: i vincoli usati, le equivalenze (es. «toscano» → Toscana), le
-// preferenze che il catalogo non può applicare (annata, formato) e i concetti non documentati (gusto, abbinamento, prezzo…).
+// preferenze che il motore non applica (formato ambiguo, più annate) e i concetti non documentati (vitigno, gusto, abbinamento, prezzo…).
 // I dati entrano nel wizard solo con «Usa questo vino» e come SCELTA PERSONALE (stessa porta della ricerca per nome): nessun
 // vino viene creato, modificato o fuso, nessun collegamento verificato.
 
@@ -41,6 +41,10 @@ export function SintesiInterpretazione({ i }: { i: Interpretazione }) {
     ...(i.vincoli.colore ? [`colore ${{ red: "rosso", white: "bianco", rose: "rosato" }[i.vincoli.colore]}`] : []),
     ...(i.vincoli.stile ? [`stile ${{ still: "fermo", sparkling: "spumante", fortified: "liquoroso" }[i.vincoli.stile]}`] : []),
     ...i.vincoli.luoghi.map((l) => `luogo ${l}`),
+    ...(i.vincoli.annata !== null ? [`annata ${i.vincoli.annata}`] : []),
+    ...(i.vincoli.nonMillesimato ? ["non millesimato"] : []),
+    ...(i.vincoli.formatoMl !== null ? [`formato ${i.vincoli.formatoMl} ml`] : []),
+    ...(i.vincoli.denominazione !== null ? [`denominazione ${i.vincoli.denominazione}`] : []),
   ];
   // Con colore, stile o luogo le parole del nome NON escludono: il database le usa per ordinare. Da sole sono obbligatorie.
   const strutturati = usati.length > 0;
@@ -66,8 +70,8 @@ export function SintesiInterpretazione({ i }: { i: Interpretazione }) {
       {i.preferenze.length > 0 ? (
         <p data-testid="ricerca-caratteristiche-preferenze">
           <b className="text-foreground">Non applicato:</b>{" "}
-          {i.preferenze.map((p) => `${p.tipo} ${p.valore}`).join(", ")} — il catalogo canonico non riporta annata né formato, quindi non
-          filtrano; li scegli tu nei campi.
+          {i.preferenze.map((p) => `${p.tipo} ${p.valore}`).join(", ")} — il valore non è univoco o il motore non lo applica, quindi non
+          filtra; lo scegli tu nei campi.
         </p>
       ) : null}
       {i.nonInterpretabili.length > 0 ? (

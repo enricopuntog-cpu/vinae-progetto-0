@@ -2,21 +2,23 @@
 //
 // Non è un modello e non chiama nulla: è una tabella chiusa di parole italiane. Separa SEMPRE cinque cose, perché l'utente
 // deve poter vedere che cosa è stato davvero usato per cercare:
-//   • vincoli espliciti — colore, stile, luoghi: la ricerca li pretende tutti (mai ignorati per «produrre risultati»); più luoghi
-//     sono alternative fra loro (OR), colore/stile/luogo valgono insieme;
+//   • vincoli espliciti — colore, stile, luoghi, annata, non millesimato, formato, denominazione: la ricerca li pretende tutti (mai
+//     ignorati per «produrre risultati»); più luoghi sono alternative fra loro (OR), tutti i vincoli valgono insieme. Annata, non
+//     millesimato e formato valgono sulla STESSA annata registrata del vino: un vino senza quell'annata/formato registrato non risponde;
 //   • equivalenze — il termine detto e ciò che il catalogo cerca («toscano» → Toscana, «bollicine» → spumante);
 //   • parole del nome — cercano nel nome (produttore + vino): OBBLIGATORIE se sono l'unico criterio, altrimenti solo ORDINANO
 //     (alzano la riga in classifica, non escludono);
-//   • preferenze dichiarate — annata e formato: il catalogo canonico non li ha, quindi NON filtrano;
-//   • concetti non interpretabili — vitigno, gusto, abbinamento, prezzo, ecc.: il catalogo non li documenta, quindi non
-//     diventano filtri e non producono corrispondenze. Sono detti, mai nascosti.
+//   • preferenze dichiarate non applicate — un formato ambiguo (jéroboam, split) o più annate/denominazioni nella stessa richiesta:
+//     il motore ne applica una sola, quindi non si sceglie al posto dell'utente;
+//   • concetti non interpretabili — vitigno, gusto, abbinamento, prezzo, ecc.: il catalogo non li documenta (nessun campo vitigni),
+//     quindi non diventano filtri e non producono corrispondenze. Sono detti, mai nascosti.
 // Nessun attributo viene inventato: ciò che qui non è nella tabella resta una parola del nome o un concetto dichiarato.
 
 export type Colore = "red" | "white" | "rose";
 export type Stile = "still" | "sparkling" | "fortified";
 
 export type Equivalenza = { da: string; a: string };
-export type Preferenza = { tipo: "annata" | "formato"; valore: string };
+export type Preferenza = { tipo: "annata" | "formato" | "denominazione"; valore: string };
 
 export type Interpretazione = {
   /** La descrizione come scritta dall'utente (ritagliata). */
@@ -26,6 +28,14 @@ export type Interpretazione = {
     stile: Stile | null;
     luoghi: string[];
     parole: string[];
+    /** Anno esatto (1950–2049) che il vino deve avere REGISTRATO. */
+    annata: number | null;
+    /** Vero se la richiesta dice «non millesimato»: il vino deve avere registrata un'annata NV. Mai insieme a `annata`. */
+    nonMillesimato: boolean;
+    /** Volume della bottiglia in millilitri (750, 1500…), sulla stessa annata registrata. */
+    formatoMl: number | null;
+    /** Denominazione (attributo del vino o parola del nome), nella forma con cui il catalogo la riporta. */
+    denominazione: string | null;
   };
   equivalenze: Equivalenza[];
   preferenze: Preferenza[];
@@ -163,13 +173,63 @@ const CONCETTI: Array<{ etichetta: string; parole: string[] }> = [
 const INDICE_CONCETTI = new Map<string, string>();
 for (const c of CONCETTI) for (const p of c.parole) INDICE_CONCETTI.set(p, c.etichetta);
 
-const FORMATI: Record<string, string> = {
-  magnum: "magnum (1,5 l)",
-  jeroboam: "jéroboam",
-  mezza: "mezza bottiglia",
-  mezzo: "mezza bottiglia",
-  split: "piccola bottiglia",
+// Formati che hanno UN volume non ambiguo: diventano un vincolo. Jéroboam (3 l in Champagne, 4,5 l a Bordeaux) e «split» (187/200 ml) sono
+// ambigui: restano preferenze dichiarate e NON filtrano.
+const FORMATI_ML: Record<string, { ml: number; etichetta: string }> = {
+  magnum: { ml: 1500, etichetta: "magnum (1,5 l)" },
+  mezza: { ml: 375, etichetta: "mezza bottiglia (37,5 cl)" },
+  mezzo: { ml: 375, etichetta: "mezza bottiglia (37,5 cl)" },
 };
+const FORMATI_AMBIGUI: Record<string, string> = {
+  jeroboam: "jéroboam (il volume dipende dalla zona)",
+  split: "piccola bottiglia (187 o 200 ml)",
+};
+
+// Denominazioni note, nella forma con cui il catalogo le riporta (attributo «denominazione» del vino o parte del nome). Tabella chiusa:
+// una denominazione fuori da qui resta una parola del nome. Champagne, Rioja, Bordeaux… sono già luoghi.
+const DENOMINAZIONI: Array<{ nome: string; chiavi: string[] }> = [
+  { nome: "Barolo", chiavi: ["barolo"] },
+  { nome: "Barbaresco", chiavi: ["barbaresco"] },
+  { nome: "Chianti Classico", chiavi: ["chianti classico"] },
+  { nome: "Chianti", chiavi: ["chianti"] },
+  { nome: "Brunello di Montalcino", chiavi: ["brunello di montalcino"] },
+  { nome: "Brunello", chiavi: ["brunello"] },
+  { nome: "Amarone", chiavi: ["amarone"] },
+  { nome: "Valpolicella", chiavi: ["valpolicella"] },
+  { nome: "Prosecco", chiavi: ["prosecco"] },
+  { nome: "Franciacorta", chiavi: ["franciacorta"] },
+  { nome: "Soave", chiavi: ["soave"] },
+  { nome: "Bolgheri", chiavi: ["bolgheri"] },
+  { nome: "Etna", chiavi: ["etna"] },
+  { nome: "Taurasi", chiavi: ["taurasi"] },
+  { nome: "Pauillac", chiavi: ["pauillac"] },
+  { nome: "Margaux", chiavi: ["margaux"] },
+  { nome: "Pomerol", chiavi: ["pomerol"] },
+  { nome: "Sauternes", chiavi: ["sauternes"] },
+  { nome: "Chablis", chiavi: ["chablis"] },
+  { nome: "Sancerre", chiavi: ["sancerre"] },
+  { nome: "Hermitage", chiavi: ["hermitage"] },
+  { nome: "Saint-Julien", chiavi: ["saint julien", "st julien"] },
+  { nome: "Saint-Emilion", chiavi: ["saint emilion", "st emilion"] },
+  { nome: "Chateauneuf-du-Pape", chiavi: ["chateauneuf du pape"] },
+  { nome: "Ribera del Duero", chiavi: ["ribera del duero"] },
+  { nome: "Priorat", chiavi: ["priorat"] },
+];
+const INDICE_DENOMINAZIONI = new Map<string, string>();
+for (const d of DENOMINAZIONI) for (const k of d.chiavi) INDICE_DENOMINAZIONI.set(k, d.nome);
+const LUNGHEZZA_MASSIMA_DENOMINAZIONE = Math.max(...[...INDICE_DENOMINAZIONI.keys()].map((k) => k.split(" ").length));
+
+// Misure di volume scritte nel testo («75cl», «750 ml», «1,5 l», «0.75 litri»): estratte PRIMA della normalizzazione, perché la virgola
+// decimale sparirebbe. Il volume diventa un formato in millilitri.
+const MISURA_TESTO = /(\d+(?:[.,]\d+)?)\s*(cl|ml|lt|litri|litro|l)\b/giu;
+function volumeMl(numero: string, unita: string): number | null {
+  const n = Number.parseFloat(numero.replace(",", "."));
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const u = unita.toLowerCase();
+  const ml = u === "ml" ? n : u === "cl" ? n * 10 : n * 1000;
+  const intero = Math.round(ml);
+  return Math.abs(ml - intero) < 1e-6 && intero >= 50 && intero <= 100000 ? intero : null;
+}
 
 // Parole che non portano informazione: articoli, preposizioni, verbi della richiesta, «vino».
 const VUOTE = new Set([
@@ -181,14 +241,17 @@ const VUOTE = new Set([
   "dell", "nell", "dall", "all", "sull", "sul", "sulla", "sui", "negli", "nei", "nelle", "dai", "dagli", "dalle", "dalla", "quest", "quell",
 ]);
 
-// Misure scritte attaccate («75cl», «750ml», «1,5l» → «1 5l»): sono un formato, non una parola del nome.
-const MISURA = /^\d+(cl|ml|l|lt)$/;
-
 const ANNATA = /^(19[5-9]\d|20[0-4]\d)$/;
 
 export function interpretaDomanda(grezzo: string): Interpretazione {
   const testo = grezzo.trim().slice(0, LUNGHEZZA_MASSIMA_DESCRIZIONE);
-  const parole = normalizzaParole(testo);
+  // misure di volume: estratte e tolte dal testo prima di separare le parole
+  const volumi: Array<{ ml: number | null; scritto: string }> = [];
+  const senzaMisure = testo.replace(MISURA_TESTO, (tutto, numero: string, unita: string) => {
+    volumi.push({ ml: volumeMl(numero, unita), scritto: tutto.replace(/\s+/g, "") });
+    return " ";
+  });
+  const parole = normalizzaParole(senzaMisure);
 
   let colore: Colore | null = null;
   let conflittoColore = false;
@@ -199,6 +262,10 @@ export function interpretaDomanda(grezzo: string): Interpretazione {
   const preferenze: Preferenza[] = [];
   const nonInterpretabili: string[] = [];
   const paroleNome: string[] = [];
+  const annate: number[] = [];
+  const formatiMl: Array<{ ml: number; etichetta: string }> = [];
+  const denominazioni: string[] = [];
+  let nonMillesimato = false;
 
   const aggiungiUnica = (lista: string[], v: string) => {
     if (!lista.includes(v)) lista.push(v);
@@ -209,6 +276,33 @@ export function interpretaDomanda(grezzo: string): Interpretazione {
 
   let i = 0;
   while (i < parole.length) {
+    // «non millesimato», «senza annata», «nv»
+    if ((parole[i] === "non" && parole[i + 1] === "millesimato") || (parole[i] === "senza" && parole[i + 1] === "annata")) {
+      nonMillesimato = true;
+      aggiungiEquivalenza(parole.slice(i, i + 2).join(" "), "non millesimato");
+      i += 2;
+      continue;
+    }
+    if (parole[i] === "nv") {
+      nonMillesimato = true;
+      aggiungiEquivalenza("nv", "non millesimato");
+      i += 1;
+      continue;
+    }
+    // denominazioni di più parole: si prova prima la sequenza più lunga
+    let denominazione: { nome: string; usate: number; testo: string } | null = null;
+    for (let n = Math.min(LUNGHEZZA_MASSIMA_DENOMINAZIONE, parole.length - i); n >= 1 && !denominazione; n--) {
+      const chiave = parole.slice(i, i + n).join(" ");
+      const nome = INDICE_DENOMINAZIONI.get(chiave);
+      if (nome) denominazione = { nome, usate: n, testo: chiave };
+    }
+    if (denominazione) {
+      aggiungiUnica(denominazioni, denominazione.nome);
+      // l'equivalenza si mostra solo se la forma del catalogo differisce da ciò che è stato scritto («st emilion» → Saint-Emilion)
+      if (normalizzaParole(denominazione.nome).join(" ") !== denominazione.testo) aggiungiEquivalenza(denominazione.testo, `denominazione ${denominazione.nome}`);
+      i += denominazione.usate;
+      continue;
+    }
     // luoghi di più parole: si prova prima la sequenza più lunga
     let luogo: { nome: string; usate: number; testo: string } | null = null;
     for (let n = Math.min(LUNGHEZZA_MASSIMA_LUOGO, parole.length - i); n >= 1 && !luogo; n--) {
@@ -240,16 +334,17 @@ export function interpretaDomanda(grezzo: string): Interpretazione {
       continue;
     }
     if (ANNATA.test(p)) {
-      if (!preferenze.some((x) => x.tipo === "annata" && x.valore === p)) preferenze.push({ tipo: "annata", valore: p });
+      if (!annate.includes(Number(p))) annate.push(Number(p));
       continue;
     }
-    const f = FORMATI[p];
+    const f = FORMATI_ML[p];
     if (f) {
-      if (!preferenze.some((x) => x.tipo === "formato" && x.valore === f)) preferenze.push({ tipo: "formato", valore: f });
+      if (!formatiMl.some((x) => x.ml === f.ml)) formatiMl.push(f);
       continue;
     }
-    if (MISURA.test(p)) {
-      if (!preferenze.some((x) => x.tipo === "formato" && x.valore === p)) preferenze.push({ tipo: "formato", valore: p });
+    const ambiguo = FORMATI_AMBIGUI[p];
+    if (ambiguo) {
+      if (!preferenze.some((x) => x.tipo === "formato" && x.valore === ambiguo)) preferenze.push({ tipo: "formato", valore: ambiguo });
       continue;
     }
     const concetto = INDICE_CONCETTI.get(p);
@@ -278,11 +373,40 @@ export function interpretaDomanda(grezzo: string): Interpretazione {
     nonInterpretabili.push("stili in contrasto: nessuno applicato");
   }
 
+  // misure di volume: un volume valido è un formato; uno non valido (es. «3 l» fuori dal catalogo non esiste, «0,3 cl») resta dichiarato
+  for (const v of volumi) {
+    if (v.ml === null) {
+      if (!preferenze.some((x) => x.tipo === "formato" && x.valore === v.scritto)) preferenze.push({ tipo: "formato", valore: v.scritto });
+    } else if (!formatiMl.some((x) => x.ml === v.ml)) {
+      formatiMl.push({ ml: v.ml, etichetta: v.scritto });
+    }
+  }
+  // Il motore applica UN'annata, UN formato, UNA denominazione. Più valori diversi nella stessa richiesta: nessuno si applica
+  // (non si sceglie al posto dell'utente) e lo si dice.
+  let annata: number | null = null;
+  if (annate.length === 1) annata = annate[0];
+  else if (annate.length > 1) nonInterpretabili.push(`più annate (${annate.join(", ")}): nessuna applicata`);
+  let formatoMl: number | null = null;
+  if (formatiMl.length === 1) formatoMl = formatiMl[0].ml;
+  else if (formatiMl.length > 1) nonInterpretabili.push(`più formati (${formatiMl.map((x) => x.etichetta).join(", ")}): nessuno applicato`);
+  let denominazioneScelta: string | null = null;
+  if (denominazioni.length === 1) denominazioneScelta = denominazioni[0];
+  else if (denominazioni.length > 1) nonInterpretabili.push(`più denominazioni (${denominazioni.join(", ")}): nessuna applicata`);
+  if (annata !== null && nonMillesimato) {
+    annata = null;
+    nonMillesimato = false;
+    nonInterpretabili.push("annata e «non millesimato» insieme sono una contraddizione: nessuno dei due applicato");
+  }
+
   const vincoli = {
     colore,
     stile,
     luoghi: luoghi.slice(0, MAX_LUOGHI),
     parole: paroleNome.slice(0, MAX_PAROLE),
+    annata,
+    nonMillesimato,
+    formatoMl,
+    denominazione: denominazioneScelta,
   };
   if (luoghi.length > MAX_LUOGHI) nonInterpretabili.push(`troppi luoghi: usati i primi ${MAX_LUOGHI}`);
   if (paroleNome.length > MAX_PAROLE) nonInterpretabili.push(`troppe parole: usate le prime ${MAX_PAROLE}`);
@@ -295,6 +419,9 @@ export function interpretaDomanda(grezzo: string): Interpretazione {
       : equivalenze,
     preferenze,
     nonInterpretabili,
-    eseguibile: Boolean(vincoli.colore || vincoli.stile || vincoli.luoghi.length > 0 || vincoli.parole.length > 0),
+    eseguibile: Boolean(
+      vincoli.colore || vincoli.stile || vincoli.luoghi.length > 0 || vincoli.parole.length > 0 || vincoli.annata !== null ||
+        vincoli.nonMillesimato || vincoli.formatoMl !== null || vincoli.denominazione !== null,
+    ),
   };
 }

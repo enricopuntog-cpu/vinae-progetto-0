@@ -36,10 +36,26 @@ describe("WI-EXECUTION-14 / C — porta client della ricerca per caratteristiche
     expect(r.ok).toBe(true);
   });
 
-  it("annata, formato e concetti non interpretabili non arrivano mai al server", async () => {
+  it("annata, formato e denominazione arrivano al server come vincoli; i concetti non interpretabili (gusto) no", async () => {
     const c = cliente(async () => ({ data: [], error: null }));
     await cercaPerCaratteristiche(c, interpretaDomanda("Barolo 2015 magnum corposo"));
-    expect(c.chiamate[0].argomenti).toEqual({ p_colore: null, p_stile: null, p_luoghi: [], p_testo: ["barolo"], p_limite: 15 });
+    expect(c.chiamate[0].argomenti).toEqual({
+      p_colore: null, p_stile: null, p_luoghi: [], p_testo: [], p_limite: 15, p_annata: 2015, p_formato_ml: 1500, p_denominazione: "Barolo",
+    });
+  });
+
+  it("non millesimato è inviato come vero; senza questi vincoli la richiesta ha la forma di sempre (nessun argomento nuovo)", async () => {
+    const c = cliente(async () => ({ data: [], error: null }));
+    await cercaPerCaratteristiche(c, interpretaDomanda("spumante NV"));
+    expect(c.chiamate[0].argomenti).toEqual({ p_colore: null, p_stile: "sparkling", p_luoghi: [], p_testo: [], p_limite: 15, p_non_millesimato: true });
+    await cercaPerCaratteristiche(c, interpretaDomanda("rosso toscano"));
+    expect(Object.keys(c.chiamate[1].argomenti)).toEqual(["p_colore", "p_stile", "p_luoghi", "p_testo", "p_limite"]);
+  });
+
+  it("le corrispondenze nuove sono leggibili e un'etichetta sconosciuta non viene inventata", () => {
+    expect(motiviDaCorrispondenze(["annata", "non_millesimato", "formato", "denominazione", "inventata", "parola:rosso"])).toEqual([
+      "Annata", "Non millesimato", "Formato", "Denominazione", "Nel nome: «rosso»",
+    ]);
   });
 
   it("senza vincoli né parole non fa nessuna richiesta", async () => {

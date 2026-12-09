@@ -46,15 +46,16 @@ describe("RicercaCaratteristiche", () => {
 
   it("mostra che cosa è stato capito: vincoli, equivalenze, preferenze non applicate, concetti non usabili", async () => {
     const richieste = monta({ ok: true, data: [RISULTATO] });
-    scrivi("rosso toscano 2015 corposo");
+    scrivi("rosso toscano 2015 jeroboam corposo");
     premiCerca();
     await waitFor(() => expect(screen.getByTestId("ricerca-caratteristiche-interpretazione")).toBeTruthy());
     expect(richieste[0].vincoli).toMatchObject({ colore: "red", luoghi: ["Toscana"] });
     const sintesi = screen.getByTestId("ricerca-caratteristiche-interpretazione").textContent ?? "";
     expect(sintesi).toContain("colore rosso");
     expect(sintesi).toContain("luogo Toscana");
+    expect(sintesi).toContain("annata 2015");
     expect(screen.getByTestId("ricerca-caratteristiche-equivalenze").textContent).toContain("«toscano» come Toscana");
-    expect(screen.getByTestId("ricerca-caratteristiche-preferenze").textContent).toContain("annata 2015");
+    expect(screen.getByTestId("ricerca-caratteristiche-preferenze").textContent).toContain("jéroboam");
     expect(screen.getByTestId("ricerca-caratteristiche-non-interpretabili").textContent).toContain("gusto");
   });
 
@@ -125,10 +126,10 @@ describe("onestà delle parole del nome (revisione WI-EXECUTION-14)", () => {
 
   it("da sole le parole sono vincoli obbligatori e lo si dice", async () => {
     monta({ ok: true, data: [RISULTATO] });
-    scrivi("barolo riserva");
+    scrivi("sassicaia tenuta");
     premiCerca();
     await screen.findByTestId("ricerca-caratteristiche-interpretazione");
-    expect(screen.getByTestId("ricerca-caratteristiche-interpretazione").textContent).toContain("nel nome «barolo»");
+    expect(screen.getByTestId("ricerca-caratteristiche-interpretazione").textContent).toContain("nel nome «sassicaia»");
     expect(screen.queryByTestId("ricerca-caratteristiche-parole-ordinano")).toBeNull();
   });
 
@@ -148,5 +149,20 @@ describe("onestà delle parole del nome (revisione WI-EXECUTION-14)", () => {
     fireEvent.click(screen.getByTestId("ricerca-caratteristiche-usa-btn"));
     scrivi("bianco");
     expect(await screen.findByTestId("ricerca-caratteristiche-superata")).toBeTruthy();
+  });
+});
+
+describe("annata, formato, denominazione mostrati e inviati (WI-EXECUTION-17 E)", () => {
+  it("i vincoli nuovi compaiono in «Cerco» e nella richiesta al server; «Non applicato» resta per ciò che il motore non applica", async () => {
+    const richieste = monta({ ok: true, data: [RISULTATO] });
+    scrivi("Barolo 2015 magnum jeroboam");
+    premiCerca();
+    await waitFor(() => expect(screen.getByTestId("ricerca-caratteristiche-interpretazione")).toBeTruthy());
+    expect(richieste[0].vincoli).toMatchObject({ annata: 2015, formatoMl: 1500, denominazione: "Barolo" });
+    const sintesi = screen.getByTestId("ricerca-caratteristiche-interpretazione").textContent ?? "";
+    expect(sintesi).toContain("annata 2015");
+    expect(sintesi).toContain("formato 1500 ml");
+    expect(sintesi).toContain("denominazione Barolo");
+    expect(screen.getByTestId("ricerca-caratteristiche-preferenze").textContent).toContain("jéroboam");
   });
 });
