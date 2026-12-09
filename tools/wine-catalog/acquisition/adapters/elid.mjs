@@ -93,6 +93,8 @@ export async function fetchCatalogPage({ after = null, limit = 100, q = null }, 
     // il tempo massimo vale per intestazioni E corpo: il timer si ferma solo a lettura finita
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 30_000);
+    // ogni tentativo verso il titolare si conta PRIMA di partire (anche se poi fallisce o il processo muore)
+    await deps.onRequest?.();
     try {
       res = await fetchImpl(url, { method: 'GET', redirect: 'error', headers: { Accept: 'application/json', 'User-Agent': userAgent }, signal: controller.signal });
     } catch {
@@ -160,6 +162,9 @@ export async function acquireCatalog({ maxRecords, pageSize = 100, q = null, sta
   let stopped = null;
   let nextCursor = startAfter;
   let first = true;
+  // il conteggio è per RICHIESTA (non per pagina riuscita): `deps.countRequest` lo scrive sul registro condiviso e restituisce
+  // il registro aggiornato; senza, si conta solo in memoria (prove)
+  const pageDeps = { ...deps, onRequest: async () => { currentLedger = deps.countRequest ? await deps.countRequest() : ledgerWithPage(currentLedger, deps.now()); } };
   while (seen < maxRecords) {
     if (pagesUsedToday(currentLedger, deps.now()) >= Math.min(maxPagesPerDay, ELID_PROFILE.access.limits.catalog_pages_per_day)) {
       stopped = { reason: 'daily_page_cap' };
@@ -169,7 +174,7 @@ export async function acquireCatalog({ maxRecords, pageSize = 100, q = null, sta
     first = false;
     let page;
     try {
-      page = await fetchCatalogPage({ after, limit: Math.min(pageSize, maxRecords - seen), q }, deps);
+      page = await fetchCatalogPage({ after, limit: Math.min(pageSize, maxRecords - seen), q }, pageDeps);
     } catch (e) {
       if (e instanceof AcquisitionStop) {
         stopped = { reason: e.reason, ...e.detail };
@@ -177,7 +182,6 @@ export async function acquireCatalog({ maxRecords, pageSize = 100, q = null, sta
       }
       throw e;
     }
-    currentLedger = ledgerWithPage(currentLedger, deps.now());
     const data = Array.isArray(page.body?.data) ? page.body.data : null;
     if (data === null) {
       stopped = { reason: 'schema_drift_no_data_array' };

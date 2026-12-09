@@ -17,6 +17,7 @@ import { producerRelation, producerCoherent, countryKey } from '../acquisition/l
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SHA = 'a'.repeat(64);
+const COMPLETE_COV = { mode: 'complete', scope: null, proof: 'file_fully_parsed' };
 
 function validIdentity(over = {}) {
   const r = blankRecord({
@@ -301,7 +302,7 @@ const rowsOf = (n) => Array.from({ length: n }, (_, i) => ({ ...toStagingRow(val
 
 test('stageToDatabase: a lotti, protocollo generico, eligibility non arriva al database', async () => {
   const db = fakeDb();
-  const out = await stageToDatabase(db, { sourceCode: 'ELID-WINE', snapshot: SNAP, rows: rowsOf(5), batchSize: 2 });
+  const out = await stageToDatabase(db, { sourceCode: 'ELID-WINE', snapshot: SNAP, coverage: COMPLETE_COV, rows: rowsOf(5), batchSize: 2 });
   assert.equal(out.mode, 'stage');
   assert.equal(out.staged.received, 5);
   const stages = db.calls.filter((c) => c.text.includes('stage_source_records'));
@@ -309,19 +310,20 @@ test('stageToDatabase: a lotti, protocollo generico, eligibility non arriva al d
   assert.ok(!stages[0].params[1].includes('eligibility'));
   assert.ok(db.calls.at(-1).text.includes('finish_import_run'));
   assert.equal(db.calls[0].params[0], 'ELID-WINE');
-  assert.equal(db.calls[0].params[1], SHA);
+  assert.match(db.calls[0].params[1], /^[0-9a-f]{64}$/);
+  assert.notEqual(db.calls[0].params[1], SHA, 'identità dello staging = identità dell acquisizione, non i soli byte');
 });
 
 test('stageToDatabase: snapshot già corrente → salta, nessuna scrittura', async () => {
   const db = fakeDb({ mode: 'skipped' });
-  const out = await stageToDatabase(db, { sourceCode: 'ELID-WINE', snapshot: SNAP, rows: rowsOf(3) });
+  const out = await stageToDatabase(db, { sourceCode: 'ELID-WINE', snapshot: SNAP, coverage: COMPLETE_COV, rows: rowsOf(3) });
   assert.equal(out.mode, 'skipped');
   assert.equal(db.calls.length, 1);
 });
 
 test('stageToDatabase: un errore a metà chiude il tentativo (fail_import_run) e risale', async () => {
   const db = fakeDb({ failOnStage: true });
-  await assert.rejects(stageToDatabase(db, { sourceCode: 'ELID-WINE', snapshot: SNAP, rows: rowsOf(3) }), /boom/);
+  await assert.rejects(stageToDatabase(db, { sourceCode: 'ELID-WINE', snapshot: SNAP, coverage: COMPLETE_COV, rows: rowsOf(3) }), /boom/);
   assert.ok(db.calls.some((c) => c.text.includes('fail_import_run')));
   assert.ok(!db.calls.some((c) => c.text.includes('finish_import_run')));
 });
