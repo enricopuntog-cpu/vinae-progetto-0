@@ -173,7 +173,7 @@ end $$;
 do $$
 declare
   v_n integer;
-  v_sig text := 'public.vini_canonici_per_caratteristiche(text, text, text[], text[], integer, integer, boolean, integer, text)';
+  v_sig text := 'public.vini_canonici_per_caratteristiche(text, text, text[], text[], integer, integer, boolean, integer, text, text)';
 begin
   update catalog.public_projection_settings set enabled = false;
   set local role authenticated;

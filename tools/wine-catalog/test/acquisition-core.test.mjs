@@ -340,3 +340,26 @@ test('producerRelation: stesso nucleo = variante da curatore, mai conferma; prod
   assert.equal(producerCoherent('Cantine Bertani', 'Bertani'), false); // la coerenza forte non si allarga
   assert.equal(countryKey('USA'), countryKey('United States of America'));
 });
+
+test('vitigni (WI-EXECUTION-18 B): servono lo scopo, la percentuale è solo se documentata, il disciplinare non è una composizione', () => {
+  const ok = validIdentity({ grapes: [{ name: 'Nebbiolo', percent: 100 }], grapes_scope: 'wine_composition' });
+  assert.equal(validateRecord(ok).ok, true);
+  const senzaPercentuale = validIdentity({ grapes: [{ name: 'Sangiovese' }, { name: 'Canaiolo', percent: null }], grapes_scope: 'wine_composition' });
+  assert.equal(validateRecord(senzaPercentuale).ok, true);
+  const disciplinare = validIdentity({ grapes: [{ name: 'Nebbiolo', percent: 85 }], grapes_scope: 'denomination_disciplinary' });
+  assert.equal(validateRecord(disciplinare).ok, true); // valido come dato; il database lo ignora come composizione
+  assert.equal(validateRecord(validIdentity({ grapes: [{ name: 'Merlot' }] })).errors.some((e) => e.code === 'grapes_without_scope'), true);
+  assert.equal(validateRecord(validIdentity({ grapes: [{ name: 'Merlot' }], grapes_scope: 'altro' })).errors.some((e) => e.code === 'grapes_without_scope'), true);
+  assert.equal(validateRecord(validIdentity({ grapes_scope: 'wine_composition' })).errors.some((e) => e.code === 'bad_grapes_scope'), true);
+  for (const percent of [0, -5, 101, '50']) {
+    const v = validateRecord(validIdentity({ grapes: [{ name: 'Merlot', percent }], grapes_scope: 'wine_composition' }));
+    assert.equal(v.errors.some((e) => e.code === 'bad_grapes'), true, `percent ${JSON.stringify(percent)}`);
+  }
+  const somma = validateRecord(validIdentity({ grapes: [{ name: 'Merlot', percent: 70 }, { name: 'Syrah', percent: 40 }], grapes_scope: 'wine_composition' }));
+  assert.equal(somma.errors.some((e) => e.code === 'grapes_percent_over_100'), true);
+  assert.equal(validateRecord(validIdentity({ grapes: [{ name: 'Merlot' }, { name: ' merlot ' }], grapes_scope: 'wine_composition' })).errors.some((e) => e.code === 'grapes_repeated'), true);
+  assert.equal(validateRecord(validIdentity({ grapes: [{ name: 'Merlot' }], grapes_scope: 'wine_composition' })).errors.some((e) => e.code === 'bad_grapes'), true);
+  // un campo estraneo (per esempio il codice di vitigno di una fonte senza diritti) non entra
+  const codice = validateRecord(validIdentity({ grapes: [{ name: 'Merlot', variety_code: 'X1' }], grapes_scope: 'wine_composition' }));
+  assert.equal(codice.errors.some((e) => e.code === 'bad_grapes'), true);
+});
