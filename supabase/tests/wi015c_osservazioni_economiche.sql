@@ -176,8 +176,8 @@ select pg_temp.rec(3, 'una fonte REVOCATA non può ricevere finalità (42501); u
   and pg_temp.cura($q$select catalog.source_purpose_set('wi015c', 'WI015C-FONTE', 'prezzi_asta', true, '  ')::text$q$) = '22023'
   and pg_temp.cura($q$select catalog.source_purpose_set('wi015c', 'WI015C-FONTE', 'prezzi_inventati', true, 'nota')::text$q$) = '23514'
   and pg_temp.cura($q$select catalog.source_purpose_set('wi015c', 'NON-ESISTE', 'prezzi_asta', true, 'nota')::text$q$) = 'P0002');
-select pg_temp.cura($q$select catalog.source_purpose_set('wi015c', 'WI015C-FONTE', 'prezzi_asta', true, 'asta documentata (fixture)')::text$q$);
-select pg_temp.cura($q$select catalog.source_purpose_set('wi015c', 'WI015C-RETAIL', 'prezzi_retail', true, 'listino documentato (fixture)')::text$q$);
+select pg_temp.salva('ign', pg_temp.cura($q$select catalog.source_purpose_set('wi015c', 'WI015C-FONTE', 'prezzi_asta', true, 'asta documentata (fixture)')::text$q$));
+select pg_temp.salva('ign', pg_temp.cura($q$select catalog.source_purpose_set('wi015c', 'WI015C-RETAIL', 'prezzi_retail', true, 'listino documentato (fixture)')::text$q$));
 select pg_temp.rec(4, 'la finalità «asta» di una fonte NON autorizza il retail della stessa fonte né l''asta di un''altra fonte (per fonte e per categoria)',
   pg_temp.carica(pg_temp.o('WI015C-FONTE', 'a2', 'retail_pubblicato', pg_temp.f('w'), 2018, 750, 20000)) = '42501'
   and pg_temp.carica(pg_temp.o('WI015C-SOLOANAG', 'a3', 'asta_aggiudicata', pg_temp.f('w'), 2018, 750, 20000)) = '42501'
@@ -310,12 +310,12 @@ select pg_temp.rec(27, 'il collegamento a un''altra annata non attribuisce: la r
 -- ---------------------------------------------------------------------------------------------
 -- 28-34. Governance: finalità, osservazione, fonte, ritiro dell'identità
 -- ---------------------------------------------------------------------------------------------
-select pg_temp.cura($q$select catalog.source_purpose_set('wi015c', 'WI015C-FONTE', 'prezzi_asta', false, 'finalità ritirata (fixture)')::text$q$);
+select pg_temp.salva('ign', pg_temp.cura($q$select catalog.source_purpose_set('wi015c', 'WI015C-FONTE', 'prezzi_asta', false, 'finalità ritirata (fixture)')::text$q$));
 select pg_temp.rec(28, 'la REVOCA della finalità esclude subito tutte le osservazioni di quella fonte e categoria dalla lettura (le righe restano come prova)',
   pg_temp.n_est(pg_temp.esterne('a', 'wi015c-vino-2018')) = 0 and (select count(*) >= 3 from catalog.price_observations where source_id = (select id from catalog.sources where code = 'WI015C-FONTE')));
 select pg_temp.rec(29, 'con la finalità revocata non si registra altro (42501)',
   pg_temp.carica(pg_temp.o('WI015C-FONTE', 'dopo-revoca', 'asta_aggiudicata', pg_temp.f('w'), 2018, 750, 20000)) = '42501');
-select pg_temp.cura($q$select catalog.source_purpose_set('wi015c', 'WI015C-FONTE', 'prezzi_asta', true, 'ri-autorizzata (fixture)')::text$q$);
+select pg_temp.salva('ign', pg_temp.cura($q$select catalog.source_purpose_set('wi015c', 'WI015C-FONTE', 'prezzi_asta', true, 'ri-autorizzata (fixture)')::text$q$));
 select pg_temp.rec(30, 'la ri-autorizzazione riporta le osservazioni in lettura (nessuna riscrittura)',
   pg_temp.n_est(pg_temp.esterne('a', 'wi015c-vino-2018')) = 3);
 select pg_temp.salva('id_asta1', (select id::text from catalog.price_observations where source_observation_id = 'asta-1'));
