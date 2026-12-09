@@ -507,3 +507,20 @@ Control Center mostra le evidenze degli agenti e Sentinel ha **36** controlli (t
 evidenze fotografiche). Stato, limiti e gate in
 [`wine-intelligence/WI_020_COLLEGAMENTI.md`](wine-intelligence/WI_020_COLLEGAMENTI.md). Nessun agente o job si
 accende con WI-020.
+
+## 12. WI-EXECUTION-18 C: riconciliazione dell'esecuzione
+
+Il ciclo di un task che propone una modifica al catalogo è: **contesto → analisi dell'agente → `in_approvazione` → decisione dell'admin (`approva`, nulla viene eseguito) → il curatore applica con la
+porta del dominio (`catalogo_admin_proposta_decidi`) → `conferma_eseguito` → `completato`**. L'agente non ha alcun potere oltre la consegna: approvare, confermare, riconciliare, scrivere sul catalogo
+o sulle anomalie e disabilitare un agente sono negati al suo login (prova con credenziale vera in `wi018c_ciclo_operativo.sh`).
+
+Dalla migration `20261223100000` la conferma è **verificata dal server**: `brain.task_reconcile(task)` (interna, nessun `EXECUTE` per `public`, `anon`, `authenticated`, `service_role`) confronta la proposta
+dell'agente con lo stato della proposta nel catalogo e `azienda_admin_task_decidi` rifiuta `conferma_eseguito` con `55000` se la proposta è ancora aperta e l'agente proponeva una modifica (`collega`, `crea`); le azioni che chiedono solo di guardare o attendere, o sconosciute, si confermano. Ogni conferma di un task di catalogo registra
+l'evento `task.riconciliazione` (solo `esito`, `azione_proposta`, `stato_proposta`; nessun dato personale) con esito `conforme`, `difforme`, `non_applicabile` (azione limitata a una lista chiusa). «Difforme» non blocca: il curatore può decidere
+diversamente da quanto l'agente suggerisce, e l'esito resta in evidenza. Dettagli, prove e limiti in
+[`wine-intelligence/WI_EXECUTION_18_OPERATIONAL_READINESS.md`](wine-intelligence/WI_EXECUTION_18_OPERATIONAL_READINESS.md) (Fase C).
+
+| Prova | Che cosa dimostra |
+|---|---|
+| `supabase/tests/wi018c_riconciliazione.sql` | esiti della riconciliazione, blocco della conferma prematura, difforme, conflitto, ritirata, ACL, impronta |
+| `supabase/tests/wi018c_ciclo_operativo.sh` | ciclo completo con processi veri: analisi, approvazione, applicazione, riconciliazione, chiusura, Data Quality successivo, anomalie persistenti, dieci tentativi non autorizzati negati |
