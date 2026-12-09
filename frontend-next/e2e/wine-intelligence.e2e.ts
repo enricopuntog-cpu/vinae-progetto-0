@@ -296,16 +296,15 @@ test.describe.serial("WI-020 · Wine Intelligence collegata @smoke @cross", () =
 
   test("riferimenti di mercato multi-fonte: blocchi distinti, nessun prezzo imposto, nessun residuo (WI-EXECUTION-15)", async ({ browser, diagnostica }, info) => {
     const annata = Number(leggiDalDatabase(`select annata from public.wines where id = '${collegata.wineId}';`));
-    expect(
-      leggiDalDatabase(`select count(*) from catalog.wine_links where status = 'active';`),
-      "il collegamento è attivato dal caso del curatore",
-    ).toBe("1");
+    // il caso è autonomo: se il curatore non ha ancora attivato il collegamento proposto, lo attiva qui (stessa porta del catalogo)
+    eseguiSql("select catalog.review_wine_link(l.id, 'activate', 'wi015e2e') from catalog.wine_links l where l.status = 'proposed';");
+    expect(leggiDalDatabase("select count(*) from catalog.wine_links where status = 'active';")).toBe("1");
     const vino = canonico.vino;
     eseguiSql(`insert into catalog.sources (code, name, license, authorization_status, trust_tier, verified_at)
       values ('WI015E2E', 'Fonte sintetica WI-015 E2E', 'Uso di prova (fixture sintetica)', 'authorized', 2, current_date)
       on conflict (code) do nothing;
       update private.prezzi_settings set valutazione_utenti_enabled = true, riferimenti_multifonte_enabled = true;
-      do $
+      do $$
       declare i int;
       begin
         set local role catalog_curator;
@@ -328,7 +327,7 @@ test.describe.serial("WI-020 · Wine Intelligence collegata @smoke @cross", () =
             'evidenza', 'ev:a' || i, 'osservato_il', now() - interval '5 days'));
         end loop;
         reset role;
-      end $;`);
+      end $$;`);
     try {
       const { contesto, page } = await pagina(browser, "altro", info, diagnostica);
       await page.goto(`/annuncio/${annuncioCollegato.slug}`);
