@@ -81,7 +81,7 @@ export const BCL_PROFILE = Object.freeze({
     kind: 'official_open_data_file',
     // Il file mensile (CSV) ospitato dal catalogo dati di BC. Host e percorso sono un elenco chiuso.
     allowed_hosts: Object.freeze(['catalogue.data.gov.bc.ca']),
-    path_pattern: /^\/dataset\/e43be180-7511-4e6f-84d3-ad6c9f5c3e2b\/resource\/[0-9a-f-]{36}\/download\/[a-z0-9_.-]+\.csv$/,
+    path_pattern: /^\/dataset\/e43be180-7511-4e6f-84d3-ad6c9f5c3e2b\/resource\/[0-9a-f-]{36}\/download\/[a-z0-9_.-]+\.csv$/i,
     max_bytes: 100 * 1024 * 1024,
   }),
   columns: BCL_COLUMNS,

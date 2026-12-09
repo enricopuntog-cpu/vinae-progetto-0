@@ -423,3 +423,122 @@ test('economico: mese ignoto, importi e valute non validi restano fermi; solo ca
   assert.equal(bad.ready.length, 0);
   assert.throws(() => toPriceObservations([base], { listingMonth: '2026-08' }), /codice della fonte/);
 });
+
+// ------------------------------------------------------------------------------------------------ correzioni di revisione
+import { reducePage, readCapped } from '../acquisition/adapters/elid.mjs';
+import { sanitizeRawValue, normalizeGtin, cleanText, contentHashOf, validateRecord, blankRecord } from '../acquisition/contract.mjs';
+import { assertPrivateRoot } from '../acquisition/snapshot.mjs';
+import { mkdirSync, existsSync } from 'node:fs';
+
+test('ELID: lo snapshot non conserva i campi senza licenza né i campi imprevisti, solo il loro conteggio', () => {
+  const page = { request: {}, received_at: 'x', body: { data: [{ ...entry(1), variety_code: 'PINOT', scheda_annata: { alcol: 13.5 }, constructor: 'x' }], next_cursor: null } };
+  const out = reducePage(page);
+  const text = JSON.stringify(out);
+  assert.ok(!/variety_code|PINOT|scheda_annata|13\.5/.test(text.replace(/"discarded_fields":\{[^}]*\}/, '')));
+  assert.deepEqual(out.discarded_fields, { variety_code: 1, scheda_annata: 1, '~constructor': 1 });
+  assert.equal(out.body.data[0].elid, 'IT-TST-0001');
+});
+
+test('raw: nessun NUL, testi con tetto, oggetti scartati, elenchi limitati', () => {
+  assert.equal(sanitizeRawValue('Foo\u0000Bar'), 'Foo Bar');
+  assert.equal(sanitizeRawValue('x'.repeat(1000)).length, 300);
+  assert.equal(sanitizeRawValue({ a: 1 }), undefined);
+  assert.equal(sanitizeRawValue(Array.from({ length: 500 }, (_, i) => String(i))).length, 20);
+  const out = parseElidPages(`${JSON.stringify({ body: { data: [{ ...entry(1), producer_name: 'Foo\u0000Bar', lwins: Array.from({ length: 1000 }, () => '1234567') }] } })}\n`, CTX);
+  assert.ok(!JSON.stringify(out.records.map((r) => r.raw)).includes('\\u0000'));
+  assert.ok(out.records.every((r) => !r.raw.lwins || r.raw.lwins.length <= 20));
+});
+
+test('ELID: il corpo ha un tetto reale anche senza Content-Length (flusso senza fine)', async () => {
+  const endless = new ReadableStream({ pull(c) { c.enqueue(new TextEncoder().encode('x'.repeat(1024 * 1024))); } });
+  const res = new Response(endless, { status: 200, headers: { 'content-type': 'application/json' } });
+  await assert.rejects(readCapped(res, 2 * 1024 * 1024, () => new AcquisitionStop('response_too_large')), (e) => e.reason === 'response_too_large');
+  const d = deps([new Response(new ReadableStream({ pull(c) { c.enqueue(new TextEncoder().encode('x'.repeat(1024 * 1024))); } }), { status: 200, headers: { 'content-type': 'application/json' } })]);
+  await assert.rejects(fetchCatalogPage({ limit: 10 }, d), (e) => e.reason === 'response_too_large');
+});
+
+test('BC fetch: la porta non standard non passa l\'elenco chiuso; il nome file maiuscolo sì', async () => {
+  const good = 'https://catalogue.data.gov.bc.ca/dataset/e43be180-7511-4e6f-84d3-ad6c9f5c3e2b/resource/11111111-2222-3333-4444-555555555555/download/BCLS_Price_List.csv';
+  await assert.rejects(fetchBclCsv(good.replace('.ca/', '.ca:8443/'), deps([])), (e) => e.reason === 'url_not_allowed');
+  const ok = await fetchBclCsv(good, { ...deps([new Response('a,b\n1,2\n', { status: 200, headers: { 'content-type': 'text/csv' } })]) });
+  assert.ok(ok.bytes.length > 0);
+});
+
+test('economico: unità di vendita ignota → fermo (non si assume una bottiglia)', () => {
+  const base = { external_id: '1', kind: 'retail_list_price', currency: 'CAD', amount_minor: 100, tax_included: false, volume_ml: 750 };
+  const resolve = () => '11111111-2222-3333-4444-555555555555';
+  const r = toPriceObservations([{ ...base, units_per_pack: null }, { ...base, external_id: '2', units_per_pack: 6 }], { sourceCode: 'X', listingMonth: '2026-08', resolveWineId: resolve });
+  assert.deepEqual(r.held, { pack_size_unknown: 1 });
+  assert.equal(r.ready[0].bottiglie_lotto, 6);
+});
+
+test('BC: lo stesso SKU con un altro prezzo è un doppione divergente, non identico', () => {
+  const out = parseBclCsv(csvOf(bclRow({ PRODUCT_SKU_NO: '1', PRODUCT_PRICE: '10.00' }), bclRow({ PRODUCT_SKU_NO: '1', PRODUCT_PRICE: '12.00' })), bctx);
+  assert.equal(out.records.length, 1);
+  assert.equal(out.stats.divergent_duplicates, 1);
+  assert.equal(out.stats.identical_duplicates, 0);
+});
+
+test('BC: una categoria che è un nome del prototipo non rompe i conteggi', () => {
+  const out = parseBclCsv(csvOf(bclRow({ PRODUCT_SKU_NO: '1', ITEM_CATEGORY_NAME: 'constructor' }), bclRow({ PRODUCT_SKU_NO: '2', ITEM_CATEGORY_NAME: '__proto__' })), bctx);
+  assert.equal(out.records.length, 0);
+  assert.equal(out.stats.excluded_by_category['~constructor'], 1);
+  assert.equal(out.stats.excluded_by_category['~__proto__'], 1);
+});
+
+test('GTIN: si ripristina al più UN solo zero perso; 10 e 6 cifre casuali restano non valide', () => {
+  for (const raw of ['1234567890', '123456', '12345']) {
+    const r = normalizeGtin(raw);
+    assert.equal(r.valid && r.zero_padded, false, raw);
+  }
+  // 11 cifre che diventano un UPC-A valido con UN solo zero
+  const upc = '036000291452'; // UPC-A valido
+  const lost = upc.slice(1);
+  const r = normalizeGtin(lost);
+  assert.equal(r.valid, true);
+  assert.equal(r.zero_padded, true);
+  assert.equal(r.key14, `00${upc}`);
+});
+
+test('testo: formule e caratteri invisibili si segnalano o si tolgono; il contenuto non dipende dalla data di verifica dei diritti', () => {
+  assert.ok(cleanText('=1+1').flags.includes('formula_like'));
+  assert.ok(cleanText('@SUM(A1)').flags.includes('formula_like'));
+  const z = cleanText('Foo\u200bBar');
+  assert.equal(z.value, 'FooBar');
+  assert.ok(z.issues.some((i) => i.code === 'invisible_chars_removed'));
+  const a = blankRecord({ sourceCode: 'ELID-WINE', externalId: 'IT-X-1', kind: 'wine_identity', provenance: { source_url: 'u', retrieved_at: '2026-12-09T10:00:00.000Z', snapshot_sha256: 'a'.repeat(64) }, rights: { license: 'l', license_url: 'u', attribution: 'a', field_rights_verified_on: '2026-12-09' } });
+  const b = structuredClone(a);
+  b.rights.field_rights_verified_on = '2027-03-01';
+  assert.equal(contentHashOf(a), contentHashOf(b));
+});
+
+test('validateRecord: blocchi nulli non lanciano, finiscono fra gli errori; LWIN numerico respinto', () => {
+  const rec = blankRecord({ sourceCode: 'ELID-WINE', externalId: 'IT-X-1', kind: 'wine_identity', provenance: { source_url: 'u', retrieved_at: '2026-12-09T10:00:00.000Z', snapshot_sha256: 'a'.repeat(64) }, rights: { license: 'l', license_url: 'u', attribution: 'a', field_rights_verified_on: '2026-12-09' } });
+  const bad = { ...rec, producer: null, geography: null };
+  const v = validateRecord(bad, {});
+  assert.equal(v.ok, false);
+  assert.ok(v.errors.some((e) => e.code === 'bad_block' && e.path === 'producer'));
+  const num = structuredClone(rec);
+  num.wine.lwin7 = 1234567;
+  assert.ok(validateRecord(num, {}).errors.some((e) => e.code === 'bad_lwin'));
+});
+
+test('snapshot: la cartella a metà di un tentativo interrotto non blocca il successivo; radici sotto OneDrive o un checkout git rifiutate', () => {
+  const root = mkdtempSync(join(tmpdir(), 'wi16-atomic-'));
+  try {
+    const mk = () => createSnapshot({ rootDir: root, profile: ELID_PROFILE, files: [{ name: 'catalog-pages.jsonl', bytes: Buffer.from('{"x":1}\n') }], retrievedAt: '2026-12-09T10:00:00Z', origin: {}, parserVersion: 'p1' });
+    const first = mk();
+    // simulazione: un resto senza manifest
+    const half = `${first.dir}-x`;
+    mkdirSync(half, { recursive: true });
+    const again = mk();
+    assert.equal(again.created, false);
+    assert.ok(existsSync(join(first.dir, 'manifest.json')));
+    assert.throws(() => assertPrivateRoot(join(tmpdir(), 'OneDrive', 'dati')), /OneDrive/);
+    const gitRoot = mkdtempSync(join(tmpdir(), 'wi16-git-'));
+    mkdirSync(join(gitRoot, '.git'));
+    try { assert.throws(() => assertPrivateRoot(join(gitRoot, 'dati')), /checkout git/); } finally { rmSync(gitRoot, { recursive: true, force: true }); }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

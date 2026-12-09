@@ -36,7 +36,7 @@ export async function buildLwinIndex(path, { expectedSha256 = LWIN_FILE_SHA256, 
     }
     if (record.scope !== 'wine' || record.status !== 'Live') continue;
     wineScope += 1;
-    const c = foldKey(record.country);
+    const c = countryKey(record.country);
     countries.set(c, (countries.get(c) ?? 0) + 1);
     const p = foldKey(record.producer_name);
     if (p) {

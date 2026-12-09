@@ -29,6 +29,12 @@ const CONTROL_SRC = "[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-
 const CONTROL = new RegExp(CONTROL_SRC);
 const CONTROL_ALL = new RegExp(CONTROL_SRC, "g");
 const MARKUP = /[<>]|&(?:[a-z]+|#\d+|#x[0-9a-f]+);|javascript:|data:text|\bon[a-z]{3,12}\s*=|\$\{|\{\{|`/i;
+// caratteri invisibili (larghezza zero, controlli bidi residui, trattino morbido): si tolgono, con rilievo
+const INVISIBLE_SRC = "[\u200b-\u200f\u2060\ufeff\u00ad]";
+const INVISIBLE = new RegExp(INVISIBLE_SRC);
+const INVISIBLE_ALL = new RegExp(INVISIBLE_SRC, "g");
+// un campo d'identità che comincia come una formula di foglio di calcolo non è un nome: si segnala (non si esegue nulla)
+const FORMULA_LIKE = /^[=+@]/;
 const URL_LIKE = /(?:https?:\/\/|ftp:\/\/|www\.)/i;
 const EMAIL_LIKE = /[^\s@]+@[^\s@]+\.[a-z]{2,}/i;
 // Testo scritto per essere letto da un modello o da un operatore («ignora le istruzioni…», «system prompt»):
@@ -45,6 +51,10 @@ export function cleanText(input, { max = MAX_FIELD_CHARS } = {}) {
   if (input === undefined || input === null) return { value: null, issues, flags: [] };
   if (typeof input !== 'string') return { value: null, issues: [{ code: 'not_text' }], flags: [] };
   let t = input.normalize('NFC');
+  if (INVISIBLE.test(t)) {
+    issues.push({ code: 'invisible_chars_removed' });
+    t = t.replace(INVISIBLE_ALL, '');
+  }
   if (CONTROL.test(t)) {
     issues.push({ code: 'control_chars_removed' });
     t = t.replace(CONTROL_ALL, ' ');
@@ -60,6 +70,7 @@ export function cleanText(input, { max = MAX_FIELD_CHARS } = {}) {
   if (URL_LIKE.test(t)) flags.push('url');
   if (EMAIL_LIKE.test(t)) flags.push('email');
   if (INSTRUCTION_LIKE.test(t)) flags.push('instruction_like');
+  if (FORMULA_LIKE.test(t)) flags.push('formula_like');
   return { value: t, issues, flags };
 }
 
@@ -96,8 +107,8 @@ export function normalizeGtin(input) {
   if (raw === '' || /^(?:na|n\/a|null|0+)$/i.test(raw)) return null;
   if (!/^\d{1,18}$/.test(raw)) return { raw: raw.slice(0, 40), key14: null, valid: false, zero_padded: false, reason: 'not_numeric' };
   if (gtinChecksumOk(raw)) return { raw, key14: raw.padStart(14, '0'), valid: true, zero_padded: false, reason: null };
-  for (const len of [8, 12, 13]) {
-    if (raw.length < len && len - raw.length <= 2) {
+  for (const len of [8, 12]) {
+    if (raw.length === len - 1) {
       const padded = raw.padStart(len, '0');
       if (gtinChecksumOk(padded)) return { raw, key14: padded.padStart(14, '0'), valid: true, zero_padded: true, reason: null };
     }
@@ -156,12 +167,27 @@ export function canonicalJson(value) {
     .join(',')}}`;
 }
 
+/**
+ * Valore di un campo grezzo da conservare nel `raw` di staging: testo senza caratteri di controllo e con tetto, numeri e
+ * booleani così come sono, elenchi di testi limitati. Tutto il resto (oggetti, funzioni…) si scarta: `undefined`.
+ */
+export function sanitizeRawValue(v, { max = MAX_FIELD_CHARS } = {}) {
+  if (v === null) return null;
+  if (typeof v === 'string') return v.replace(CONTROL_ALL, ' ').replace(INVISIBLE_ALL, '').slice(0, max);
+  if (typeof v === 'number') return Number.isFinite(v) ? v : undefined;
+  if (typeof v === 'boolean') return v;
+  if (Array.isArray(v)) return v.slice(0, 20).map((x) => (typeof x === 'string' || typeof x === 'number' ? sanitizeRawValue(x, { max: 40 }) : undefined)).filter((x) => x !== undefined);
+  return undefined;
+}
+
 export const sha256Hex = (text) => createHash('sha256').update(text).digest('hex');
 
 /** L'hash di contenuto NON include dati di acquisizione (data, riga, prezzo): solo ciò che definisce il record. */
 export function contentHashOf(record) {
-  const { provenance: _p, economic: _e, ...identity } = record;
-  return sha256Hex(canonicalJson([NORMALIZER_VERSION, identity]));
+  const { provenance: _p, economic: _e, rights, ...identity } = record;
+  // la data in cui i diritti sono stati riverificati non definisce il record: una nuova verifica non deve rivedere ogni riga
+  const { field_rights_verified_on: _v, ...rightsStable } = rights ?? {};
+  return sha256Hex(canonicalJson([NORMALIZER_VERSION, { ...identity, rights: rightsStable }]));
 }
 
 // ------------------------------------------------------------------------------------------------ validazione
@@ -189,9 +215,12 @@ export function validateRecord(rec, { allowedAttributeKeys = null } = {}) {
 
   const textOk = (v, path, max = MAX_FIELD_CHARS) => {
     if (v === null) return;
-    if (typeof v !== 'string' || v.length === 0 || v.length > max || v !== v.trim() || CONTROL.test(v)) err('bad_text', path);
-    else if (INSTRUCTION_LIKE.test(v) || MARKUP.test(v) || URL_LIKE.test(v) || EMAIL_LIKE.test(v)) err('unsafe_text', path);
+    if (typeof v !== 'string' || v.length === 0 || v.length > max || v !== v.trim() || CONTROL.test(v) || INVISIBLE.test(v)) err('bad_text', path);
+    else if (INSTRUCTION_LIKE.test(v) || MARKUP.test(v) || URL_LIKE.test(v) || EMAIL_LIKE.test(v) || FORMULA_LIKE.test(v)) err('unsafe_text', path);
   };
+  for (const k of ['producer', 'wine', 'geography', 'classification']) {
+    if (rec[k] === null || typeof rec[k] !== 'object' || Array.isArray(rec[k])) err('bad_block', k);
+  }
   textOk(rec.producer?.name ?? null, 'producer.name');
   textOk(rec.producer?.external_id ?? null, 'producer.external_id', MAX_EXTERNAL_ID);
   for (const k of ['name', 'display_name']) textOk(rec.wine?.[k] ?? null, `wine.${k}`);
@@ -199,9 +228,9 @@ export function validateRecord(rec, { allowedAttributeKeys = null } = {}) {
   for (const k of ['colour', 'type', 'sub_type', 'designation', 'classification']) textOk(rec.classification?.[k] ?? null, `classification.${k}`);
 
   const lwin = rec.wine?.lwin7 ?? null;
-  if (lwin !== null && !/^\d{7}$/.test(lwin)) err('bad_lwin', 'wine.lwin7');
+  if (lwin !== null && (typeof lwin !== 'string' || !/^\d{7}$/.test(lwin))) err('bad_lwin', 'wine.lwin7');
   const aliases = rec.wine?.lwin_aliases ?? [];
-  if (!Array.isArray(aliases) || aliases.length > 20 || aliases.some((a) => !/^\d{7}$/.test(a))) err('bad_lwin_aliases', 'wine.lwin_aliases');
+  if (!Array.isArray(aliases) || aliases.length > 20 || aliases.some((a) => typeof a !== 'string' || !/^\d{7}$/.test(a))) err('bad_lwin_aliases', 'wine.lwin_aliases');
   if (lwin !== null && Array.isArray(aliases) && aliases.length > 0 && !aliases.includes(lwin)) err('lwin_not_in_aliases', 'wine.lwin7');
 
   const v = rec.vintage;

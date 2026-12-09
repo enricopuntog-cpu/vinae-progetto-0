@@ -11,11 +11,11 @@ MATCHATO · PROMOSSO · PUBBLICATO · OPERATIVO. Nessuna fonte qui supera MATCHA
 
 | Fase | Contenuto | Stato |
 |---|---|---|
-| A — Core | contratto `vinea-source-record/v1`, ciclo ripetibile (inspect → fetch → snapshot → normalizza → misura → staging), snapshot immutabili con manifesto e checksum, quarantena dell'input ostile | consegnata, 45 test |
+| A — Core | contratto `vinea-source-record/v1`, ciclo ripetibile (inspect → fetch → snapshot → normalizza → misura → staging), snapshot immutabili e atomici con manifesto e checksum, quarantena dell'input ostile | consegnata, 56 test |
 | B — ELID | adattatore dell'API ufficiale, pilota 100 poi 1000 record | consegnata |
 | C — BC Liquor | adattatore del file CSV ufficiale, un solo snapshot mensile | consegnata |
 | C — economia | mapper verso `catalog.price_observation_register` (preparazione) | preparato e provato con dati sintetici; **nessun prezzo importato** |
-| D — matching | `catalog.source_record_match`, `source_proposals_generate`, vista di revisione, griglia 28/28 | consegnata sul banco locale |
+| D — matching | `catalog.source_record_match`, `source_proposals_generate`, coda di riesame, griglia 32/32 | consegnata sul banco locale |
 | E — Company Brain | le proposte entrano nelle code esistenti, senza task duplicati | provata sul banco |
 | F — ricerca per caratteristiche | arricchimento (annata, NV, formato, denominazione, vitigni) | **NON ESEGUITA** (quota riservata alle fasi A–E e alla revisione) |
 | G — registro e piano | `SOURCE_REGISTRY.md`, §9 di questo documento | consegnata |
@@ -34,7 +34,9 @@ fetch (API/CSV ufficiale, host e percorsi in lista chiusa, tetti di byte, nessun
 ```
 
 `acquire.mjs` espone `fetch elid|bcl`, `inspect`, `measure`, `stage`. Lo staging accetta solo `localhost`/`127.0.0.1`/`[::1]`
-(`assertLocalDatabaseUrl`); la cartella privata non può stare dentro il repository (`assertPrivateRoot`).
+(`assertLocalDatabaseUrl`); la cartella privata non può stare dentro il repository, sotto OneDrive né sotto un checkout git (`assertPrivateRoot`).
+Lo snapshot ELID conserva **solo i campi CC BY** (valori puliti e con tetto) e, di ciò che scarta, il conteggio per nome di campo:
+`variety_code` e le schede d'annata non toccano mai il disco.
 
 ## 2. Licenze e perimetro (verificati il 9 dicembre 2026 su testo primario)
 
@@ -52,7 +54,7 @@ terzi. Il file dichiara prezzi **senza imposte** e soggetti a variazione. Il fil
 ## 3. Misure reali (locali; categorie distinte, mai sommate)
 
 **ELID, 1000 record dell'Italia** (6 pagine, 1000 identità ELID, 277 produttori; 0 scarti, 0 duplicati divergenti, nessuna deriva
-di schema; i campi non concessi sono presenti nella risposta ma **mai conservati**):
+di schema; i campi non concessi sono nella risposta del titolare ma **mai conservati** (restano i conteggi degli scarti)):
 
 | Esito contro il file LWIN (185.761 record vino vivi) | Record |
 |---|---|
@@ -68,10 +70,10 @@ denominazione, classificazione, colore, sottotipo coincidono); conflitti di attr
 (l'elenco del catalogo non li porta). «Candidata» non vuol dire vino nuovo: lo decide la curatela.
 
 **BC Liquor, un solo listino mensile** (8.563 righe; 6.231 vino accettate, 0 scartate; escluse per categoria: Spirits 1.601,
-Beer 404, Refreshment Beverages 238, Wine/Sake 47, General Merchandise 42): 5.489 codici a barre validi (88,1 %; 601 ripristinati
-con zeri iniziali solo dove la cifra di controllo poi torna; 7 non validi; nessun GTIN condiviso fra SKU), 3.846 indizi di annata nel
+Beer 404, Refreshment Beverages 238, Wine/Sake 47, General Merchandise 42): 5.485 codici a barre validi (88,0 %; 597 ripristinati
+con UN solo zero iniziale perso, solo dove la cifra di controllo poi torna; 11 non validi; nessun GTIN condiviso fra SKU), 3.846 indizi di annata nel
 nome (61,7 %, **non verificati e mai usati come annata**), formati da 200 ml a 16 L (750 ml: 5.691), 100 % con prezzo di listino
-al pubblico in CAD, imposte escluse. Riconoscimento del produttore contro LWIN: 2.681 univoci, 2.455 ambigui, 1.095 nessuno
+al pubblico in CAD, imposte escluse. Riconoscimento del produttore contro LWIN: 2.680 univoci, 2.456 ambigui, 1.095 nessuno
 (stima di misura, non evidenza). **Identità di vino risolvibili dal solo file: 0.** I prodotti sono prove commerciali, non vini.
 
 ## 4. Matching e proposte (banco locale)
@@ -79,10 +81,10 @@ al pubblico in CAD, imposte escluse. Riconoscimento del produttore contro LWIN: 
 `catalog.source_record_match(fonte, id)` è sola lettura e applica prove in ordine: identificativo già collegato → prodotto
 commerciale (il codice a barre non indica vino, annata né formato) → LWIN dichiarato con confronto del produttore (prima
 catalogo canonico, poi la fonte LWIN in staging) → identità uguale → insufficiente. Il nome del vino non serve per confermare un
-LWIN con produttore coerente; serve per ogni altra strada. Il confronto del produttore è a tre esiti (`same`, `variant`,
+LWIN con produttore coerente; serve per ogni altra strada. Un LWIN che nella fonte LWIN è cancellato o fuso (`Deleted`/`Combined`) è una decisione propria (`lwin_not_live`), mai conferma né indizio da proporre; lo stesso produttore con un paese diverso dal record LWIN è conflitto. Il confronto per identità contro i record LWIN in staging **non** si fa: un record senza LWIN diventa candidata anche se esiste uguale in LWIN (scelta dichiarata, la vede il curatore). Il confronto del produttore è a tre esiti (`same`, `variant`,
 `different`): una variante (Bertani / Cantine Bertani) non conferma mai da sola, va al curatore.
 
-`catalog.source_proposals_generate` (SECURITY DEFINER, solo `catalog_loader`/curatore, `search_path` vuoto) richiede fonte
+`catalog.source_proposals_generate` (SECURITY DEFINER, solo `catalog_curator`, `search_path` vuoto; nessun accesso per `anon`, `authenticated`, `service_role` né `catalog_loader`) richiede fonte
 autorizzata e regola **approvata**, e crea soltanto **proposte aperte** (`contribution_register`, origine `partner`, utente nullo)
 per le classi che meritano un occhio umano. Non crea vini, non collega identificativi, non tocca l'impronta di promozione
 `lwin-conservative-v1` (`64e038526a78f44070a54498fd0ff607` invariata) né l'interruttore di proiezione (spento). Idempotente per
@@ -91,8 +93,8 @@ per le classi che meritano un occhio umano. Non crea vini, non collega identific
 Prova sui 1000 record ELID reali con la fonte LWIN in staging sul banco (regola approvata solo sul banco): 958 confermati
 (nessuna proposta), 42 proposte (31 nuove candidate, 7 alias multipli, 3 varianti probabili, 1 conflitto), 0 vini creati;
 generazione in circa 0,5 s; seconda esecuzione 0 create / 42 esistenti; **tre sessioni concorrenti: 42 create in totale, 42
-`source_ref` distinti**. Company Brain: `brain.enqueue_catalog_work` crea 42 task `catalogo.proposta` la prima volta e 0 la
-seconda. Scenari coperti dalla griglia `wi016a_proposte_da_fonte.sql` (28/28): stesso vino con e senza LWIN, produttori
+`source_ref` distinti** (il generatore prende un blocco per record di fonte). Company Brain: `brain.enqueue_catalog_work` crea 42 task `catalogo.proposta` la prima volta e 0 la
+seconda. Scenari coperti dalla griglia `wi016a_proposte_da_fonte.sql` (32/32): stesso vino con e senza LWIN, produttori
 omonimi, formati e annate, ID commerciali in conflitto, nuovo produttore, candidata nuova identità, fonte non autorizzata o
 revocata, replay, aggiornamento, rimozione di un record, ritiro di massa oltre il 20 %, proiezione OFF, cancello economico.
 

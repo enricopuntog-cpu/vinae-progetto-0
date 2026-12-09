@@ -57,15 +57,17 @@ declare
   v_prod uuid;
   v_wine uuid;
 begin
-  v_run := (catalog.begin_import_run('LIVEX-LWIN7', repeat('e', 64), 'sint-lwin.xlsx', 3, 'wi016a') ->> 'run_id')::uuid;
+  v_run := (catalog.begin_import_run('LIVEX-LWIN7', repeat('e', 64), 'sint-lwin.xlsx', 4, 'wi016a') ->> 'run_id')::uuid;
   perform catalog.stage_source_records(v_run, jsonb_build_array(
     jsonb_build_object('external_id', '1000001', 'status', 'Live', 'scope', 'wine', 'country', 'Italy', 'region', 'Veneto',
       'payload', jsonb_build_object('producer_name', 'Bertani', 'wine', null), 'raw', '{}'::jsonb, 'content_hash', pg_temp.h('l1')),
     jsonb_build_object('external_id', '1000002', 'status', 'Live', 'scope', 'wine', 'country', 'Italy', 'region', 'Toscana',
       'payload', jsonb_build_object('producer_name', 'Antinori', 'wine', null), 'raw', '{}'::jsonb, 'content_hash', pg_temp.h('l2')),
     jsonb_build_object('external_id', '1234567', 'status', 'Live', 'scope', 'wine', 'country', 'Italy', 'region', 'Toscana',
-      'payload', jsonb_build_object('producer_name', 'Produttore Canonico', 'wine', 'Vino Canonico'), 'raw', '{}'::jsonb, 'content_hash', pg_temp.h('l3'))));
-  perform catalog.finish_import_run(v_run, 3, '{"test":true,"data_rows":3}');
+      'payload', jsonb_build_object('producer_name', 'Produttore Canonico', 'wine', 'Vino Canonico'), 'raw', '{}'::jsonb, 'content_hash', pg_temp.h('l3')),
+    jsonb_build_object('external_id', '1000003', 'status', 'Combined', 'scope', 'wine', 'country', 'Italy', 'region', 'Veneto',
+      'payload', jsonb_build_object('producer_name', 'Bertani', 'wine', null), 'raw', '{}'::jsonb, 'content_hash', pg_temp.h('l4'))));
+  perform catalog.finish_import_run(v_run, 4, '{"test":true,"data_rows":4}');
   v_prod := catalog.add_manual_producer('Produttore Canonico', null, 'wi016a', 'wi016a');
   v_wine := catalog.add_manual_wine(v_prod, 'Vino Canonico', null, null, null, null, null, null, 'wi016a', 'wi016a');
   perform catalog.assign_official_lwin(v_wine, '1234567', 'wi016a', 'wi016a');
@@ -75,16 +77,21 @@ end $$;
 -- ===================================================================================================
 -- 1. Superficie: solo il curatore; anon e authenticated non eseguono nulla
 -- ===================================================================================================
-select pg_temp.rec(1, 'le tre funzioni e la vista di riesame non sono raggiungibili da anon né authenticated; il curatore sì',
+select pg_temp.rec(1, 'le quattro funzioni non sono raggiungibili da anon, authenticated, service_role né dal caricatore; il curatore sì',
   not has_function_privilege('anon', 'catalog.source_proposals_generate(text,integer,bigint,text)', 'execute')
   and not has_function_privilege('authenticated', 'catalog.source_proposals_generate(text,integer,bigint,text)', 'execute')
   and not has_function_privilege('anon', 'catalog.source_record_match(text,text)', 'execute')
   and not has_function_privilege('authenticated', 'catalog.source_record_match(text,text)', 'execute')
   and not has_function_privilege('authenticated', 'catalog.producer_name_relation(text,text)', 'execute')
-  and not has_table_privilege('authenticated', 'catalog.source_proposals_unauthorized_review', 'select')
+  and not has_function_privilege('authenticated', 'catalog.source_proposals_unauthorized_list(integer)', 'execute')
+  and not has_function_privilege('anon', 'catalog.source_proposals_unauthorized_list(integer)', 'execute')
   and has_function_privilege('catalog_curator', 'catalog.source_proposals_generate(text,integer,bigint,text)', 'execute')
   and has_function_privilege('catalog_curator', 'catalog.source_record_match(text,text)', 'execute')
-  and has_table_privilege('catalog_curator', 'catalog.source_proposals_unauthorized_review', 'select'));
+  and has_function_privilege('catalog_curator', 'catalog.source_proposals_unauthorized_list(integer)', 'execute')
+  and not has_function_privilege('service_role', 'catalog.source_proposals_generate(text,integer,bigint,text)', 'execute')
+  and not has_function_privilege('catalog_loader', 'catalog.source_proposals_generate(text,integer,bigint,text)', 'execute')
+  and not has_function_privilege('service_role', 'catalog.source_proposals_unauthorized_list(integer)', 'execute')
+  and not has_function_privilege('catalog_loader', 'catalog.source_proposals_unauthorized_list(integer)', 'execute'));
 
 -- ===================================================================================================
 -- 2. Relazione fra produttori: stesso, variante (da curatore), diverso
@@ -226,17 +233,26 @@ end $$;
 -- 6. Idempotenza e paginazione
 -- ===================================================================================================
 do $$
-declare v_n0 bigint := (select count(*) from catalog.contributions); v_g jsonb; v_p1 jsonb; v_p2 jsonb;
+declare v_n0 bigint := (select count(*) from catalog.contributions); v_g jsonb;
 begin
   v_g := catalog.source_proposals_generate('SINT-ID', 100, 0, 'wi016a');
   perform pg_temp.rec(19, 'seconda corsa identica: nessuna proposta nuova, 8 già presenti (idempotente per record di fonte)',
     (v_g ->> 'proposals_created')::int = 0 and (v_g ->> 'proposals_existing')::int = 8 and (select count(*) from catalog.contributions) = v_n0, v_g::text);
-  v_p1 := catalog.source_proposals_generate('SINT-ID', 5, 0, 'wi016a');
-  v_p2 := catalog.source_proposals_generate('SINT-ID', 5, (v_p1 ->> 'next_after')::bigint, 'wi016a');
-  perform pg_temp.rec(20, 'paginazione con cursore: le pagine si susseguono senza saltare né ripetere (nessuna proposta nuova)',
-    (v_p1 ->> 'considered')::int = 5 and v_p1 ->> 'next_after' is not null and (v_p2 ->> 'considered')::int = 5
-    and (v_p1 ->> 'proposals_created')::int = 0 and (v_p2 ->> 'proposals_created')::int = 0 and (select count(*) from catalog.contributions) = v_n0,
-    v_p1::text || v_p2::text);
+  declare v_after bigint := 0; v_page jsonb; v_sum integer := 0; v_pages integer := 0; v_last_cursor bigint := 0; v_ok boolean := true; v_final boolean := false; begin
+    loop
+      v_page := catalog.source_proposals_generate('SINT-ID', 5, v_after, 'wi016a');
+      v_pages := v_pages + 1;
+      v_sum := v_sum + (v_page ->> 'considered')::int;
+      if (v_page ->> 'proposals_created')::int <> 0 then v_ok := false; end if;
+      if v_page ->> 'next_after' is null then v_final := true; exit; end if;
+      if (v_page ->> 'next_after')::bigint <= v_last_cursor then v_ok := false; exit; end if; -- il cursore deve avanzare
+      v_last_cursor := (v_page ->> 'next_after')::bigint;
+      v_after := v_last_cursor;
+      exit when v_pages > 10;
+    end loop;
+    perform pg_temp.rec(20, 'paginazione con cursore: 16 record in 4 pagine da 5, cursore sempre crescente, ultima pagina senza cursore, nessuna proposta nuova',
+      v_ok and v_final and v_sum = 16 and v_pages = 4 and (select count(*) from catalog.contributions) = v_n0, v_sum::text || '/' || v_pages::text);
+  end;
 end $$;
 
 -- ===================================================================================================
@@ -318,9 +334,48 @@ begin
   v_rev := catalog.source_revoke('SINT-ID', 'prova sintetica di revoca', 'wi016a');
   begin perform catalog.source_proposals_generate('SINT-ID', 10, 0, 'wi016a');
   exception when insufficient_privilege then v_ok := true; end;
-  perform pg_temp.rec(24, 'dopo la revoca della fonte: anteprima bloccata, generatore rifiutato, 8 proposte aperte nella coda di riesame',
-    catalog.source_record_match('SINT-ID', 'E02') ->> 'reason' = 'source_not_authorized' and v_ok
-    and (select count(*) from catalog.source_proposals_unauthorized_review where source_code = 'SINT-ID') = 8, v_rev::text);
+  declare v_seen integer; v_denied boolean := false; begin
+    set local role catalog_curator;
+    select jsonb_array_length(catalog.source_proposals_unauthorized_list(100)) into v_seen;
+    reset role;
+    set local role authenticated;
+    begin perform catalog.source_proposals_unauthorized_list(10);
+    exception when insufficient_privilege then v_denied := true; end;
+    reset role;
+    perform pg_temp.rec(24, 'dopo la revoca: anteprima bloccata, generatore rifiutato, 8 proposte aperte leggibili DAL CURATORE nella coda di riesame (authenticated no)',
+      catalog.source_record_match('SINT-ID', 'E02') ->> 'reason' = 'source_not_authorized' and v_ok and v_seen = 8 and v_denied, v_rev::text || '/' || v_seen::text);
+  end;
+end $$;
+
+-- ===================================================================================================
+-- 11. Revisione: paese diverso, LWIN fuso (non vivo), payload con codici a barre malformati
+-- ===================================================================================================
+insert into catalog.sources (code, name, authorization_status, trust_tier) values ('SINT-X', 'Fonte sintetica 2', 'authorized', 3);
+do $$
+declare
+  v_run uuid; v_g jsonb; v_a jsonb; v_b jsonb; v_c jsonb;
+begin
+  v_run := (catalog.begin_import_run('SINT-X', repeat('c', 64), 'sint-x.snapshot', 3, 'wi016a') ->> 'run_id')::uuid;
+  perform catalog.stage_source_records(v_run, jsonb_build_array(
+    pg_temp.srow('wine_identity', 'X01', jsonb_set(pg_temp.pl('wine_identity', 'X01', 'Antinori', 'Vino Francese', '1000002'), '{geography,country}', '"France"')),
+    pg_temp.srow('wine_identity', 'X02', pg_temp.pl('wine_identity', 'X02', 'Bertani', 'Vecchio Fuso', '1000003')),
+    pg_temp.srow('commercial_product', 'X03', pg_temp.pl('commercial_product', 'X03', null, null, null, '{}', '"non-un-elenco"'::jsonb))));
+  perform catalog.finish_import_run(v_run, 3, '{"test":true,"data_rows":3}');
+  perform catalog.source_rule_register('SINT-X', 'v1', 'regola sintetica di prova', 'wi016a');
+  perform catalog.source_rule_approve('SINT-X', 'v1', 'wi016a');
+  v_a := catalog.source_record_match('SINT-X', 'X01');
+  v_b := catalog.source_record_match('SINT-X', 'X02');
+  v_c := catalog.source_record_match('SINT-X', 'X03');
+  perform pg_temp.rec(29, 'stesso produttore ma paese diverso dal record LWIN: conflitto, non conferma',
+    v_a ->> 'decision' = 'lwin_conflict' and v_a ->> 'producer_relation' = 'different', v_a::text);
+  perform pg_temp.rec(30, 'LWIN fuso (Combined): decisione propria, mai conferma né indizio da proporre',
+    v_b ->> 'decision' = 'lwin_not_live' and v_b ->> 'lwin_status' = 'Combined', v_b::text);
+  perform pg_temp.rec(31, 'codici a barre malformati nel payload non abortiscono l''anteprima: resta prova di prodotto senza codici',
+    v_c ->> 'decision' = 'product_evidence' and v_c -> 'barcodes' = '[]'::jsonb, v_c::text);
+  v_g := catalog.source_proposals_generate('SINT-X', 100, 0, 'wi016a');
+  perform pg_temp.rec(32, 'generatore: conflitto di paese e LWIN fuso diventano proposte (2), il prodotto no; nessun errore inghiottito',
+    (v_g ->> 'considered')::int = 3 and (v_g ->> 'proposals_created')::int = 2 and (v_g ->> 'rejected_by_gate')::int = 0
+    and v_g -> 'classes' = '{"lwin_conflict":1,"lwin_not_live":1,"product_evidence":1}'::jsonb, v_g::text);
 end $$;
 
 -- ===================================================================================================
@@ -331,7 +386,7 @@ select pg_temp.rec(25, 'impronta della promozione LWIN invariata (lwin-conservat
   and not exists (select 1 from catalog.public_projection_settings where enabled),
   coalesce(catalog.promotion_logic_fingerprint('lwin-conservative-v1'), 'null'));
 select pg_temp.rec(26, 'nessuna regola di ingresso approvata per altre fonti: la migrazione e la griglia non attivano nulla fuori dalla fonte sintetica',
-  not exists (select 1 from catalog.source_ingest_rules r join catalog.sources s on s.id = r.source_id where r.status = 'approved' and s.code <> 'SINT-ID'));
+  not exists (select 1 from catalog.source_ingest_rules r join catalog.sources s on s.id = r.source_id where r.status = 'approved' and s.code not in ('SINT-ID', 'SINT-X')));
 
 select id, descrizione, passed, detail from esiti order by id;
 

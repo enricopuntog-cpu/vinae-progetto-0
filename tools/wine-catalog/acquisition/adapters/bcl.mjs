@@ -9,9 +9,12 @@
 //  * i prezzi sono listini al pubblico in CAD, imposte escluse (dichiarato dal dataset): restano in un'uscita economica separata,
 //    mai nello staging d'anagrafica e mai nelle vendite concluse.
 import { BCL_PROFILE, BCL_SOURCE_CODE, BCL_COLUMNS } from '../profiles.mjs';
-import { blankRecord, cleanText, litresToMl, normalizeGtin, trailingYearFromName } from '../contract.mjs';
+import { blankRecord, cleanText, litresToMl, normalizeGtin, sanitizeRawValue, trailingYearFromName } from '../contract.mjs';
 import { parseCsv } from '../csv.mjs';
 import { AcquisitionStop } from './elid.mjs';
+
+// una categoria del file non deve poter essere un nome del prototipo (`constructor`, `__proto__`…)
+const safeKey = (k) => (k in Object.prototype ? `~${k}` : k);
 
 export const BCL_PARSER_VERSION = 'bcl-pricelist-1';
 export const BCL_USER_AGENT = 'VineaWineClub-catalog-acquisition/1.0 (single monthly open-data file)';
@@ -24,11 +27,14 @@ export async function fetchBclCsv(url, { fetchImpl, now, maxBytes = BCL_PROFILE.
   } catch {
     throw new AcquisitionStop('bad_url');
   }
-  if (u.protocol !== 'https:' || !BCL_PROFILE.access.allowed_hosts.includes(u.hostname) || u.search || u.hash || u.username || u.password
+  if (u.protocol !== 'https:' || u.port !== '' || !BCL_PROFILE.access.allowed_hosts.includes(u.hostname) || u.search || u.hash || u.username || u.password
       || !BCL_PROFILE.access.path_pattern.test(u.pathname)) {
     throw new AcquisitionStop('url_not_allowed');
   }
-  const res = await fetchImpl(u.toString(), { method: 'GET', redirect: 'error', headers: { Accept: 'text/csv', 'User-Agent': userAgent } });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 120_000);
+  try {
+  const res = await fetchImpl(u.toString(), { method: 'GET', redirect: 'error', headers: { Accept: 'text/csv', 'User-Agent': userAgent }, signal: controller.signal });
   if (res.status !== 200) throw new AcquisitionStop('unexpected_status', { status: res.status });
   if (!/^text\/csv\b/i.test(res.headers.get('content-type') ?? '')) throw new AcquisitionStop('not_csv');
   const declared = Number(res.headers.get('content-length'));
@@ -58,6 +64,12 @@ export async function fetchBclCsv(url, { fetchImpl, now, maxBytes = BCL_PROFILE.
     retrieved_at: new Date(now()).toISOString(),
     origin: { url: u.toString(), http_status: res.status, etag: res.headers.get('etag') ?? null, last_modified: res.headers.get('last-modified') ?? null, content_length: total },
   };
+  } catch (e) {
+    if (e instanceof AcquisitionStop) throw e;
+    throw new AcquisitionStop('network_error');
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const WINE_CATEGORY = 'Wine';
@@ -116,7 +128,7 @@ export function parseBclCsv(text, ctx) {
     const cell = (c) => cells[idx[c]];
     const category = (cleanText(cell('ITEM_CATEGORY_NAME')).value ?? '(vuoto)');
     if (category !== WINE_CATEGORY) {
-      excluded[category] = (excluded[category] ?? 0) + 1;
+      excluded[safeKey(category)] = (excluded[safeKey(category)] ?? 0) + 1;
       continue;
     }
     const sku = (cell('PRODUCT_SKU_NO') ?? '').trim();
@@ -139,10 +151,10 @@ export function parseBclCsv(text, ctx) {
     const klass = text1('ITEM_CLASS_NAME').value;
     const country = text1('PRODUCT_COUNTRY_ORIGIN_NAME').value;
     if (sub !== null && NON_GRAPE_SUBCATEGORIES.has(sub)) {
-      excluded[`${WINE_CATEGORY}/${sub}`] = (excluded[`${WINE_CATEGORY}/${sub}`] ?? 0) + 1;
+      excluded[safeKey(`${WINE_CATEGORY}/${sub}`)] = (excluded[safeKey(`${WINE_CATEGORY}/${sub}`)] ?? 0) + 1;
       continue;
     }
-    subcategories[sub ?? '(vuoto)'] = (subcategories[sub ?? '(vuoto)'] ?? 0) + 1;
+    subcategories[safeKey(sub ?? '(vuoto)')] = (subcategories[safeKey(sub ?? '(vuoto)')] ?? 0) + 1;
 
     const rec = blankRecord({
       sourceCode: BCL_SOURCE_CODE,
@@ -178,11 +190,13 @@ export function parseBclCsv(text, ctx) {
     const alcohol = Number((cell('PRODUCT_ALCOHOL_PERCENT') ?? '').trim());
     const attributes = {};
     if ((cell('PRODUCT_ALCOHOL_PERCENT') ?? '').trim() !== '' && Number.isFinite(alcohol) && alcohol > 0 && alcohol <= 100) attributes.alcohol_percent = alcohol;
-    const sweetness = text1('SWEETNESS_CODE').value;
+    const sweetR = text1('SWEETNESS_CODE');
+    const sweetness = sweetR.flags.length > 0 || (sweetR.value !== null && sweetR.value.length > 20) ? null : sweetR.value;
     if (sweetness !== null && sweetness !== '0') attributes.sweetness_code = sweetness; // il codice non è documentato nel file: si conserva così com'è
     if (Object.keys(attributes).length > 0) rec.attributes = attributes;
 
-    const key = JSON.stringify([rec.wine, rec.geography, rec.classification, rec.format, rec.barcodes, rec.vintage, rec.attributes ?? null]);
+    // il prezzo fa parte della chiave dei doppioni: lo stesso SKU con un altro prezzo è un doppione DIVERGENTE, non identico
+    const key = JSON.stringify([rec.wine, rec.geography, rec.classification, rec.format, rec.barcodes, rec.vintage, rec.attributes ?? null, (cell('PRODUCT_PRICE') ?? '').trim()]);
     const prev = seen.get(sku);
     if (prev !== undefined) {
       if (prev === key) identicalDuplicates += 1;
@@ -209,7 +223,7 @@ export function parseBclCsv(text, ctx) {
       });
     }
 
-    const raw = Object.fromEntries(BCL_COLUMNS.filter((c) => c !== 'PRODUCT_PRICE').map((c) => [c, (cell(c) ?? '').slice(0, 300)]));
+    const raw = Object.fromEntries(BCL_COLUMNS.filter((c) => c !== 'PRODUCT_PRICE').map((c) => [c, sanitizeRawValue(cell(c) ?? '')]));
     records.push({ record: rec, issues, raw });
   }
   // Le righe ripetute con contenuto diverso: si tiene la prima e si segnala (mai fusione).

@@ -100,14 +100,14 @@ begin
     not exists (select 1 from catalog.surface_audit() where not ok)
     -- WI-EXECUTION-15 C: +3 definer (porta del caricatore e due porte del curatore delle osservazioni economiche)
     -- WI-015: due definer interne senza EXECUTE (contatore delle partecipazioni e minimizzazione del proprietario)
-    -- WI-EXECUTION-16: +1 definer (generatore di proposte da fonte, porta del curatore)
-    and (select count(*) from pg_proc p where p.pronamespace = 'catalog'::regnamespace and p.prosecdef) = 32
+    -- WI-EXECUTION-16: +2 definer (generatore di proposte da fonte, porta del curatore; coda di riesame, rapporto di sola lettura)
+    and (select count(*) from pg_proc p where p.pronamespace = 'catalog'::regnamespace and p.prosecdef) = 33
     and (select count(*) from catalog.surface_audit() where kind = 'internal' and fn in
           ('catalog.contribution_submissions_removed()', 'catalog.minimize_decided_submissions(text)') and ok) = 2
     and (select count(*) from catalog.surface_audit() where kind = 'curator_door') = 26
     and (select array_agg(fn order by fn) from catalog.surface_audit() where kind = 'curator_report')
         -- WI-015B: terzo rapporto, il riepilogo dell'aggiornamento LWIN
-        = array['catalog.lwin_native_conflicts(integer)', 'catalog.promotion_simulation(text,text,integer)', 'catalog.update_summary()'],
+        = array['catalog.lwin_native_conflicts(integer)', 'catalog.promotion_simulation(text,text,integer)', 'catalog.source_proposals_unauthorized_list(integer)', 'catalog.update_summary()'],
     (select string_agg(fn || ': ' || why, ' | ') from catalog.surface_audit() where not ok));
   perform pg_temp.rec('A04', 'nessuna funzione del catalogo con EXECUTE a PUBLIC (le funzioni WI-001C non nascono eseguibili da PUBLIC)',
     not exists (select 1 from pg_proc p where p.pronamespace = 'catalog'::regnamespace

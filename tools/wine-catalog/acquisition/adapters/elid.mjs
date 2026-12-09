@@ -9,7 +9,7 @@
 //    locale, `Retry-After` onorato, mai più di un breve backoff: oltre, l'acquisizione si ferma e riprende da un checkpoint;
 //  * nessuno scraping HTML, nessuna immagine, nessun dato personale.
 import { ELID_PROFILE, ELID_SOURCE_CODE } from '../profiles.mjs';
-import { blankRecord, cleanText, validateRecord } from '../contract.mjs';
+import { blankRecord, cleanText, sanitizeRawValue, validateRecord } from '../contract.mjs';
 
 export const ELID_PARSER_VERSION = 'elid-catalog-1';
 export const ELID_USER_AGENT = 'VineaWineClub-catalog-acquisition/1.0 (read-only catalog pilot; respects documented fair use)';
@@ -19,6 +19,29 @@ const MIN_INTERVAL_MS = 1000;
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$/;
 const CURSOR_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
 const QUERY_PATTERN = /^[A-Za-z0-9._ -]{1,40}$/;
+
+/** Legge il corpo a flusso con un tetto reale (anche senza Content-Length o con un valore falso). */
+export async function readCapped(res, maxBytes, tooLarge) {
+  const reader = res.body?.getReader?.();
+  if (!reader) {
+    const bytes = Buffer.from(await res.arrayBuffer());
+    if (bytes.length > maxBytes) throw tooLarge();
+    return bytes;
+  }
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {});
+      throw tooLarge();
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks, total);
+}
 
 export class AcquisitionStop extends Error {
   constructor(reason, detail = {}) {
@@ -67,20 +90,19 @@ export async function fetchCatalogPage({ after = null, limit = 100, q = null }, 
   let waited = 0;
   for (;;) {
     let res;
+    // il tempo massimo vale per intestazioni E corpo: il timer si ferma solo a lettura finita
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30_000);
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 30_000);
-      try {
-        res = await fetchImpl(url, { method: 'GET', redirect: 'error', headers: { Accept: 'application/json', 'User-Agent': userAgent }, signal: controller.signal });
-      } finally {
-        clearTimeout(timer);
-      }
+      res = await fetchImpl(url, { method: 'GET', redirect: 'error', headers: { Accept: 'application/json', 'User-Agent': userAgent }, signal: controller.signal });
     } catch {
+      clearTimeout(timer);
       if (attempt >= maxRetries) throw new AcquisitionStop('network_error', { attempts: attempt + 1 });
       attempt += 1;
       await sleep(1000 * 2 ** (attempt - 1));
       continue;
     }
+    if (res.status !== 200) clearTimeout(timer);
     if (res.status === 429) {
       // un'intestazione assente NON è «attendi 0 secondi»: senza indicazione del titolare non si insiste
       const header = (res.headers.get('retry-after') ?? '').trim();
@@ -102,9 +124,19 @@ export async function fetchCatalogPage({ after = null, limit = 100, q = null }, 
     if (res.status !== 200) throw new AcquisitionStop('unexpected_status', { status: res.status });
     if (!/^application\/json\b/i.test(res.headers.get('content-type') ?? '')) throw new AcquisitionStop('not_json');
     const declared = Number(res.headers.get('content-length'));
-    if (Number.isFinite(declared) && declared > RESPONSE_MAX_BYTES) throw new AcquisitionStop('response_too_large');
-    const text = await res.text();
-    if (Buffer.byteLength(text) > RESPONSE_MAX_BYTES) throw new AcquisitionStop('response_too_large');
+    if (Number.isFinite(declared) && declared > RESPONSE_MAX_BYTES) { clearTimeout(timer); throw new AcquisitionStop('response_too_large'); }
+    let text;
+    try {
+      text = (await readCapped(res, RESPONSE_MAX_BYTES, () => new AcquisitionStop('response_too_large'))).toString('utf8');
+    } catch (e) {
+      if (e instanceof AcquisitionStop) throw e;
+      if (attempt >= maxRetries) throw new AcquisitionStop('network_error', { attempts: attempt + 1 });
+      attempt += 1;
+      await sleep(1000 * 2 ** (attempt - 1));
+      continue;
+    } finally {
+      clearTimeout(timer);
+    }
     let body;
     try {
       body = JSON.parse(text);
@@ -151,7 +183,7 @@ export async function acquireCatalog({ maxRecords, pageSize = 100, q = null, sta
       stopped = { reason: 'schema_drift_no_data_array' };
       break;
     }
-    pages.push(page);
+    pages.push(reducePage(page));
     seen += data.length;
     nextCursor = typeof page.body.next_cursor === 'string' ? page.body.next_cursor : null;
     await onPage(page, { ledger: currentLedger, next_cursor: nextCursor });
@@ -162,6 +194,31 @@ export async function acquireCatalog({ maxRecords, pageSize = 100, q = null, sta
     after = nextCursor;
   }
   return { pages, records_seen: seen, stopped: stopped ?? { reason: 'max_records' }, next_cursor: nextCursor, ledger: currentLedger };
+}
+
+/**
+ * Lo snapshot conserva ciò che la licenza concede, non di più: ogni entrata si riduce ai campi CC BY (valori puliti e con tetto),
+ * e della parte scartata resta solo il CONTEGGIO per nome di campo (`discarded_fields`). `variety_code`, le schede d'annata e
+ * ogni campo imprevisto non toccano mai il disco.
+ */
+export function reducePage(page) {
+  const allowed = new Set(ELID_PROFILE.field_rights.cc_by);
+  const discarded = {};
+  const data = page.body.data.map((entry) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
+    const kept = {};
+    for (const [k, v] of Object.entries(entry)) {
+      if (!allowed.has(k)) {
+        const key = k in Object.prototype ? `~${k}` : k.slice(0, 60);
+        discarded[key] = (discarded[key] ?? 0) + 1;
+        continue;
+      }
+      const s = sanitizeRawValue(v, { max: 400 });
+      if (s !== undefined) kept[k] = s;
+    }
+    return kept;
+  });
+  return { ...page, body: { data, next_cursor: typeof page.body.next_cursor === 'string' ? page.body.next_cursor.slice(0, 200) : null }, discarded_fields: discarded };
 }
 
 /** Un'entrata dell'API → record del contratto. Restituisce `{ record, issues, dropped_fields }`; `record` è null se inutilizzabile. */
@@ -251,6 +308,9 @@ export function parseElidPages(text, ctx, { countryPrefix = null } = {}) {
       return;
     }
     const data = Array.isArray(page?.body?.data) ? page.body.data : [];
+    if (page?.discarded_fields && typeof page.discarded_fields === 'object') {
+      for (const [f, n] of Object.entries(page.discarded_fields)) if (Number.isInteger(n)) driftFields.set(f, (driftFields.get(f) ?? 0) + n);
+    }
     data.forEach((entry, i) => {
       // filtro di lettura (la ricerca `q` del titolare è per sottostringa): solo gli ELID del paese richiesto
       if (countryPrefix && !(typeof entry?.elid === 'string' && entry.elid.startsWith(`${countryPrefix}-`))) return;
@@ -271,7 +331,10 @@ export function parseElidPages(text, ctx, { countryPrefix = null } = {}) {
       }
       seen.set(out.record.external_id, key);
       // Nel database finisce solo ciò che la licenza concede: i campi senza licenza chiara non passano nemmeno nel `raw`.
-      const raw = Object.fromEntries(Object.entries(entry).filter(([k]) => ELID_PROFILE.field_rights.cc_by.includes(k)));
+      const raw = Object.fromEntries(Object.entries(entry)
+        .filter(([k]) => ELID_PROFILE.field_rights.cc_by.includes(k))
+        .map(([k, v]) => [k, sanitizeRawValue(v)])
+        .filter(([, v]) => v !== undefined));
       records.push({ record: out.record, issues: out.issues, raw });
     });
   });

@@ -28,6 +28,8 @@ export function toPriceObservations(economic, { sourceCode, listingMonth, resolv
     if (!Number.isInteger(e.amount_minor) || e.amount_minor <= 0) { hold('amount_invalid'); continue; }
     if (!/^[A-Z]{3}$/.test(e.currency ?? '')) { hold('currency_invalid'); continue; }
     if (!Number.isInteger(e.volume_ml)) { hold('format_unknown'); continue; }
+    // senza il numero di bottiglie dell'unità di vendita il prezzo non è confrontabile: non si assume una bottiglia
+    if (!Number.isInteger(e.units_per_pack) || e.units_per_pack < 1) { hold('pack_size_unknown'); continue; }
     const wineId = resolveWineId(e.external_id);
     if (typeof wineId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(wineId)) { hold('no_resolved_identity'); continue; }
     const id = `${sourceCode}:${month}:${e.external_id}`;
@@ -38,7 +40,7 @@ export function toPriceObservations(economic, { sourceCode, listingMonth, resolv
       categoria: 'retail_pubblicato',
       vino_id: wineId,
       formato_ml: e.volume_ml,
-      bottiglie_lotto: Number.isInteger(e.units_per_pack) && e.units_per_pack >= 1 ? e.units_per_pack : 1,
+      bottiglie_lotto: e.units_per_pack,
       valuta: e.currency.toLowerCase(),
       importo_cents: e.amount_minor,
       imposte_incluse: e.tax_included === true,

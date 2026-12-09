@@ -12,9 +12,13 @@
 --   [2] `catalog.source_record_match`: anteprima di abbinamento a prove ORDINATE, di sola lettura. Un identificativo già collegato
 --       vince su tutto; un LWIN dichiarato si confronta col produttore; senza LWIN conta l'identità produttore + nome; un codice a
 --       barre è solo una prova di prodotto, MAI un'identità né un'annata.
---   [3] `catalog.source_proposals_generate`: trasforma i record NON confermati in proposte al curatore (idempotente per record di
---       fonte). I record già confermati da LWIN non generano nulla; i prodotti commerciali (senza produttore né nome del vino
---       documentati) non generano proposte d'identità. Non crea vini, non crea collegamenti, non approva: decide sempre il curatore.
+--   [3] `catalog.source_proposals_unauthorized_list`: coda di riesame (sola lettura) delle proposte aperte di fonti non più autorizzate.
+--   [3b] `catalog.source_proposals_generate`: trasforma i record NON confermati in proposte al curatore (idempotente per record di
+--       fonte). I record che dichiarano un LWIN con produttore coerente non generano nulla (un record SENZA LWIN, anche se identico a un
+--       record LWIN in staging, oggi diventa candidata: il confronto per identità contro la fonte LWIN non è fatto, scelta dichiarata
+--       e di competenza del curatore); i prodotti commerciali (senza produttore né nome del vino
+--       documentati) non generano proposte d'identità. Non crea vini, non crea collegamenti, non approva: decide il curatore (salvo la chiusura automatica
+--       di `contribution_register` per un collegamento già approvato, spenta di default: `intake_settings.auto_close_known_enabled`).
 --
 -- Non si toccano: le 33 funzioni dell'impronta di promozione LWIN (`catalog.promotion_logic_fingerprint`), `finish_import_run`,
 -- la proiezione (resta spenta), nessuna regola approvata, nessuna fonte nuova: la migrazione non inserisce nessuna riga.
@@ -69,6 +73,8 @@ declare
   v_homonyms integer;
   v_gtin jsonb;
   v_aliases integer;
+  v_country text;
+  v_lcountry text;
 begin
   select * into v_source from catalog.sources where code = p_source_code;
   if not found then
@@ -111,8 +117,8 @@ begin
              select jsonb_agg(distinct e.wine_id) from catalog.external_identifiers e
               where e.scheme = 'gtin' and e.value = b ->> 'key14' and e.status = 'active'), '[]'::jsonb))), '[]'::jsonb)
       into v_gtin
-      from jsonb_array_elements(coalesce(v_p -> 'barcodes', '[]'::jsonb)) b
-     where (b ->> 'valid')::boolean is true and b ->> 'key14' is not null;
+      from jsonb_array_elements(case when jsonb_typeof(v_p -> 'barcodes') = 'array' then v_p -> 'barcodes' else '[]'::jsonb end) b
+     where jsonb_typeof(b) = 'object' and b ->> 'valid' = 'true' and b ->> 'key14' ~ '^[0-9]{14}$';
     return jsonb_build_object('decision', 'product_evidence', 'barcodes', v_gtin, 'evidence', v_evidence);
   end if;
 
@@ -135,11 +141,25 @@ begin
       return jsonb_build_object('decision', case v_rel when 'same' then 'lwin_confirmed' when 'variant' then 'lwin_probable_variant' else 'lwin_conflict' end,
         'basis', 'canonical', 'lwin7', v_lwin, 'producer_relation', v_rel, 'wine_id', v_w.wine_id, 'evidence', v_evidence);
     end if;
-    select r.payload ->> 'producer_name' as producer_name into v_w
+    select r.payload ->> 'producer_name' as producer_name, r.status as lwin_status, r.country as lwin_country into v_w
       from catalog.source_records r join catalog.sources s on s.id = r.source_id
-     where s.code = 'LIVEX-LWIN7' and r.external_id = v_lwin and r.removed_from_source_at is null and r.status = 'Live';
+     where s.code = 'LIVEX-LWIN7' and r.external_id = v_lwin and r.removed_from_source_at is null;
     if found then
+      -- un LWIN cancellato o fuso in un altro non identifica più il vino: non è una conferma né un indizio da proporre
+      if v_w.lwin_status is distinct from 'Live' then
+        return jsonb_build_object('decision', 'lwin_not_live', 'lwin_status', v_w.lwin_status, 'evidence', v_evidence);
+      end if;
       v_rel := catalog.producer_name_relation(v_prod, v_w.producer_name);
+      -- stesso produttore ma paese diverso (dopo gli alias osservati): non è lo stesso vino
+      v_country := catalog.fold_text(v_p #>> '{geography,country}');
+      v_lcountry := catalog.fold_text(v_w.lwin_country);
+      v_country := case v_country when 'usa' then 'united states' when 'us' then 'united states' when 'united states of america' then 'united states'
+        when 'uk' then 'united kingdom' when 'great britain' then 'united kingdom' when 'republic of south africa' then 'south africa' else v_country end;
+      v_lcountry := case v_lcountry when 'usa' then 'united states' when 'us' then 'united states' when 'united states of america' then 'united states'
+        when 'uk' then 'united kingdom' when 'great britain' then 'united kingdom' when 'republic of south africa' then 'south africa' else v_lcountry end;
+      if v_country is not null and v_country <> '' and v_lcountry is not null and v_lcountry <> '' and v_country <> v_lcountry then
+        v_rel := 'different';
+      end if;
       return jsonb_build_object('decision', case v_rel when 'same' then 'lwin_confirmed' when 'variant' then 'lwin_probable_variant' else 'lwin_conflict' end,
         'basis', 'lwin_source', 'lwin7', v_lwin, 'producer_relation', v_rel, 'evidence', v_evidence);
     end if;
@@ -189,6 +209,8 @@ declare
   v_existing integer := 0;
   v_rejected integer := 0;
   v_no_name integer := 0;
+  v_rejected_codes jsonb := '{}'::jsonb;
+  v_state text;
   v_last bigint := v_after;
   v_more boolean := false;
 begin
@@ -217,10 +239,19 @@ begin
     end if;
     v_considered := v_considered + 1;
     v_last := v_rec.id;
-    v_m := catalog.source_record_match(p_source_code, v_rec.external_id);
+    begin
+      v_m := catalog.source_record_match(p_source_code, v_rec.external_id);
+    exception when others then
+      get stacked diagnostics v_state = returned_sqlstate;
+      -- un errore transitorio (blocchi, serializzazione, annullamento) risale: la corsa si ripete; un payload malformato si conta
+      if v_state in ('40001', '40P01', '55P03', '57014', '57P01') then
+        raise;
+      end if;
+      v_m := jsonb_build_object('decision', 'match_error');
+    end;
     v_class := v_m ->> 'decision';
     v_classes := jsonb_set(v_classes, array[v_class], to_jsonb(coalesce((v_classes ->> v_class)::integer, 0) + 1));
-    if v_class not in ('new_identity_candidate', 'possible_duplicate', 'lwin_conflict', 'lwin_unknown', 'lwin_probable_variant', 'lwin_multiple_aliases') then
+    if v_class not in ('new_identity_candidate', 'possible_duplicate', 'lwin_conflict', 'lwin_unknown', 'lwin_probable_variant', 'lwin_multiple_aliases', 'lwin_not_live') then
       continue;
     end if;
     -- una proposta d'identità senza nome del vino non si può formulare (e non si inventa): resta in staging, contata
@@ -229,6 +260,8 @@ begin
       continue;
     end if;
     v_ref := left('src:' || p_source_code || ':' || v_rec.external_id, 200);
+    -- un solo generatore alla volta per questo record di fonte, anche se nel frattempo è stato ristagiato
+    perform pg_advisory_xact_lock(hashtextextended(v_ref, 16));
     if exists (select 1 from catalog.contribution_submissions s where s.source_ref = v_ref) then
       v_existing := v_existing + 1;
       continue;
@@ -252,34 +285,51 @@ begin
         v_existing := v_existing + 1;
       end if;
     exception when others then
-      -- una proposta rifiutata dal cancello comune (testo non ammesso, campo fuori elenco) non ferma le altre
+      get stacked diagnostics v_state = returned_sqlstate;
+      if v_state in ('40001', '40P01', '55P03', '57014', '57P01') then
+        raise;
+      end if;
+      -- una proposta rifiutata dal cancello comune (testo non ammesso, campo fuori elenco) non ferma le altre; il codice si conta
       v_rejected := v_rejected + 1;
+      v_rejected_codes := jsonb_set(v_rejected_codes, array[v_state], to_jsonb(coalesce((v_rejected_codes ->> v_state)::integer, 0) + 1));
     end;
   end loop;
 
   perform catalog.record_canonical_event('source_proposals_generate', 'source', p_source_code, v_actor,
     jsonb_build_object('considered', v_considered, 'created', v_created, 'existing', v_existing, 'rejected', v_rejected, 'after', v_after));
   return jsonb_build_object('source', p_source_code, 'considered', v_considered, 'classes', v_classes, 'proposals_created', v_created,
-    'proposals_existing', v_existing, 'rejected_by_gate', v_rejected, 'skipped_without_wine_name', v_no_name, 'next_after', case when v_more then v_last end);
+    'proposals_existing', v_existing, 'rejected_by_gate', v_rejected, 'rejected_codes', v_rejected_codes, 'skipped_without_wine_name', v_no_name, 'next_after', case when v_more then v_last end);
 end;
 $$;
 
 -- [3b] coda di riesame: proposte ancora aperte nate da una fonte che non è più autorizzata (revocata o sospesa). La revoca non le
--- chiude da sola (decide la curatela, come per le identità native): questa vista le rende visibili.
-create or replace view catalog.source_proposals_unauthorized_review with (security_invoker = on) as
-select c.id as contribution_id, c.status as contribution_status, s.code as source_code, s.authorization_status, sub.source_ref
-  from catalog.contribution_submissions sub
-  join catalog.contributions c on c.id = sub.contribution_id
-  join catalog.sources s on s.code = split_part(sub.source_ref, ':', 2)
- where sub.origin = 'partner' and sub.source_ref like 'src:%' and c.status = 'aperta' and s.authorization_status <> 'authorized';
+-- chiude da sola (decide la curatela, come per le identità native): questa funzione le rende visibili. Rapporto di SOLA LETTURA
+-- (classe `curator_report` di `surface_audit`): il curatore non ha SELECT sulle tabelle delle proposte (revocato in WI-011) e le
+-- viste del catalogo devono restare `security_invoker` (12zs A16), quindi la lettura passa da una SECURITY DEFINER che espone solo
+-- identificativi, stato e riferimento di fonte, mai i dati proposti.
+create or replace function catalog.source_proposals_unauthorized_list(p_limit integer default 100)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select coalesce(jsonb_agg(x.j order by x.cid), '[]'::jsonb)
+    from (
+      select c.id as cid,
+             jsonb_build_object('contribution_id', c.id, 'contribution_status', c.status, 'source_code', s.code,
+                                'authorization_status', s.authorization_status, 'source_ref', sub.source_ref) as j
+        from catalog.contribution_submissions sub
+        join catalog.contributions c on c.id = sub.contribution_id
+        join catalog.sources s on s.code = split_part(sub.source_ref, ':', 2)
+       where sub.origin = 'partner' and sub.source_ref like 'src:%' and c.status = 'aperta' and s.authorization_status <> 'authorized'
+       order by c.id
+       limit least(greatest(coalesce(p_limit, 100), 1), 500)
+    ) x;
+$$;
 
 -- [4] superficie: solo il curatore ----------------------------------------------------------------------------------------------
 revoke all on function catalog.producer_name_relation(text, text), catalog.source_record_match(text, text),
-  catalog.source_proposals_generate(text, integer, bigint, text) from public, anon, authenticated;
+  catalog.source_proposals_generate(text, integer, bigint, text) from public, anon, authenticated, service_role, catalog_loader;
 grant execute on function catalog.producer_name_relation(text, text), catalog.source_record_match(text, text),
   catalog.source_proposals_generate(text, integer, bigint, text) to catalog_curator;
-revoke all on catalog.source_proposals_unauthorized_review from public, anon, authenticated;
-grant select on catalog.source_proposals_unauthorized_review to catalog_curator;
+revoke all on function catalog.source_proposals_unauthorized_list(integer) from public, anon, authenticated, service_role, catalog_loader;
+grant execute on function catalog.source_proposals_unauthorized_list(integer) to catalog_curator;
 
 comment on function catalog.source_proposals_generate(text, integer, bigint, text) is
   'WI-EXECUTION-16: proposte al curatore da record di fonte non confermati. Idempotente per record. Non crea vini né collegamenti.';

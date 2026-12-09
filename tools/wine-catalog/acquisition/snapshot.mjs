@@ -3,9 +3,9 @@
 // Un dato acquisito da una fonte si conserva così com'è stato ricevuto, una volta sola, in una cartella FUORI dal repository
 // (il repository è pubblico: i dati reali e le valutazioni non vi entrano mai). Il manifest dice che cosa è stato preso, da
 // dove, quando, con quale licenza e con quale hash; `verifySnapshot` ricalcola tutto: un file toccato dopo l'acquisizione si vede.
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, statSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { join, basename } from 'node:path';
+import { join, basename, dirname } from 'node:path';
 import { canonical, insideRepo } from '../lib/paths.mjs';
 import { canonicalJson, sha256Hex } from './contract.mjs';
 
@@ -18,7 +18,14 @@ const sha256Bytes = (bytes) => createHash('sha256').update(bytes).digest('hex');
 export function assertPrivateRoot(rootDir) {
   if (typeof rootDir !== 'string' || rootDir.trim() === '') throw new Error('snapshot: cartella radice mancante');
   if (insideRepo(rootDir)) throw new Error('snapshot: la cartella dei dati acquisiti non può stare dentro il repository (pubblico)');
-  return canonical(rootDir);
+  const resolved = canonical(rootDir);
+  // una cartella sincronizzata nel cloud o sotto un altro checkout non è privata: i dati finirebbero fuori controllo
+  if (/[\\/]onedrive(?:[\\/ ]|$)/i.test(resolved)) throw new Error('snapshot: la cartella dei dati acquisiti non può stare sotto OneDrive (sincronizzata nel cloud)');
+  for (let cur = resolved; ; cur = dirname(cur)) {
+    if (existsSync(join(cur, '.git'))) throw new Error('snapshot: la cartella dei dati acquisiti non può stare dentro un checkout git');
+    if (dirname(cur) === cur) break;
+  }
+  return resolved;
 }
 
 /**
@@ -36,12 +43,19 @@ export function createSnapshot({ rootDir, profile, files, retrievedAt, origin = 
   if (new Set(entries.map((e) => e.name)).size !== entries.length) throw new Error('snapshot: nomi file ripetuti');
   const snapshotSha256 = sha256Hex(entries.map((e) => `${e.name}:${e.sha256}`).join('\n'));
 
-  const dir = join(root, profile.code, snapshotSha256.slice(0, 16));
+  let dir = join(root, profile.code, snapshotSha256.slice(0, 16));
   if (existsSync(join(dir, 'manifest.json'))) {
     const verified = verifySnapshot(dir);
     return { dir, manifest: verified.manifest, created: false };
   }
-  mkdirSync(dir, { recursive: true });
+  // scrittura in una cartella temporanea e poi rinomina: un'interruzione non lascia mai uno snapshot a metà
+  mkdirSync(dirname(dir), { recursive: true });
+  if (existsSync(dir)) rmSync(dir, { recursive: true, force: true }); // resto di un tentativo interrotto: senza manifest non è uno snapshot
+  const work = `${dir}.tmp-${process.pid}`;
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  const finalDir = dir;
+  dir = work;
   for (const e of entries) {
     const target = join(dir, e.name);
     writeFileSync(target, e.bytes, { flag: 'wx', mode: 0o444 });
@@ -67,7 +81,8 @@ export function createSnapshot({ rootDir, profile, files, retrievedAt, origin = 
   writeFileSync(join(dir, 'manifest.sha256'), `${sha256Bytes(Buffer.from(text))}  manifest.json\n`, { flag: 'wx', mode: 0o444 });
   chmodSync(join(dir, 'manifest.json'), 0o444);
   chmodSync(join(dir, 'manifest.sha256'), 0o444);
-  return { dir, manifest, created: true };
+  renameSync(work, finalDir);
+  return { dir: finalDir, manifest, created: true };
 }
 
 /** Ricalcola i checksum. Lancia al primo scarto (file mancante, alterato, in più, manifest alterato). */

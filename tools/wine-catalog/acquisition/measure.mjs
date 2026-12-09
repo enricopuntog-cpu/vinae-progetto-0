@@ -7,7 +7,7 @@ import { foldKey } from './contract.mjs';
 import { producerRelation, countryKey } from './lwin-index.mjs';
 
 const pct = (n, d) => (d === 0 ? null : Math.round((n / d) * 1000) / 10);
-const bump = (o, k, by = 1) => { o[k] = (o[k] ?? 0) + by; };
+const bump = (o, k, by = 1) => { const key = k in Object.prototype ? `~${k}` : k; o[key] = (o[key] ?? 0) + by; };
 
 /** Esito d'abbinamento di un'identità ELID verso LWIN, nell'ordine di evidenza del mandato (senza catalogo canonico). */
 export function classifyElidAgainstLwin(rec, idx) {
@@ -42,20 +42,21 @@ export function measureElid(records, idx) {
   const identityKeys = new Map();
   const incremental = { site: 0, parcel: 0, designation: 0, classification: 0, colour: 0, sub_type: 0 };
   const attributeConflicts = { designation: 0, classification: 0, colour: 0, sub_type: 0, region: 0 };
-  const lwinAliasesExtra = { records_with_alias_not_primary: 0 };
+  const lwinAliasesExtra = { records_with_multiple_aliases: 0 };
   let withLwin = 0;
   let withoutLwin = 0;
   const countries = {};
   for (const rec of records) {
-    producers.add(`${countryKey(rec.geography.country)}|${foldKey(rec.producer.name)}`);
+    if (rec.producer.name) producers.add(`${countryKey(rec.geography.country)}|${foldKey(rec.producer.name)}`);
     bump(countries, rec.geography.country ?? '(vuoto)');
     if (rec.wine.lwin7 || (rec.wine.lwin_aliases ?? []).length > 0) withLwin += 1;
     else withoutLwin += 1;
     const k = `${countryKey(rec.geography.country)}|${foldKey(rec.producer.name)}|${foldKey(rec.wine.name)}`;
-    identityKeys.set(k, [...(identityKeys.get(k) ?? []), rec.external_id]);
+    // un'identità incompleta (senza produttore o nome) non ha chiave: non è «duplicata» di un'altra incompleta
+    if (rec.producer.name && rec.wine.name) identityKeys.set(k, [...(identityKeys.get(k) ?? []), rec.external_id]);
     const r = classifyElidAgainstLwin(rec, idx);
     bump(classes, r.cls);
-    if ((rec.wine.lwin_aliases ?? []).length > 1) lwinAliasesExtra.records_with_alias_not_primary += 1;
+    if ((rec.wine.lwin_aliases ?? []).length > 1) lwinAliasesExtra.records_with_multiple_aliases += 1;
     if (r.cls === 'lwin_confirmed') {
       for (const f of ['site', 'parcel']) if (rec.geography[f] && !r.match[f]) incremental[f] += 1;
       for (const f of ['designation', 'classification', 'sub_type', 'colour']) {
@@ -106,7 +107,8 @@ export function recognizeProducers(name, country, idx) {
   }
   // un produttore contenuto in un altro più lungo già trovato non conta a sé
   const grams = [...found.keys()];
-  return grams.filter((g) => !grams.some((o) => o !== g && o.includes(g))).map((g) => ({ key: g, lwins: found.get(g).size }));
+  // confronto per termini interi: «rossi» non è contenuto in «rossini»
+  return grams.filter((g) => !grams.some((o) => o !== g && ` ${o} `.includes(` ${g} `))).map((g) => ({ key: g, lwins: found.get(g).size }));
 }
 
 export function measureBcl(records, economic, idx) {

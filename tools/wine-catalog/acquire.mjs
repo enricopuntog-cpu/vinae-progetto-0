@@ -63,13 +63,19 @@ async function fetchElid() {
     priorText = readFileSync(join(extend, ELID_PAGES_FILE), 'utf8');
     priorEntries = priorText.split('\n').filter((l) => l.trim()).reduce((a, l) => a + (JSON.parse(l).body?.data?.length ?? 0), 0);
   }
+  if (prior) {
+    // la ricerca e il filtro paese sono del primo snapshot: non si mescolano pagine di ricerche diverse
+    const pq = prior.manifest.origin?.query ?? null;
+    const pp = prior.manifest.origin?.country_prefix ?? null;
+    if ((q ?? null) !== pq || ((prefix ?? null) !== pp && prefix !== undefined && prefix !== null)) out(2, { esito: 'rifiutato', motivo: 'ricerca (--q) e filtro (--country-prefix) devono coincidere con lo snapshot da estendere' });
+  }
   if (priorEntries + max > ELID_PROFILE.pilot_caps.extended_max) out(2, { esito: 'rifiutato', motivo: `il tetto del pilota è ${ELID_PROFILE.pilot_caps.extended_max} record (già ${priorEntries})` });
   const result = await acquireCatalog({ maxRecords: max, pageSize: page, q, startAfter: prior ? prior.manifest.next_cursor : arg('after'), ledger }, deps);
   writeFileSync(ledgerPath, JSON.stringify(result.ledger));
   // lo snapshot conserva ESATTAMENTE ciò che si è ricevuto; il filtro per paese si applica in lettura (dal manifest)
   const pages = result.pages;
   if (pages.length === 0) out(1, { esito: 'nessuna_pagina', fermata: result.stopped });
-  const body = `${priorText}${pages.map((p) => JSON.stringify({ request: p.request, received_at: p.received_at, body: p.body })).join('\n')}\n`;
+  const body = `${priorText}${pages.map((p) => JSON.stringify({ request: p.request, received_at: p.received_at, body: p.body, discarded_fields: p.discarded_fields })).join('\n')}\n`;
   const snap = createSnapshot({
     rootDir: root,
     profile: ELID_PROFILE,
