@@ -38,6 +38,24 @@ describe("scheda scelta e creazione delle bottiglie", () => {
     for (const [, args] of b.chiamate) expect(Object.keys(args)).not.toContain("p_catalogo_lwin7");
   });
 
+  it("WI-EXECUTION-15: l'UUID della scheda viaggia come `p_catalogo_vino_id`, solo con il consenso e solo con la creazione a lotti", async () => {
+    const UUID = "10000000-0000-4000-8000-000000000001";
+    const b = registra();
+    await b.servizio.aggiungiBottiglie({ ...DATI, propostaCatalogo: "manuale", catalogoVinoId: UUID });
+    await b.servizio.aggiungiBottiglie({ ...DATI, catalogoVinoId: UUID }); // senza consenso
+    await b.servizio.aggiungiBottiglia({ ...DATI, propostaCatalogo: "manuale", catalogoVinoId: UUID }); // porta singola
+    expect(b.chiamate[0]![1]).toMatchObject({ p_catalogo_consenso: "manuale", p_catalogo_vino_id: UUID });
+    expect(Object.keys(b.chiamate[0]![1])).not.toContain("p_catalogo_lwin7");
+    expect(Object.keys(b.chiamate[1]![1])).not.toContain("p_catalogo_vino_id");
+    expect(Object.keys(b.chiamate[2]![1])).not.toContain("p_catalogo_vino_id");
+  });
+
+  it("un client che non manda l'UUID produce la stessa richiesta di prima (compatibilità)", async () => {
+    const b = registra();
+    await b.servizio.aggiungiBottiglie({ ...DATI, propostaCatalogo: "manuale", catalogoLwin7: "1234567" });
+    expect(Object.keys(b.chiamate[0]![1])).not.toContain("p_catalogo_vino_id");
+  });
+
   it("la porta singola non riceve mai il codice: non ha quel parametro", async () => {
     const b = registra();
     await b.servizio.aggiungiBottiglia({ ...DATI, propostaCatalogo: "manuale", catalogoLwin7: "1234567" });

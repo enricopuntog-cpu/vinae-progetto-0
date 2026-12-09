@@ -4,7 +4,7 @@ import { codiceErrore } from "@/lib/errore-per-log";
 import { messaggioEsitoProposta, origineConsenso, proposteDisponibiliPerNuovoVino } from "@/lib/cantina/proposta-catalogo";
 import { messaggioGeografiaDichiarata } from "@/lib/geografia/dichiarata";
 import {
-  lwinDellaScheda,
+  indicazioneProposta,
   salvaSchedaDellaBottiglia,
   schedaAncoraValida,
   schedaDaCandidato,
@@ -1010,7 +1010,8 @@ export function useSellWizard({
       idempotencyKey: chiaveAggiunta.current,
       // WI-016: il consenso entra nella stessa transazione che crea le bottiglie; il server non le condiziona mai.
       ...(consensoDato ? { propostaCatalogo: origineConsenso(daEtichettaConfermata.current) } : {}),
-      ...(consensoDato && lwinDellaScheda(schedaValida) ? { catalogoLwin7: lwinDellaScheda(schedaValida)! } : {}),
+      // la scheda scelta (LWIN-7 oppure UUID, con o senza LWIN) accompagna il consenso come indicazione per il curatore
+      ...(consensoDato ? (indicazioneProposta(schedaValida) ?? {}) : {}),
     });
     if (!esito.ok) {
       toast.error(esito.error);

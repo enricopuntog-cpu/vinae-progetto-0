@@ -54,9 +54,28 @@ export function schedaDecaduta(
   return scheda && !schedaAncoraValida(scheda, correnti) ? scheda : null;
 }
 
-/** Solo un LWIN-7 è un campo ammesso nella proposta: un identificativo nativo resta nella scelta personale. */
+/** Il LWIN-7 della scheda, quando la scelta è stata fatta per LWIN. */
 export const lwinDellaScheda = (scheda: SchedaScelta | null): string | null =>
   scheda && /^[0-9]{7}$/.test(scheda.codice) ? scheda.codice : null;
+
+/** L'UUID dell'identità canonica interna, quando la scelta è stata fatta per UUID (ricerca, etichetta, codice a barre). */
+export const uuidDellaScheda = (scheda: SchedaScelta | null): string | null =>
+  scheda && UUID_SCHEDA.test(scheda.codice) ? scheda.codice : null;
+
+/**
+ * WI-EXECUTION-15 — come la scheda scelta viaggia nella proposta con consenso: per LWIN-7 se la scelta è per LWIN, per UUID
+ * altrimenti (anche per un'identità senza LWIN, o per un vino con LWIN trovato dal codice a barre). È una INDICAZIONE al
+ * curatore: il database la rivalida (visibilità, produttore e nome, fusioni, fonte) e, se non regge, la proposta parte senza.
+ * Non è la scelta personale e non la promuove.
+ */
+export function indicazioneProposta(
+  scheda: SchedaScelta | null,
+): { catalogoLwin7: string } | { catalogoVinoId: string } | null {
+  const lwin = lwinDellaScheda(scheda);
+  if (lwin) return { catalogoLwin7: lwin };
+  const uuid = uuidDellaScheda(scheda);
+  return uuid ? { catalogoVinoId: uuid } : null;
+}
 
 /** Salva la scelta personale sul vino appena creato. `false` non tocca la bottiglia, che è già in Cantina. */
 export async function salvaSchedaDellaBottiglia(client: SupabaseClient, wineId: string, codice: string): Promise<boolean> {

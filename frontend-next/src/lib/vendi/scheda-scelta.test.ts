@@ -3,12 +3,14 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { CandidatoVino } from "@/lib/vendi/foto-etichetta/candidati";
 import type { CandidatoCodice } from "@/lib/barcode/lookup";
 import {
+  indicazioneProposta,
   lwinDellaScheda,
   salvaSchedaDellaBottiglia,
   schedaAncoraValida,
   schedaDaCandidato,
   schedaDaCodice,
   schedaDecaduta,
+  uuidDellaScheda,
 } from "./scheda-scelta";
 
 const UUID = "10000000-0000-4000-8000-000000000001";
@@ -43,6 +45,31 @@ describe("scheda del catalogo scelta nel wizard", () => {
     expect(lwinDellaScheda(schedaDaCandidato(candidato(canonico("1234567"))))).toBe("1234567");
     expect(lwinDellaScheda(schedaDaCandidato(candidato(canonico(UUID))))).toBeNull();
     expect(lwinDellaScheda(null)).toBeNull();
+  });
+
+  it("WI-EXECUTION-15: l'indicazione per il curatore segue la scelta, con o senza LWIN, senza mai promuoverla", () => {
+    // LWIN da ricerca per nome
+    expect(indicazioneProposta(schedaDaCandidato(candidato(canonico("1234567"))))).toEqual({ catalogoLwin7: "1234567" });
+    // identità nativa senza LWIN (UUID)
+    expect(indicazioneProposta(schedaDaCandidato(candidato(canonico(UUID))))).toEqual({ catalogoVinoId: UUID });
+    // codice a barre di un vino (anche con LWIN nel catalogo): la scelta è per UUID, l'UUID viaggia e il database ricava il LWIN
+    const dalCodice = schedaDaCodice({
+      vinoId: UUID, produttore: "Tenuta Borgo", nome: "Rosso di Prova", fonte: "catalogo", affidabilita: "verificato",
+    } as unknown as CandidatoCodice);
+    expect(indicazioneProposta(dalCodice)).toEqual({ catalogoVinoId: UUID });
+    expect(uuidDellaScheda(dalCodice)).toBe(UUID);
+    expect(uuidDellaScheda(schedaDaCandidato(candidato(canonico("1234567"))))).toBeNull();
+    // senza scheda, o con un codice che non è né LWIN-7 né UUID, non viaggia nulla
+    expect(indicazioneProposta(null)).toBeNull();
+    expect(indicazioneProposta({ codice: "../1", produttore: "P", nome: "N" })).toBeNull();
+  });
+
+  it("WI-EXECUTION-15: annata e formato non confermano né fanno decadere la scheda (è l'identità base)", () => {
+    const scheda = schedaDaCandidato(candidato(canonico(UUID)));
+    const correnti = { produttore: "Tenuta Borgo", nome: "Rosso di Prova", annata: "1999", formato: "1,5 L" };
+    expect(schedaAncoraValida(scheda, correnti)).toEqual(scheda);
+    expect(scheda).not.toHaveProperty("annata");
+    expect(scheda).not.toHaveProperty("formato");
   });
 
   it("la scelta personale usa il vino appena creato e la porta esistente; ogni errore resta un «no»", async () => {

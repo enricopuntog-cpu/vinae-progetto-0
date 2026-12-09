@@ -485,6 +485,9 @@ wi014c_conc="$(E2E_DB_URL="$E2E_DB_URL" E2E_STACK_NONCE="${E2E_STACK_NONCE:-}" b
   || { printf '%s\n' "$wi014c_conc"; die "wi014c concorrenza scelta e revoca: fallita."; }
 printf '%s\n' "$wi014c_conc"
 summary "- $(printf '%s\n' "$wi014c_conc" | tail -n 1)"
+# WI-EXECUTION-15 / Fase A (wi015a): la proposta con consenso porta l'identita canonica interna (UUID) con o senza LWIN, rivalidata dal
+# database (non visibile, fonte revocata, altro vino, fusa, LWIN incoerente), client precedente compatibile, scelta personale indipendente.
+run_grid "wi015a proposta con identita canonica per UUID" wi015a_proposta_identita_canonica.sql 3
 # WI-008 (wi008d): ricerca canonica con PostgREST e Auth veri (429 al minuto, raffica parallela, serializzazione per
 # identita, isolamento, porta di sola lettura del Sommelier, fonte revocata, ripristino dopo la finestra: attende il
 # minuto successivo). Fixture committate sul catalogo VUOTO e rimosse in trap, interruttore di nuovo spento.

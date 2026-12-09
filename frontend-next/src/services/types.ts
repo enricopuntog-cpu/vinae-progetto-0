@@ -1102,6 +1102,11 @@ export interface DatiNuovaBottiglia extends DatiVinoUtente {
    */
   catalogoLwin7?: string;
   /**
+   * WI-EXECUTION-15: l'UUID della scheda scelta quando non c'è un LWIN-7 (identità nativa, o codice a barre). Vale solo con il
+   * consenso e solo come indicazione per il curatore: il database la rivalida e, se non regge, la proposta parte senza.
+   */
+  catalogoVinoId?: string;
+  /**
    * WI-EXECUTION-09: codice ISO del paese di provenienza (`public.wine_countries`). Assente = non identificato.
    * Vale solo per la creazione a lotti; con una regione vuota il database lo conserva comunque.
    */

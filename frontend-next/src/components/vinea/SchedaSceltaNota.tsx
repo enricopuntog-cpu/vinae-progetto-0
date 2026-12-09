@@ -52,6 +52,9 @@ export function SchedaSceltaNota({
         {proposta ? ": se invii la proposta al catalogo, la riceve insieme ai dati del vino" : ""}. Se cambi produttore
         o nome, la scelta decade.
       </p>
+      <p className="mt-1 text-muted-foreground">
+        La scheda riguarda il vino, non una specifica annata o un formato: annata e formato restano quelli che hai scritto.
+      </p>
     </div>
   );
 }

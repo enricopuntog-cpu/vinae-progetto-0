@@ -21,6 +21,7 @@ const STATI: [string, string][] = [
 const MOTIVO: Record<string, string> = {
   collegamento_approvato: "collegamento già approvato",
   lwin_dichiarato: "LWIN dichiarato (non verificato)",
+  identita_dichiarata: "identità del catalogo indicata dall'utente (non verificata)",
   nome_identico: "stesso produttore e nome",
   simile: "nome simile",
   fonte_lwin_non_promossa: "presente nella fonte LWIN, non ancora canonico",
