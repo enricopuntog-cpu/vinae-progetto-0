@@ -11,7 +11,9 @@ import {
   voceCapitaleNoto,
   voceIncassiTrasferiti,
   vocePerformance,
+  voceConfrontoParte,
   voceValoreRiferimento,
+  tendenzaCantina,
 } from "@/lib/cantina/presentazione";
 
 const analitica = (patch: Partial<AnaliticaPortafoglio> = {}): AnaliticaPortafoglio => ({
@@ -27,6 +29,9 @@ const analitica = (patch: Partial<AnaliticaPortafoglio> = {}): AnaliticaPortafog
   performanceCents: null,
   performancePercentuale: null,
   coperturaPerformance: "non_disponibile",
+  confrontabile: { posizioni: 0, valoreCents: 0, costoCents: 0, differenzaCents: null, percentuale: null },
+  posizioniSenzaRiferimento: 0,
+  ultimoRiferimentoAt: null,
   serieValore: [],
   ...patch,
 });
@@ -96,17 +101,19 @@ describe("presentazione — la performance si mostra solo se è calcolabile", ()
     expect(voce.nota).not.toContain("%");
   });
 
-  it("con percentuale valida la mostra col segno e dichiara la copertura", () => {
+  it("con percentuale valida la mostra col segno e dichiara la copertura completa", () => {
     const voce = vocePerformance(
       analitica({
+        posizioniCorrenti: 1,
+        posizioniConRiferimento: 1,
         performanceCents: 1000,
         performancePercentuale: 25,
         capitaleNotoCents: 4000,
-        coperturaPerformance: "parziale",
+        coperturaPerformance: "completa",
       }),
     );
     expect(voce.nota).toContain("+25,0%");
-    expect(voce.nota).toContain("parziali");
+    expect(voce.nota).toContain("completi");
   });
 });
 
@@ -262,7 +269,7 @@ describe("presentazione — UX-B2: casi limite aggiunti dalla revisione", () => 
     ).toBe(false);
   });
 
-  it("con riferimento solo parziale la performance resta mostrata e dichiara i dati parziali", () => {
+  it("WI-EXECUTION-15: con riferimento solo parziale la performance NON si mostra (valore di alcune bottiglie contro costo di tutte)", () => {
     const voce = vocePerformance(
       analitica({
         posizioniCorrenti: 4,
@@ -276,10 +283,60 @@ describe("presentazione — UX-B2: casi limite aggiunti dalla revisione", () => 
         coperturaPerformance: "parziale",
       }),
     );
-    expect(voce.nota).toBe(
-      "-75,0% · su dati parziali: mancano costi, riferimenti o incassi di alcune bottiglie",
-    );
-    // La pillola in testa alla card ha spazio per una riga: la spiegazione sta nella tabella.
-    expect(voce.notaBreve).toBe("-75,0% · su dati parziali");
+    expect(voce.valore).toBe(NON_DISPONIBILE);
+    expect(`${voce.valore} ${voce.nota}`).not.toMatch(/75|-3000|30/);
+    expect(voce.nota).toContain("parte confrontabile");
+    expect(performanceConfrontabile(analitica({ performanceCents: -3000, performancePercentuale: -75, coperturaPerformance: "parziale", posizioniCorrenti: 4, posizioniConRiferimento: 1 }))).toBe(false);
+  });
+});
+
+describe("WI-EXECUTION-15 E — confronto sulla parte confrontabile", () => {
+  const dieci = analitica({
+    posizioniCorrenti: 10,
+    posizioniConRiferimento: 1,
+    coperturaValore: "parziale",
+    valoreRiferimentoCents: 12000,
+    capitaleNotoCents: 100000,
+    posizioniConCosto: 10,
+    posizioniTotali: 10,
+    performanceCents: -88000,
+    performancePercentuale: -88,
+    coperturaPerformance: "parziale",
+    confrontabile: { posizioni: 1, valoreCents: 12000, costoCents: 10000, differenzaCents: 2000, percentuale: 20 },
+    posizioniSenzaRiferimento: 9,
+  });
+
+  it("dieci bottiglie con un solo riferimento: niente perdita del 88%, ma +20% sulla bottiglia valutata", () => {
+    expect(vocePerformance(dieci).valore).toBe(NON_DISPONIBILE);
+    const parte = voceConfrontoParte(dieci);
+    expect(parte.valore).toContain("20");
+    expect(parte.nota).toContain("+20,0%");
+    expect(parte.nota).toContain("1 bottiglia di 10");
+    expect(`${parte.valore} ${parte.nota}`).not.toMatch(/88/);
+  });
+
+  it("senza nessuna posizione confrontabile non c'è numero: né zero né pareggio", () => {
+    const v = voceConfrontoParte(analitica({ posizioniCorrenti: 3, confrontabile: { posizioni: 0, valoreCents: 0, costoCents: 0, differenzaCents: null, percentuale: null } }));
+    expect(v.valore).toBe(NON_DISPONIBILE);
+    expect(v.nota).toContain("insieme un riferimento");
+  });
+
+  it("la tendenza segue la performance completa, altrimenti la parte confrontabile, altrimenti nulla", () => {
+    expect(tendenzaCantina(dieci)).toMatchObject({ segno: "positivo", origine: "parte_confrontabile" });
+    const completa = analitica({ posizioniCorrenti: 1, posizioniConRiferimento: 1, performanceCents: -500, performancePercentuale: -5, coperturaPerformance: "completa" });
+    expect(tendenzaCantina(completa)).toMatchObject({ segno: "negativo", origine: "performance" });
+    expect(tendenzaCantina(analitica())).toBeNull();
+  });
+
+  it("un confronto sulla parte con differenza negativa mostra il segno negativo e la percentuale", () => {
+    const neg = analitica({ posizioniCorrenti: 2, confrontabile: { posizioni: 2, valoreCents: 8000, costoCents: 10000, differenzaCents: -2000, percentuale: -20 } });
+    expect(voceConfrontoParte(neg).nota).toContain("-20,0%");
+    expect(tendenzaCantina(neg)?.segno).toBe("negativo");
+  });
+
+  it("la pagina mostra la parte confrontabile e non ricalcola nulla", () => {
+    const pagina = readFileSync(join(import.meta.dir, "../../app/cantina/page-client.tsx"), "utf8");
+    expect(pagina).toInclude("voceConfrontoParte(analitica)");
+    expect(pagina).toInclude("tendenzaCantina(analitica)");
   });
 });

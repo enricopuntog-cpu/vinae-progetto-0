@@ -53,6 +53,8 @@ import {
 } from "@/lib/cantina/gruppo";
 import {
   performanceConfrontabile,
+  tendenzaCantina,
+  voceConfrontoParte,
   voceCapitaleNoto,
   voceIncassiTrasferiti,
   vocePerformance,
@@ -618,6 +620,8 @@ function ContabilitaCantina({
   const capitale = voceCapitaleNoto(analitica);
   const incassi = voceIncassiTrasferiti(analitica);
   const performance = vocePerformance(analitica);
+  const parteConfrontabile = voceConfrontoParte(analitica);
+  const tendenzaParte = tendenzaCantina(analitica);
   // La freccia esiste solo dove esiste il segno: senza un esborso noto la
   // performance non è zero, è un conto che non si può fare, e una freccia
   // piatta lo racconterebbe come un pareggio.
@@ -650,6 +654,24 @@ function ContabilitaCantina({
           </p>
           <p className="mt-2 text-sm text-muted-foreground">{valore.nota}</p>
         </div>
+        {!segno && tendenzaParte && (
+          <p
+            data-testid="cantina-tendenza-parte"
+            className={`inline-flex shrink-0 items-center gap-2 self-start rounded-full border px-3 py-1.5 text-sm sm:self-end ${
+              tendenzaParte.segno === "positivo"
+                ? "border-salvia/40 bg-salvia/10 text-antracite"
+                : "border-bordeaux/30 bg-bordeaux/5 text-bordeaux"
+            }`}
+          >
+            {tendenzaParte.segno === "positivo" ? (
+              <TrendingUp className="h-4 w-4" aria-hidden />
+            ) : (
+              <TrendingDown className="h-4 w-4" aria-hidden />
+            )}
+            <span className="font-semibold">{tendenzaParte.valore}</span>
+            <span className="text-xs text-muted-foreground">{tendenzaParte.nota}</span>
+          </p>
+        )}
         {segno && (
           <p
             data-testid="cantina-tendenza"
@@ -670,11 +692,12 @@ function ContabilitaCantina({
         )}
       </div>
 
-      <dl className="grid grid-cols-1 divide-y divide-border sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+      <dl className="grid grid-cols-1 divide-y divide-border sm:grid-cols-2 sm:divide-x sm:divide-y-0 lg:grid-cols-4">
         {[
           { label: "Capitale noto", voce: capitale },
           { label: "Incassi trasferiti", voce: incassi },
           { label: "Performance netta", voce: performance },
+          { label: "Differenza sulla parte confrontabile", voce: parteConfrontabile },
         ].map(({ label, voce }) => (
           <div key={label} className="p-5 md:p-6">
             <dt className="text-xs uppercase tracking-wide text-muted-foreground">{label}</dt>
