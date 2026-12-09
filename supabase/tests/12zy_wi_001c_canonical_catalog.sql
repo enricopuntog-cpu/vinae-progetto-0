@@ -96,17 +96,18 @@ begin
     not exists (select 1 from pg_class c where c.relnamespace = 'catalog'::regnamespace and c.relkind = 'r' and not c.relrowsecurity));
   -- FIX-01 D-6: le uniche funzioni SECURITY DEFINER sono le porte di scrittura (elenco CHIUSO), tutte con search_path vuoto
   -- WI-007-FIX-01: a queste si aggiunge UN SOLO rapporto definer di sola lettura (promotion_simulation, classe curator_report), nominato.
-  perform pg_temp.rec('A03', 'FIX-02 + WI-007-FIX-01 + WI-011: la superficie dello schema, derivata dal catalogo di sistema (surface_audit), è conforme e le uniche SECURITY DEFINER sono le 25 porte di scrittura del curatore più i due rapporti di sola lettura (conflitti LWIN-nativi e promotion_simulation)',
+  perform pg_temp.rec('A03', 'FIX-02 + WI-007-FIX-01 + WI-011: la superficie dello schema, derivata dal catalogo di sistema (surface_audit), è conforme e le uniche SECURITY DEFINER sono le 26 porte di scrittura del curatore più i due rapporti di sola lettura (conflitti LWIN-nativi e promotion_simulation)',
     not exists (select 1 from catalog.surface_audit() where not ok)
     -- WI-EXECUTION-15 C: +3 definer (porta del caricatore e due porte del curatore delle osservazioni economiche)
     -- WI-015: due definer interne senza EXECUTE (contatore delle partecipazioni e minimizzazione del proprietario)
-    and (select count(*) from pg_proc p where p.pronamespace = 'catalog'::regnamespace and p.prosecdef) = 31
+    -- WI-EXECUTION-16: +2 definer (generatore di proposte da fonte, porta del curatore; coda di riesame, rapporto di sola lettura)
+    and (select count(*) from pg_proc p where p.pronamespace = 'catalog'::regnamespace and p.prosecdef) = 33
     and (select count(*) from catalog.surface_audit() where kind = 'internal' and fn in
           ('catalog.contribution_submissions_removed()', 'catalog.minimize_decided_submissions(text)') and ok) = 2
-    and (select count(*) from catalog.surface_audit() where kind = 'curator_door') = 25
+    and (select count(*) from catalog.surface_audit() where kind = 'curator_door') = 26
     and (select array_agg(fn order by fn) from catalog.surface_audit() where kind = 'curator_report')
         -- WI-015B: terzo rapporto, il riepilogo dell'aggiornamento LWIN
-        = array['catalog.lwin_native_conflicts(integer)', 'catalog.promotion_simulation(text,text,integer)', 'catalog.update_summary()'],
+        = array['catalog.lwin_native_conflicts(integer)', 'catalog.promotion_simulation(text,text,integer)', 'catalog.source_proposals_unauthorized_list(integer)', 'catalog.update_summary()'],
     (select string_agg(fn || ': ' || why, ' | ') from catalog.surface_audit() where not ok));
   perform pg_temp.rec('A04', 'nessuna funzione del catalogo con EXECUTE a PUBLIC (le funzioni WI-001C non nascono eseguibili da PUBLIC)',
     not exists (select 1 from pg_proc p where p.pronamespace = 'catalog'::regnamespace
@@ -1136,6 +1137,8 @@ begin
     v_p := catalog.add_manual_producer('Produttore Q08 Multifonte', null, 'prova Q08', 'qa');
     perform catalog.source_rule_register('SINT-Q08', 'v1', 'regola sintetica Q08', 'qa');
     perform catalog.source_rule_approve('SINT-Q08', 'v1', 'qa');
+    -- WI-EXECUTION-16: la porta delle proposte da fonte lascia il proprio evento (il record di prova non è nel contratto: bloccato, nessuna proposta)
+    perform catalog.source_proposals_generate('SINT-Q08', 10, 0, 'qa');
     v_r := catalog.source_wine_resolve('SINT-Q08', 'Q08-1', 'create', v_p, 'Vino Q08 Multifonte', null, null, null, null, null, null, null, 'prova Q08', 'qa');
     -- WI-EXECUTION-12 F: le due porte dei codici a barre (registrazione e ritiro dell'associazione)
     v_w := (v_r ->> 'wine_id')::uuid;
@@ -1222,8 +1225,8 @@ begin
   perform pg_temp.rec('R07', 'B2: senza EXECUTE al curatore la funzione è «interna» (conforme)',
     exists (select 1 from catalog.surface_audit() a where a.fn like '%zz_bad_door%' and a.kind = 'internal' and a.ok));
   drop function catalog.zz_bad_door();
-  perform pg_temp.rec('R08', 'B2: la superficie torna conforme e le porte del curatore sono 25',
-    not exists (select 1 from catalog.surface_audit() where not ok) and (select count(*) from catalog.surface_audit() where kind = 'curator_door') = 25);
+  perform pg_temp.rec('R08', 'B2: la superficie torna conforme e le porte del curatore sono 26',
+    not exists (select 1 from catalog.surface_audit() where not ok) and (select count(*) from catalog.surface_audit() where kind = 'curator_door') = 26);
 
   -- B3: produttori già fusi --------------------------------------------------------------------------------------------------------
   set local role catalog_curator;
