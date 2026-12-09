@@ -488,6 +488,10 @@ summary "- $(printf '%s\n' "$wi014c_conc" | tail -n 1)"
 # WI-EXECUTION-15 / Fase A (wi015a): la proposta con consenso porta l'identita canonica interna (UUID) con o senza LWIN, rivalidata dal
 # database (non visibile, fonte revocata, altro vino, fusa, LWIN incoerente), client precedente compatibile, scelta personale indipendente.
 run_grid "wi015a proposta con identita canonica per UUID" wi015a_proposta_identita_canonica.sql 3
+# WI-EXECUTION-15 / Fase C (wi015c): osservazioni economiche multi-fonte sull'identita canonica: finalita di prezzo per fonte (anagrafica non basta),
+# elenco chiuso di campi, idempotenza/conflitto, revoca di osservazione/finalita/fonte, fusione e ritiro, attribuzione SOLO per collegamento approvato,
+# annata esatta e formato, interruttori spenti, porte di lettura (scheda e Cantina in batch), privilegi, nessun dato di persone.
+run_grid "wi015c osservazioni economiche multi-fonte" wi015c_osservazioni_economiche.sql 3
 # WI-008 (wi008d): ricerca canonica con PostgREST e Auth veri (429 al minuto, raffica parallela, serializzazione per
 # identita, isolamento, porta di sola lettura del Sommelier, fonte revocata, ripristino dopo la finestra: attende il
 # minuto successivo). Fixture committate sul catalogo VUOTO e rimosse in trap, interruttore di nuovo spento.
