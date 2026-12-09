@@ -82,7 +82,7 @@ export function voceIncassiTrasferiti(a: AnaliticaPortafoglio): VoceAnalitica {
  */
 export function performanceConfrontabile(a: AnaliticaPortafoglio): boolean {
   if (a.performanceCents === null || !Number.isFinite(a.performanceCents)) return false;
-  // WI-EXECUTION-15 E: la performance netta confronta valore, incassi e costo di TUTTE le posizioni. Con copertura parziale il
+  // WI-EXECUTION-15 E: questo conto confronta valore, incassi e costo di TUTTE le posizioni. Con copertura parziale il
   // valore di alcune bottiglie finirebbe contro il costo di tutte (o viceversa): un guadagno o una perdita mai avvenuti. In
   // quel caso si mostra solo il confronto sulla parte confrontabile (`voceConfrontoParte`).
   if (a.coperturaPerformance !== "completa") return false;

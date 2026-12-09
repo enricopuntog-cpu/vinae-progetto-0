@@ -9,6 +9,7 @@ import Link from "next/link";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { Button } from "@/components/ui/button";
 import { VinoCollegato } from "@/components/vinea/VinoCollegato";
+import { StimaPrezzoVino } from "@/components/vinea/StimaPrezzoVino";
 import type { Wine } from "@/data/wines";
 
 export function BottigliaSelezionata({
@@ -16,12 +17,15 @@ export function BottigliaSelezionata({
   posizione,
   catalogo,
   catalogoDisponibile,
+  stimaDisponibile = false,
   children,
 }: {
-  vino: Pick<Wine, "nome" | "annata" | "produttore" | "regione" | "wineSlug" | "detailHref">;
+  vino: Pick<Wine, "nome" | "annata" | "produttore" | "regione" | "wineSlug" | "detailHref"> & Partial<Pick<Wine, "formato">>;
   posizione: ReactNode;
   catalogo: SupabaseClient | null;
   catalogoDisponibile: boolean;
+  /** WI-EXECUTION-15: la porta dei riferimenti di prezzo è accesa (spenta per difetto). Si chiede con un gesto. */
+  stimaDisponibile?: boolean;
   /** I comandi sulla bottiglia (spostamento). */
   children?: ReactNode;
 }) {
@@ -40,6 +44,9 @@ export function BottigliaSelezionata({
       {vino.wineSlug ? (
         // cambiando bottiglia la lettura riparte: i dati di un altro vino non restano a schermo
         <VinoCollegato key={vino.wineSlug} client={catalogo} wineSlug={vino.wineSlug} disponibile={catalogoDisponibile} />
+      ) : null}
+      {vino.wineSlug && vino.formato ? (
+        <StimaPrezzoVino key={vino.wineSlug} client={catalogo} disponibile={stimaDisponibile} wineSlug={vino.wineSlug} formato={vino.formato} />
       ) : null}
       <div className="flex flex-wrap gap-2">
         {/* senza un annuncio non esiste una scheda da aprire: il collegamento non compare */}

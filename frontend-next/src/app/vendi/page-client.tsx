@@ -51,6 +51,7 @@ import { CAMPO_ID, Field } from "@/app/vendi/field";
 import { CampiProvenienza } from "@/app/vendi/provenienza";
 import { ProvenienzaMancante } from "@/app/vendi/provenienza-mancante";
 import { SmartSellPricePanel } from "@/components/vinea/SmartSellPricePanel";
+import { StimaPrezzoVino, useStimaDisponibile } from "@/components/vinea/StimaPrezzoVino";
 import { chiaveVino } from "@/lib/price-intelligence/insights";
 import {
   ammetteFotoConfezione,
@@ -207,6 +208,8 @@ function WizardVendi() {
     unitaVendibili,
     provenienzaCompleta: !daCantinaSenzaProvenienza,
   });
+  // la lettura dei riferimenti di mercato è spenta per difetto e si chiede con un gesto: qui solo il sì della porta
+  const stimaDisponibile = useStimaDisponibile(authUser ? supabase : null);
 
   if (authLoading) {
     return (
@@ -770,6 +773,16 @@ function WizardVendi() {
               inCorso={smartPriceInCorso}
               onUsaPrezzo={usaPrezzoSuggerito}
             />
+            {/* WI-EXECUTION-15: i riferimenti di mercato sono una lettura per chi decide, mai un prezzo imposto: il campo prezzo
+                resta quello scelto dal venditore e nessun gesto qui lo modifica. */}
+            {vinoBottiglia?.wineSlug ? (
+              <StimaPrezzoVino
+                client={supabase}
+                disponibile={stimaDisponibile}
+                wineSlug={vinoBottiglia.wineSlug}
+                formato={vinoBottiglia.formato}
+              />
+            ) : null}
             {/*
               Il prezzo dell'annuncio precedente di questa bottiglia è già nel
               campo: chi rimette in vendita non lo ridigita. Ma non si pubblica

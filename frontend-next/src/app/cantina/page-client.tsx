@@ -915,6 +915,7 @@ function View3D() {
   const { ambienti, moduli, bottiglieCantina, viniCantina, reduceMotion, moveBottle, authUser } = useVinea();
   // solo per il pannello della bottiglia scelta: la scena non riceve dati di catalogo
   const catalogo = useSelezioniCatalogo(authUser?.userId ?? null);
+  const stimaDisponibile3D = useStimaDisponibile(authUser?.userId ? catalogo.client : null);
   const [envId, setEnvId] = useState(ambienti[0]?.id ?? "");
   const [selected, setSelected] = useState<StorageSlot | null>(null);
   const [highlight, setHighlight] = useState<string | undefined>();
@@ -1112,6 +1113,7 @@ function View3D() {
             vino={selWine}
             catalogo={catalogo.client}
             catalogoDisponibile={catalogo.stato.disponibile}
+            stimaDisponibile={stimaDisponibile3D}
             posizione={
               <>
                 {/* Con id reali il modulo è un UUID: si mostra l'etichetta, che è
