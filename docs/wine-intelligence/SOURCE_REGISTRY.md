@@ -54,6 +54,27 @@ raggiungibile da ogni scheda; il registro delle provenienze per campo
   `docs/WI_001A_WINE_CATALOG_FOUNDATION.md`.
 - I Combined non sono ancora confrontati con lo snapshot precedente (debito WI-001B).
 
+## ELID-WINE (WI-EXECUTION-16, qualificata, non registrata in Production)
+
+- Titolare e accesso: ELID, API ufficiale `https://elid.wine/api/v1`, solo `GET /wines` (elenco paginato); nessun contatto col titolare.
+- Licenza: CC BY 4.0 per identificativo, produttore, vino, regione, LWIN e alias (verificata il 9 dicembre 2026 su `https://elid.wine/api`).
+  Attribuzione: «Wine data powered by ELID.wine (https://elid.wine/)».
+- Non acquisiti: `variety_code` (non nominato dalla licenza) e le schede d'annata (uso interattivo; l'uso massivo richiede accordo).
+- Limiti del titolare rispettati: 120/min, 5000/giorno, 20 pagine/giorno.
+- Finalità: anagrafica. Nessuna finalità di prezzo. Livello di fiducia 3.
+- Stato: ACQUISITO IN LOCALE (pilota di 1000 record dell'Italia, fuori dal repository), MATCHATO sul banco locale. Non registrata,
+  non autorizzata e non acquisita in Production. Misure e confini: `WI_EXECUTION_16_DATA_ACQUISITION.md`.
+
+## BCLIQUOR-PRICELIST (WI-EXECUTION-16, qualificata, non registrata in Production)
+
+- Titolare: BC Liquor Stores, dati aperti del governo della Columbia Britannica (file CSV mensile del catalogo dati di BC).
+- Licenza: Open Government Licence – British Columbia (uso commerciale con attribuzione; esenzioni per marchi e diritti di terzi).
+  Attribuzione: «Contains information licensed under the Open Government Licence – British Columbia.»
+- Natura: prodotti commerciali con codice a barre e prezzo di listino al pubblico (CAD, imposte escluse). Il file non separa
+  produttore e nome del vino: **nessuna identità di vino risolvibile dal solo file**; i prodotti sono prove commerciali.
+- Prezzi: finalità `prezzi_retail` da approvare per la fonte; nessuna importazione economica. Livello di fiducia 3.
+- Stato: ACQUISITO IN LOCALE (un solo listino mensile, fuori dal repository). Non registrata né autorizzata in Production.
+
 ## Fonti da valutare (non acquisite, nessuna ammissione)
 
 Nessun contatto, scaricamento o import. Da valutare in task dedicati, ciascuno con verifica di licenza:
