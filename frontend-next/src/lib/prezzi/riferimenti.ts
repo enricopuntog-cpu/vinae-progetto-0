@@ -136,6 +136,10 @@ type Normalizzata = { o: OsservazioneRiferimento; perBottigliaCents: number; lot
 
 const GIORNO_MS = 86_400_000;
 /** Categorie dove il prezzo è, per natura, per una bottiglia sola quando il lotto non è indicato. */
+/** Tetto dell'importo accettato (1e11 centesimi, quanto ammette il database): oltre, il dato non è credibile. */
+const IMPORTO_MASSIMO_CENTS = 100_000_000_000;
+const classeDi = (c: CategoriaRiferimento): string =>
+  c === "vendita_vinea" || c === "transazione_conclusa" ? "realizzato" : c === "richiesto_vinea" || c === "richiesto_privato" ? "richiesto" : c;
 const UNITARIE: ReadonlySet<CategoriaRiferimento> = new Set(["richiesto_vinea", "richiesto_privato", "retail_pubblicato", "vendita_vinea"]);
 
 const mediana = (valori: readonly number[]): number => quantile([...valori].sort((a, b) => a - b), 0.5);
@@ -200,7 +204,7 @@ export function valutaRiferimenti(
       escludi("fuori_finestra");
       continue;
     }
-    if (!Number.isInteger(o.centesimi) || o.centesimi <= 0) {
+    if (!Number.isSafeInteger(o.centesimi) || o.centesimi <= 0 || o.centesimi > IMPORTO_MASSIMO_CENTS) {
       escludi("importo_non_valido");
       continue;
     }
@@ -212,11 +216,17 @@ export function valutaRiferimenti(
       }
       lotto = 1;
     }
-    if (!Number.isInteger(lotto) || lotto < 1) {
+    if (!Number.isSafeInteger(lotto) || lotto < 1) {
       escludi("importo_non_valido");
       continue;
     }
-    comparabili.push({ o, perBottigliaCents: Math.round(o.centesimi / lotto), lotto, giorno: o.osservatoIl.slice(0, 10) });
+    const perBottigliaCents = Math.round(o.centesimi / lotto);
+    // un importo che per bottiglia arrotonda a zero non è rappresentabile: fuori, mai uno zero
+    if (perBottigliaCents < 1) {
+      escludi("importo_non_valido");
+      continue;
+    }
+    comparabili.push({ o, perBottigliaCents, lotto, giorno: o.osservatoIl.slice(0, 10) });
   }
 
   // 2. duplicati PROVATI: stessa chiave d'evento. Stessi importi = un evento; importi diversi = conflitto, fuori tutti
@@ -243,7 +253,8 @@ export function valutaRiferimenti(
   // 3. coincidenze SENZA prova: fonti diverse, stessa categoria, importo, giorno e lotto. Non si fondono nei valori ma contano una volta
   const cluster = new Map<string, Normalizzata[]>();
   for (const n of distinte) {
-    const k = `${n.o.categoria}|${n.perBottigliaCents}|${n.giorno}|${n.lotto}`;
+    // la CLASSE e non la categoria: la stessa vendita riportata come vendita Vinea e come transazione conclusa è una sola
+    const k = `${classeDi(n.o.categoria)}|${n.perBottigliaCents}|${n.giorno}|${n.lotto}`;
     cluster.set(k, [...(cluster.get(k) ?? []), n]);
   }
   let possibili = 0;
@@ -282,7 +293,8 @@ export function valutaRiferimenti(
   const base = valutaPrezzo(soggetto, comePrezzo, adesso);
   const realizzato: Valutazione = { ...base, richiestiConsiderati: richiestiRighe.length };
 
-  const condizioni: Record<string, number> = {};
+  // senza prototipo: le etichette di condizione vengono da una fonte e «constructor» non deve trovare una funzione
+  const condizioni: Record<string, number> = Object.create(null);
   for (const n of realizzatiRighe) {
     const c = n.o.condizione ?? "non dichiarata";
     condizioni[c] = (condizioni[c] ?? 0) + 1;
@@ -334,7 +346,12 @@ export function valutaRiferimenti(
     richiesti,
     aste,
     costoPersonale:
-      costoPersonale && Number.isInteger(costoPersonale.centesimi) && costoPersonale.centesimi >= 0 ? costoPersonale : null,
+      costoPersonale &&
+      Number.isSafeInteger(costoPersonale.centesimi) &&
+      costoPersonale.centesimi >= 0 &&
+      costoPersonale.valuta === soggetto.valuta
+        ? costoPersonale
+        : null,
     escluse,
     duplicati: { provati, possibili },
     condizioni,

@@ -56,6 +56,12 @@ create function pg_temp.anon(p_sql text) returns text language sql as $f$ select
 create function pg_temp.carica(p_json jsonb) returns text language sql as $f$
   select pg_temp.come('catalog_loader', null, format('select catalog.price_observation_register(''wi015c'', %L::jsonb)::text', p_json)) $f$;
 create function pg_temp.cura(p_sql text) returns text language sql as $f$ select pg_temp.come('catalog_curator', null, p_sql) $f$;
+create function pg_temp.try_sql(p_sql text) returns text language plpgsql as $f$
+begin
+  execute p_sql;
+  return 'OK';
+exception when others then return sqlstate;
+end $f$;
 create function pg_temp.reset_limiti() returns void language plpgsql as $f$
 begin
   set local session_replication_role = replica;
@@ -409,6 +415,25 @@ select pg_temp.rec(45, 'in Production la tabella delle finalità e quella delle 
 select pg_temp.rec(46, 'l''impronta della logica di promozione LWIN non è cambiata',
   catalog.promotion_logic_fingerprint('lwin-conservative-v1') = '64e038526a78f44070a54498fd0ff607',
   catalog.promotion_logic_fingerprint('lwin-conservative-v1'));
+
+-- ---------------------------------------------------------------------------------------------
+-- 47-49. Correzioni della revisione: replay completo, append-only, voci duplicate
+-- ---------------------------------------------------------------------------------------------
+select pg_temp.rec(47, 'replay con lotto diverso (stesso identificativo): rifiutato, non «idempotente»; su un''osservazione revocata il replay è rifiutato',
+  pg_temp.carica(pg_temp.o('WI015C-FONTE', 'asta-1', 'asta_aggiudicata', pg_temp.f('w'), 2018, 750, 20000,
+     '{"commissioni_asta_cents": 3000, "imposte_incluse": false, "condizione": "ottima", "condizione_base": "documentata", "bottiglie_lotto": 1}'::jsonb)) = 'P0001'
+  and (select status = 'revoked' from catalog.price_observations where source_observation_id = 'asta-1')
+  and pg_temp.carica(pg_temp.o('WI015C-FONTE', 'asta-1', 'asta_aggiudicata', pg_temp.f('w'), 2018, 750, 20000,
+     '{"commissioni_asta_cents": 3000, "imposte_incluse": false, "condizione": "ottima", "condizione_base": "documentata", "bottiglie_lotto": 6}'::jsonb)) = 'P0001');
+select pg_temp.rec(48, 'append-only: una osservazione non si cancella e non si riscrive nemmeno dal proprietario; si revoca soltanto',
+  (select count(*) >= 1 from catalog.price_observations where status = 'active')
+  and (with r as (select (select pg_temp.try_sql($q$delete from catalog.price_observations$q$)) x) select x = '42501' from r)
+  and (with r as (select (select pg_temp.try_sql($q$update catalog.price_observations set amount_cents = amount_cents + 1$q$)) x) select x = '42501' from r)
+  and (with r as (select (select pg_temp.try_sql($q$update catalog.price_observations set status = 'active', revoked_at = null, revoked_by = null, revoke_reason = null where status = 'revoked'$q$)) x) select x = '42501' from r));
+update private.prezzi_settings set riferimenti_multifonte_enabled = true, valutazione_utenti_enabled = true;
+select pg_temp.reset_limiti();
+select pg_temp.rec(49, 'la porta Cantina legge una volta sola una voce ripetuta (il server non si fida del client per il costo)',
+  jsonb_array_length(substr(pg_temp.utente($q$select (public.prezzi_cantina_riferimenti('[{"slug":"wi015c-vino-2018","formato":"0,75 L"},{"slug":"wi015c-vino-2018","formato":"0,75 L"},{"slug":"wi015c-vino-2018","formato":"0,75 L"}]'::jsonb) -> 'voci')::text$q$, 'a'), 4)::jsonb) = 1);
 
 select id, descrizione, passed, detail from esiti order by id;
 rollback;

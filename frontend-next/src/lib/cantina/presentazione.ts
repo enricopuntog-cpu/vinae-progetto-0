@@ -23,6 +23,12 @@ import type {
 /** Il testo che sostituisce un numero quando il numero non esiste. */
 export const NON_DISPONIBILE = "Non disponibile";
 
+/** Percentuale con segno deciso sul valore ARROTONDATO: −0,04 si legge «+0,0%», mai «−0,0%». */
+export const formattaPercentuale = (p: number): string => {
+  const r = p.toFixed(1).replace(/^-0.0$/, "0.0");
+  return `${r.startsWith("-") ? "" : "+"}${r.replace(".", ",")}%`;
+};
+
 /** I centesimi sono l'unità del database; l'euro è quella dell'interfaccia. */
 export const euro = (cents: number): string => formatEUR(cents / 100);
 
@@ -111,9 +117,7 @@ export function vocePerformance(a: AnaliticaPortafoglio): VoceAnalitica {
   const percentuale =
     a.performancePercentuale === null || !Number.isFinite(a.performancePercentuale)
       ? null
-      : `${a.performancePercentuale >= 0 ? "+" : ""}${a.performancePercentuale
-          .toFixed(1)
-          .replace(".", ",")}%`;
+      : formattaPercentuale(a.performancePercentuale);
   const copertura = "su dati completi";
   const notaBreve = percentuale === null ? `Calcolata ${copertura}` : `${percentuale} · ${copertura}`;
   return {
@@ -138,7 +142,7 @@ export function voceConfrontoParte(a: AnaliticaPortafoglio): VoceAnalitica {
   const percentuale =
     c.percentuale === null || !Number.isFinite(c.percentuale)
       ? null
-      : `${c.percentuale >= 0 ? "+" : ""}${c.percentuale.toFixed(1).replace(".", ",")}%`;
+      : formattaPercentuale(c.percentuale);
   const su = `${c.posizioni} ${c.posizioni === 1 ? "bottiglia" : "bottiglie"} di ${a.posizioniCorrenti}`;
   const notaBreve = percentuale === null ? `Su ${su}` : `${percentuale} · su ${su}`;
   return {

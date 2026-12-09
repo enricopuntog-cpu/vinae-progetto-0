@@ -11,7 +11,8 @@
 //   costoPersonale    — il costo d'acquisto dell'utente: SOLO con il suo consenso esplicito, altrimenti non esiste nel contesto.
 // Il modello non vede fonti, nomi di venditori o acquirenti, identificativi, né righe: solo conteggi e sintesi.
 
-import type { BloccoRiferimento, RiferimentiBottiglia } from "@/lib/prezzi/riferimenti";
+import { REGOLE_RIFERIMENTI, type BloccoRiferimento, type RiferimentiBottiglia } from "@/lib/prezzi/riferimenti";
+import { REGOLE_VALUTAZIONE } from "@/lib/prezzi/valutazione";
 
 export const VERSIONE_CONTESTO_ECONOMICO = "economia-v1" as const;
 export const LIMITE_CARATTERI_ECONOMIA = 1500;
@@ -56,18 +57,22 @@ export function costruisciContestoEconomico(r: RiferimentiBottiglia, opzioni: { 
     r.aste.stato === "assente"
       ? { stato: "non_disponibile" }
       : r.aste.medianaCents === null
-        ? { stato: "insufficiente", osservazioni: r.aste.conteggio, minimo: 3 }
+        ? { stato: "insufficiente", osservazioni: r.aste.conteggio, minimo: REGOLE_RIFERIMENTI.minimoRiferimento }
         : { stato: "disponibile", valuta: "eur", mediana: r.aste.medianaCents, minimo: r.aste.minimoCents, massimo: r.aste.massimoCents, osservazioni: r.aste.conteggio };
   return {
     versione: VERSIONE_CONTESTO_ECONOMICO,
     valoreStimato:
       v.esito === "stima"
         ? { stato: "disponibile", valuta: "eur", medianaCents: v.medianaCents, dalCents: v.quartileBassoCents, alCents: v.quartileAltoCents, vendite: v.comparabili, incertezza: v.incertezza }
-        : { stato: "non_disponibile", motivo: "dati_insufficienti", vendite: v.comparabili, minimo: 5 },
+        : { stato: "non_disponibile", motivo: "dati_insufficienti", vendite: v.comparabili, minimo: REGOLE_VALUTAZIONE.minimoRealizzati },
     prezzoRichiesto: voce(r.richiesti),
     prezzoRiferimento: { listino: voce(r.retail), ingrosso: voce(r.ingrosso), asta: aste },
     costoPersonale:
-      consenso && r.costoPersonale !== null && Number.isInteger(r.costoPersonale.centesimi) && r.costoPersonale.centesimi >= 0
+      consenso &&
+      r.costoPersonale !== null &&
+      r.costoPersonale.valuta === "eur" &&
+      Number.isSafeInteger(r.costoPersonale.centesimi) &&
+      r.costoPersonale.centesimi >= 0
         ? { stato: "consentito", valuta: "eur", centesimi: r.costoPersonale.centesimi }
         : { stato: "non_condiviso" },
     regole: REGOLE_ECONOMIA,

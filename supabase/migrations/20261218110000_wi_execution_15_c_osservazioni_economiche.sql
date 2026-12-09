@@ -85,6 +85,9 @@ begin
   if v_note is null then
     raise exception 'catalog: la nota è obbligatoria' using errcode = '22023';
   end if;
+  if p_authorized is null then
+    raise exception 'catalog: autorizzazione non specificata' using errcode = '22023';
+  end if;
   if p_authorized then
     -- solo una fonte già autorizzata può ricevere una finalità; la finalità non si deduce da quella anagrafica
     if not exists (select 1 from catalog.sources s where s.id = v_source and s.authorization_status = 'authorized') then
@@ -99,6 +102,10 @@ begin
     update catalog.source_purposes
        set status = 'revoked', revoked_by = v_actor, revoked_at = now(), revoke_reason = v_note
      where source_id = v_source and purpose = p_purpose and status = 'authorized';
+    -- nulla da revocare: nessun evento di audit a vuoto
+    if not found then
+      return;
+    end if;
   end if;
   perform catalog.record_canonical_event(case when p_authorized then 'source_purpose_authorized' else 'source_purpose_revoked' end,
     'source', v_source::text, v_actor, jsonb_build_object('purpose', p_purpose));
@@ -149,7 +156,25 @@ comment on table catalog.price_observations is
   'WI-EXECUTION-15 C. Osservazioni economiche su identità canoniche, per categoria documentata e fonte con finalità di prezzo autorizzata. Nessun dato di persone. Chiusa a ogni ruolo client.';
 create index price_observations_wine_idx on catalog.price_observations (wine_id, observed_at desc) where status = 'active';
 create index price_observations_event_idx on catalog.price_observations (event_key) where event_key is not null;
+comment on column catalog.price_observations.amount_cents is 'Importo del LOTTO intero in centesimi (non per bottiglia): il prezzo per bottiglia è amount_cents / lot_bottles, calcolato in lettura.';
 alter table catalog.price_observations enable row level security;
+
+-- append-only: una riga non si cancella e non si riscrive; cambia solo lo stato di revoca (la storia resta come prova)
+create function catalog.price_observations_guard() returns trigger language plpgsql set search_path = '' as $$
+begin
+  if tg_op = 'DELETE' then
+    raise exception 'catalog: le osservazioni economiche non si cancellano' using errcode = '42501';
+  end if;
+  if old.status = 'revoked'
+     or (to_jsonb(new) - 'status' - 'revoked_at' - 'revoked_by' - 'revoke_reason')
+        is distinct from (to_jsonb(old) - 'status' - 'revoked_at' - 'revoked_by' - 'revoke_reason') then
+    raise exception 'catalog: un''osservazione economica non si riscrive: si revoca' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+create trigger price_observations_guard before update or delete on catalog.price_observations
+  for each row execute function catalog.price_observations_guard();
 create policy curator_read on catalog.price_observations for select to catalog_curator using (true);
 revoke all on catalog.price_observations from public, anon, authenticated, service_role, catalog_curator, catalog_loader;
 grant select on catalog.price_observations to catalog_curator;
@@ -303,10 +328,17 @@ begin
   exception when unique_violation then
     -- stessa osservazione: replay idempotente; dati diversi sotto lo stesso identificativo: la storia non si riscrive
     select o.* into v_old from catalog.price_observations o where o.source_id = v_source and o.source_observation_id = v_sid;
+    if v_old.status = 'revoked' then
+      raise exception 'catalog: osservazione revocata: la coppia fonte/identificativo non si riusa' using errcode = 'P0001';
+    end if;
     if v_old.category = v_category and v_old.amount_cents = v_cents::bigint and v_old.currency = v_cur
        and v_old.observed_at = v_when and v_old.wine_id = v_wine
        and v_old.vintage_year is not distinct from v_year and v_old.is_non_vintage = v_nv
-       and v_old.format_ml is not distinct from v_ml then
+       and v_old.format_ml is not distinct from v_ml
+       and v_old.lot_bottles is not distinct from v_lot and v_old.tax_included is not distinct from v_tax
+       and v_old.buyer_premium_cents is not distinct from v_premium::bigint and v_old.shipping_cents is not distinct from v_ship::bigint
+       and v_old.condition is not distinct from v_cond and v_old.condition_basis is not distinct from v_basis
+       and v_old.event_key is not distinct from v_event and v_old.evidence_ref = v_ref then
       return v_old.id;
     end if;
     raise exception 'catalog: osservazione già registrata con dati diversi' using errcode = 'P0001';
@@ -365,6 +397,7 @@ declare
   v_ext jsonb := '[]'::jsonb;
   v_altre bigint := 0;
   v_limite integer := least(greatest(coalesce(p_limite, 200), 1), 500);
+  v_eff uuid;
 begin
   select w.id as wine_id, w.annata into v_subject
     from public.wines w
@@ -399,6 +432,12 @@ begin
      -- una riga applicativa ha SEMPRE un'annata esatta: un collegamento a un'altra annata (o a un non millesimato) è incoerente e non attribuisce nulla
      and vt.vintage_year = v_subject.annata;
   if p_esterne and v_link.vintage_id is not null then
+    -- l'identità vigente (dopo le fusioni) e l'insieme dei vini che confluiscono in essa: risolti UNA volta, così il filtro per
+    -- wine_id usa l'indice invece di valutare wine_effective() su ogni riga della tabella
+    v_eff := catalog.wine_effective(v_link.canon_wine);
+  end if;
+  if p_esterne and v_link.vintage_id is not null
+     and exists (select 1 from catalog.wines cw where cw.id = v_eff and cw.status = 'active') then
     select coalesce(jsonb_agg(jsonb_build_object('id', 'x' || o.id,
           'categoria', o.category, 'centesimi', o.amount_cents, 'valuta', o.currency, 'osservatoIl', o.observed_at,
           'fonte', o.fonte, 'vinoId', v_subject.wine_id, 'annata', o.vintage_year, 'nonMillesimato', o.is_non_vintage,
@@ -411,24 +450,27 @@ begin
               from catalog.price_observations x
               join catalog.sources s on s.id = x.source_id and s.authorization_status = 'authorized'
              where x.status = 'active'
-               and catalog.wine_effective(x.wine_id) = catalog.wine_effective(v_link.canon_wine)
-               and exists (select 1 from catalog.wines cw where cw.id = catalog.wine_effective(x.wine_id) and cw.status = 'active')
+               and x.wine_id in (with recursive m(id) as (select v_eff union all select w.id from catalog.wines w join m on w.merged_into = m.id)
+                                 select id from m)
                and catalog.source_purpose_ok(x.source_id, catalog.price_category_purpose(x.category))
                and x.observed_at between now() - interval '17520 hours' and now()
                -- stessa annata esatta e stesso formato: le altre annate e gli altri formati dello stesso vino NON sono questa bottiglia
                and x.vintage_year = v_subject.annata and x.format_ml = p_ml
              order by x.observed_at desc, x.id
              limit v_limite) o;
-    select count(*) into v_altre
-      from catalog.price_observations x
-      join catalog.sources s on s.id = x.source_id and s.authorization_status = 'authorized'
-     where x.status = 'active'
-       and catalog.wine_effective(x.wine_id) = catalog.wine_effective(v_link.canon_wine)
-       and exists (select 1 from catalog.wines cw where cw.id = catalog.wine_effective(x.wine_id) and cw.status = 'active')
-       and catalog.source_purpose_ok(x.source_id, catalog.price_category_purpose(x.category))
-       and x.observed_at between now() - interval '17520 hours' and now()
-       -- IS DISTINCT FROM: un'annata o un formato sconosciuti (nulli) sono «non corrispondenti», non spariscono dal conteggio
-       and (x.vintage_year is distinct from v_subject.annata or x.format_ml is distinct from p_ml);
+    -- il conteggio è un indicatore: si ferma a 1000
+    select count(*) into v_altre from (
+      select 1
+        from catalog.price_observations x
+        join catalog.sources s on s.id = x.source_id and s.authorization_status = 'authorized'
+       where x.status = 'active'
+         and x.wine_id in (with recursive m(id) as (select v_eff union all select w.id from catalog.wines w join m on w.merged_into = m.id)
+                           select id from m)
+         and catalog.source_purpose_ok(x.source_id, catalog.price_category_purpose(x.category))
+         and x.observed_at between now() - interval '17520 hours' and now()
+         -- IS DISTINCT FROM: un'annata o un formato sconosciuti (nulli) sono «non corrispondenti», non spariscono dal conteggio
+         and (x.vintage_year is distinct from v_subject.annata or x.format_ml is distinct from p_ml)
+       limit 1000) q;
   end if;
 
   return jsonb_build_object(
@@ -465,7 +507,7 @@ begin
   perform private.lettura_consenti('prezzi_valutazione');
   perform private.rate_limit_consume('prezzi-valutazione', 'user:' || v_uid::text, 60, 60);
   return jsonb_build_object('abilitata', true, 'internaAbilitata', v_int, 'esternaAbilitata', v_ext)
-         || private.prezzi_soggetto_riferimenti(p_wine_slug, v_ml, v_int, v_ext, 500);
+         || private.prezzi_soggetto_riferimenti(p_wine_slug, v_ml, v_int, v_ext, 200);
 end;
 $$;
 revoke all on function public.prezzi_vino_riferimenti(text, text) from public, anon, service_role;
@@ -480,6 +522,7 @@ declare
   v_uid uuid := auth.uid();
   v jsonb;
   v_out jsonb := '[]'::jsonb;
+  v_visti text[] := '{}';
 begin
   if v_uid is null then
     raise exception 'Autenticazione richiesta.' using errcode = '42501';
@@ -501,6 +544,11 @@ begin
     if jsonb_typeof(v) <> 'object' or coalesce(jsonb_typeof(v -> 'slug'), 'null') <> 'string' or coalesce(jsonb_typeof(v -> 'formato'), 'null') <> 'string' then
       raise exception 'Voce non valida.' using errcode = '22023';
     end if;
+    -- la stessa voce ripetuta si legge una volta sola: il server non si fida del client per il costo della chiamata
+    if (left(v ->> 'slug', 200) || '|' || left(v ->> 'formato', 40)) = any (v_visti) then
+      continue;
+    end if;
+    v_visti := v_visti || (left(v ->> 'slug', 200) || '|' || left(v ->> 'formato', 40));
     v_out := v_out || jsonb_build_array(
       jsonb_build_object('slug', left(v ->> 'slug', 200), 'formato', left(v ->> 'formato', 40))
       || private.prezzi_soggetto_riferimenti(v ->> 'slug', catalog.parse_format_ml(left(v ->> 'formato', 40)), v_int, v_ext, 200));

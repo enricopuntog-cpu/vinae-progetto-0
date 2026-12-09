@@ -81,7 +81,7 @@ export function RiferimentiPrezzoBlocchi({ r, collegamento, esternaAbilitata }: 
         ) : null}
       </div>
 
-      <Voce titolo="Prezzi richiesti" testid="blocco-richiesti" blocco={r.richiesti} chi="annunci" nota="Sono richieste, non vendite." />
+      <Voce titolo="Prezzi richiesti" testid="blocco-richiesti" blocco={r.richiesti} chi="osservazioni di prezzo richiesto" nota="Sono richieste, non vendite." />
       <Voce titolo="Listino al pubblico" testid="blocco-retail" blocco={r.retail} chi="prezzi di listino" nota="Prezzi esposti, non vendite." />
       <Voce titolo="Ingrosso" testid="blocco-ingrosso" blocco={r.ingrosso} chi="prezzi all'ingrosso" nota="Prezzi fra operatori, non per il pubblico." />
 

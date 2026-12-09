@@ -294,6 +294,70 @@ test.describe.serial("WI-020 · Wine Intelligence collegata @smoke @cross", () =
     await contesto.close();
   });
 
+  test("riferimenti di mercato multi-fonte: blocchi distinti, nessun prezzo imposto, nessun residuo (WI-EXECUTION-15)", async ({ browser, diagnostica }, info) => {
+    const annata = Number(leggiDalDatabase(`select annata from public.wines where id = '${collegata.wineId}';`));
+    expect(
+      leggiDalDatabase(`select count(*) from catalog.wine_links where status = 'active';`),
+      "il collegamento è attivato dal caso del curatore",
+    ).toBe("1");
+    const vino = canonico.vino;
+    eseguiSql(`insert into catalog.sources (code, name, license, authorization_status, trust_tier, verified_at)
+      values ('WI015E2E', 'Fonte sintetica WI-015 E2E', 'Uso di prova (fixture sintetica)', 'authorized', 2, current_date)
+      on conflict (code) do nothing;
+      update private.prezzi_settings set valutazione_utenti_enabled = true, riferimenti_multifonte_enabled = true;
+      do $
+      declare i int;
+      begin
+        set local role catalog_curator;
+        perform catalog.source_purpose_set('wi015e2e', 'WI015E2E', p, true, 'prova E2E sintetica')
+          from unnest(array['prezzi_transazioni', 'prezzi_retail', 'prezzi_asta']) p;
+        reset role;
+        set local role catalog_loader;
+        for i in 1..5 loop
+          perform catalog.price_observation_register('wi015e2e', jsonb_build_object('fonte', 'WI015E2E', 'id_osservazione', 't' || i,
+            'categoria', 'transazione_conclusa', 'vino_id', '${vino}', 'annata', ${annata}, 'formato_ml', 750, 'valuta', 'eur',
+            'importo_cents', 20000 + i * 1000, 'evidenza', 'ev:t' || i, 'osservato_il', now() - interval '12 days'));
+        end loop;
+        for i in 1..3 loop
+          perform catalog.price_observation_register('wi015e2e', jsonb_build_object('fonte', 'WI015E2E', 'id_osservazione', 'r' || i,
+            'categoria', 'retail_pubblicato', 'vino_id', '${vino}', 'annata', ${annata}, 'formato_ml', 750, 'valuta', 'eur',
+            'importo_cents', 26000 + i * 1000, 'imposte_incluse', true, 'evidenza', 'ev:r' || i, 'osservato_il', now() - interval '8 days'));
+          perform catalog.price_observation_register('wi015e2e', jsonb_build_object('fonte', 'WI015E2E', 'id_osservazione', 'a' || i,
+            'categoria', 'asta_aggiudicata', 'vino_id', '${vino}', 'annata', ${annata}, 'formato_ml', 750, 'valuta', 'eur',
+            'importo_cents', 120000 + i * 1000, 'bottiglie_lotto', 6, 'commissioni_asta_cents', 15000, 'imposte_incluse', false,
+            'evidenza', 'ev:a' || i, 'osservato_il', now() - interval '5 days'));
+        end loop;
+        reset role;
+      end $;`);
+    try {
+      const { contesto, page } = await pagina(browser, "altro", info, diagnostica);
+      await page.goto(`/annuncio/${annuncioCollegato.slug}`);
+      await page.getByRole("button", { name: "Stima dalle vendite concluse" }).click();
+      const blocchi = page.getByTestId("riferimenti-prezzo");
+      await expect(blocchi).toBeVisible();
+      // categorie distinte, ognuna col suo nome: la stima è da vendite, il listino e l'asta no
+      await expect(blocchi.getByTestId("blocco-realizzato")).toContainText("5");
+      await expect(blocchi.getByTestId("blocco-retail")).toContainText("non vendite");
+      await expect(blocchi.getByTestId("blocco-aste")).toContainText("commissioni");
+      await expect(blocchi.getByTestId("blocco-ingrosso")).toHaveCount(0);
+      // sola lettura: nessun gesto per applicare un prezzo
+      await expect(page.getByRole("button", { name: /usa (questo )?prezzo/i })).toHaveCount(0);
+      expect(await senzaScorrimentoOrizzontale(page)).toBe(true);
+      await istantanea(page, info, "09b-riferimenti-multifonte");
+      await contesto.close();
+    } finally {
+      eseguiSql(`begin;
+        set local session_replication_role = replica;
+        delete from catalog.price_observations where source_id = (select id from catalog.sources where code = 'WI015E2E');
+        delete from catalog.source_purposes where source_id = (select id from catalog.sources where code = 'WI015E2E');
+        delete from catalog.sources where code = 'WI015E2E';
+        set local session_replication_role = origin;
+        update private.prezzi_settings set valutazione_utenti_enabled = false, riferimenti_multifonte_enabled = false;
+        commit;`);
+    }
+    expect(leggiDalDatabase("select concat_ws(' ', (select count(*) from catalog.price_observations), (select count(*) from catalog.source_purposes));")).toBe("0 0");
+  });
+
   test("autenticità: pratica, una foto consensata, visione e lettura del revisore sulla stessa versione", async ({ browser, diagnostica }, info) => {
     interruttoriVerifica(true, true);
     await fotografaBottiglia("venditore", libera.bottleUnitIds[0]!);

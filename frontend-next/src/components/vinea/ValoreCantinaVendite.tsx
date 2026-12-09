@@ -9,7 +9,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { Button } from "@/components/ui/button";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import type { AnaliticaPortafoglio } from "@/lib/cantina/portfolio";
-import { NON_DISPONIBILE, euro } from "@/lib/cantina/presentazione";
+import { NON_DISPONIBILE, euro, formattaPercentuale } from "@/lib/cantina/presentazione";
 import { valutaCantinaDaVendite, type MotivoNonValutabile, type ValutazioneCantinaVendite } from "@/lib/cantina/valutazione-vendite";
 import { leggiRiferimentiCantina, PORTA_ASSENTE } from "@/lib/prezzi/porta-riferimenti";
 import { useStimaDisponibile } from "./StimaPrezzoVino";
@@ -25,7 +25,7 @@ const dataBreve = (iso: string) => new Date(iso).toLocaleDateString("it-IT", { d
 
 export function RisultatoValoreVendite({ v }: { v: ValutazioneCantinaVendite }) {
   const motivi = Object.entries(v.nonValutabili).filter(([, n]) => (n ?? 0) > 0) as [MotivoNonValutabile, number][];
-  const pct = v.confronto.percentuale === null ? null : `${v.confronto.percentuale >= 0 ? "+" : ""}${v.confronto.percentuale.toFixed(1).replace(".", ",")}%`;
+  const pct = v.confronto.percentuale === null ? null : formattaPercentuale(v.confronto.percentuale);
   return (
     <div role="status" data-testid="valore-vendite-esito" className="space-y-2 text-sm">
       <p className="font-serif text-3xl text-bordeaux" data-testid="valore-vendite-valore">

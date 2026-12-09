@@ -99,3 +99,24 @@ describe("WI-EXECUTION-15 F — contesto economico per il Sommelier (contratto, 
     expect(sorgente).not.toMatch(/from "@supabase|fetch\(|process\.env|Deno\./);
   });
 });
+
+describe("WI-EXECUTION-15 F — correzioni della revisione", () => {
+  it("il costo personale in un'altra valuta non è condiviso come euro", () => {
+    const r = { ...valutaRiferimenti(S, [], ADESSO), costoPersonale: { centesimi: 9000, valuta: "usd" } } as ReturnType<typeof valutaRiferimenti>;
+    expect(costruisciContestoEconomico(r, { consensoCostoPersonale: true }).costoPersonale).toEqual({ stato: "non_condiviso" });
+  });
+
+  it("caso peggiore: tutte le voci disponibili con importi a 11 cifre restano nel tetto dei caratteri", () => {
+    const grande = 99_999_999_999;
+    const voce = { stato: "disponibile" as const, medianaCents: grande, minimoCents: grande, massimoCents: grande, conteggio: 999, fonti: 99, periodo: { dal: "2024-01-01", al: "2026-12-01" }, imposte: null };
+    const r = {
+      ...valutaRiferimenti(S, [], ADESSO),
+      realizzato: { ...valutaRiferimenti(S, [], ADESSO).realizzato, esito: "stima", medianaCents: grande, quartileBassoCents: grande, quartileAltoCents: grande, comparabili: 9999, incertezza: "media" },
+      richiesti: voce, retail: voce, ingrosso: voce,
+      aste: { stato: "disponibile", conteggio: 999, medianaCents: grande, minimoCents: grande, massimoCents: grande, risultati: [] },
+      costoPersonale: { centesimi: grande, valuta: "eur" },
+    } as unknown as ReturnType<typeof valutaRiferimenti>;
+    const testo = serializzaContestoEconomico(costruisciContestoEconomico(r, { consensoCostoPersonale: true }));
+    expect(testo.length).toBeLessThanOrEqual(LIMITE_CARATTERI_ECONOMIA);
+  });
+});

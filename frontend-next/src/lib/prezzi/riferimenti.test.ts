@@ -293,3 +293,51 @@ describe("WI-EXECUTION-15 D — condizione, costo personale e determinismo", () 
     expect(indietro).toEqual(avanti);
   });
 });
+
+describe("WI-EXECUTION-15 — correzioni della revisione indipendente", () => {
+  it("un importo che per bottiglia arrotonda a zero è escluso: mai uno zero mostrato come prezzo", () => {
+    const r = valutaRiferimenti(SOGGETTO, serie("asta_aggiudicata", [100, 100, 100], { lottoBottiglie: 1000 }), ADESSO);
+    expect(r.escluse.importo_non_valido).toBe(3);
+    expect(r.aste.stato).toBe("assente");
+  });
+
+  it("importi non interi, oltre il tetto o oltre il safe integer sono esclusi", () => {
+    const r = valutaRiferimenti(
+      SOGGETTO,
+      [oss("richiesto_privato", 1e300), oss("richiesto_privato", 100_000_000_001), oss("richiesto_privato", 12345.5), oss("richiesto_privato", 100_000_000_000)],
+      ADESSO,
+    );
+    expect(r.escluse.importo_non_valido).toBe(3);
+    expect(r.richiesti.stato).toBe("insufficiente");
+  });
+
+  it("la stessa vendita come vendita Vinea e come transazione conclusa conta una volta: cinque coppie non fanno cinque vendite", () => {
+    const coppie = [0, 1, 2].flatMap((i) => {
+      const quando = `2026-10-0${i + 1}T10:00:00Z`;
+      return [
+        oss("vendita_vinea", 20000 + i * 1000, { osservatoIl: quando, fonte: "vinea" }),
+        oss("transazione_conclusa", 20000 + i * 1000, { osservatoIl: quando, fonte: "casa-esterna", lottoBottiglie: 1 }),
+      ];
+    });
+    const r = valutaRiferimenti(SOGGETTO, coppie, ADESSO);
+    expect(r.realizzato.comparabili).toBe(3);
+    expect(r.realizzato.esito).toBe("dati_insufficienti");
+    expect(r.duplicati.possibili).toBe(3);
+  });
+
+  it("il costo personale in un'altra valuta o fuori scala non è un costo noto", () => {
+    expect(valutaRiferimenti(SOGGETTO, [], ADESSO, { centesimi: 9000, valuta: "usd" }).costoPersonale).toBeNull();
+    expect(valutaRiferimenti(SOGGETTO, [], ADESSO, { centesimi: 1e300, valuta: "eur" }).costoPersonale).toBeNull();
+    expect(valutaRiferimenti(SOGGETTO, [], ADESSO, { centesimi: 9000, valuta: "eur" }).costoPersonale).toEqual({ centesimi: 9000, valuta: "eur" });
+  });
+
+  it("un'etichetta di condizione come «constructor» è solo un'etichetta", () => {
+    const r = valutaRiferimenti(
+      SOGGETTO,
+      serie("transazione_conclusa", [20000, 21000, 22000, 23000, 24000], { lottoBottiglie: 1, condizione: "constructor" }),
+      ADESSO,
+    );
+    expect(r.condizioni["constructor"]).toBe(5);
+    expect(Object.keys(r.condizioni)).toEqual(["constructor"]);
+  });
+});
