@@ -105,7 +105,8 @@ begin
     -- WI-EXECUTION-18 A: +5 definer interne senza EXECUTE (lock fonte→record, controllo del legame, superamento delle proposte, attributi nuovi rispetto al
     --   canonico, rivendicazioni proposte) e A.2: +6 (sostegno di fonte di una proposta, annata e formato documentati, variante sostenuta da fonte,
     --   conferma indipendente del curatore, registrazione del sostegno); il riesame cambia firma (4 argomenti, cursore) senza cambiare numero
-    and (select count(*) from pg_proc p where p.pronamespace = 'catalog'::regnamespace and p.prosecdef) = 48
+    -- WI-EXECUTION-18 B: +5 definer interne senza EXECUTE (validazione e lettura della composizione dei vitigni, riscontro per la ricerca, vitalità della rivendicazione)
+    and (select count(*) from pg_proc p where p.pronamespace = 'catalog'::regnamespace and p.prosecdef) = 53
     and (select count(*) from catalog.surface_audit() where kind = 'internal' and fn in
           ('catalog.contribution_submissions_removed()', 'catalog.minimize_decided_submissions(text)') and ok) = 2
     and (select count(*) from catalog.surface_audit() where kind = 'curator_door') = 27

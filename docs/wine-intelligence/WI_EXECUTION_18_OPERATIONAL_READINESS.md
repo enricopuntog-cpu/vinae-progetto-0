@@ -107,3 +107,84 @@ Letture non ancorate (revisore di codice, audit di sicurezza) sul diff completo.
 5. Le osservazioni di prezzo già collegate a un'annata non più sostenuta restano nel confronto (decisione del curatore).
 6. Per le varianti nate prima di questa release da proposte di fonte (WI-17) la conferma indipendente non esiste: in Production non c'è alcun
    dato reale, ma su un catalogo popolato andrebbe fatta una passata di curatela.
+
+## Fase B — vitigni sul modello delle rivendicazioni
+
+Migration additiva `20261222100000_wi_execution_18_b_vitigni.sql`; griglia `supabase/tests/wi018b_vitigni.sql` (13 casi, registrata nel runner CI); contratto
+`tools/wine-catalog/acquisition/contract.mjs`. Dati di prova sintetici; **nessun dato reale, nessuna fonte registrata, nessuna proiezione accesa**.
+
+**Modello.** La composizione di un vino è una rivendicazione di `catalog.attribute_claims`, non una colonna nuova:
+
+| chiave | soggetto | quando |
+|---|---|---|
+| `grapes` | vino | composizione del vino o della linea, senza annata dichiarata |
+| `grapes_vintage` | annata | l'identità porta un'annata esplicita (4 cifre) e quell'annata è registrata per il vino |
+
+La rivendicazione **nasce `proposed`** dalla decisione del curatore sulla proposta (o dalla porta `attributo_proponi`) e diventa leggibile solo
+quando il curatore la accetta (`attributo_decidi`). Il valore resta quello dichiarato dalla fonte: lista di 1–20 elementi `{name, percent?}`
+(la forma storica `["Nebbiolo"]` resta accettata dalla porta generica). Una nuova accettazione supera la precedente (indice di unicità esistente).
+
+**Contratto di fonte.** Il record dichiara `grapes` **e** `grapes_scope`:
+
+- `wine_composition` → la composizione diventa un attributo dell'evidenza della proposta;
+- `denomination_disciplinary` → è il disciplinare della denominazione, **non** la composizione di una bottiglia: il record è valido ma il database lo ignora;
+- `grapes` senza scopo valido, scopo senza `grapes`, percentuale fuori da (0, 100], somma > 100,5, campi estranei (per esempio un `variety_code` senza
+  diritti) → record rifiutato (`bad_grapes`, `grapes_without_scope`, `bad_grapes_scope`, `grapes_percent_over_100`).
+
+**Cosa non si fa.** Nessuna deduzione dal nome del vino (`Vino Nebbiolo Sette` non ha il vitigno Nebbiolo: caso 4); nessuna percentuale dedotta
+(se la fonte non la dà resta `null`: caso 6); nessun uso del `variety_code` di ELID, non decodificato e senza diritti; il disciplinare non diventa
+composizione (caso 1).
+
+**Dizionario e sinonimi.** `catalog.grape_varieties` (59 vitigni) e `catalog.grape_synonyms` (106 chiavi normalizzate → vitigno), RLS attiva, nessun
+grant, chiusi come ogni tabella del catalogo. Solo sinonimi non controversi (Spanna/Chiavennasca → Nebbiolo, Shiraz → Syrah, Garnacha/Cannonau,
+Monastrell/Mataro, Pinot Grigio/Grauburgunder, Zinfandel → Primitivo, Cot → Malbec …); «Prosecco» è omesso di proposito (vitigno e denominazione).
+Il valore dichiarato non si riscrive: i sinonimi si risolvono in lettura. Un vitigno fuori dizionario resta cercabile per lo stesso testo
+(normalizzato) e nella scheda ha `vitigno: null`, `dichiarato` conservato. **Un termine aggiunto al dizionario dopo l'accettazione vale subito
+per la lettura** (nessuna tabella derivata da ricalcolare).
+
+**Lettura «viva».** Una composizione accettata è letta (ricerca, scheda, contesto del Sommelier) solo finché: il valore è una composizione valida, la fonte è
+autorizzata, il record di fonte non è ritirato **e dichiara ancora esattamente quella composizione come composizione del vino** (se la fonte cambia lo scopo
+in «disciplinare» o i vitigni, si spegne), l'annata (se è di annata) è sostenuta (`catalog.grape_claim_live`; caso 19). Una composizione senza fonte
+autorizzata non è mai letta: la porta `attributo_proponi` usa la fonte del curatore. Ritirato il record o revocata la fonte, la
+composizione esce dalla lettura e il declassamento a `superseded` segue nel riesame (casi 10 e 11).
+
+**Ricerca.** `public.vini_canonici_per_caratteristiche` ha ora 10 argomenti (`p_vitigno text default null`, +30 punti, `corrispondenze` contiene
+`vitigno`); la vecchia firma a 9 argomenti non esiste più (nessun secondo motore). I due chiamanti del frontend usano argomenti con nome e restano
+compatibili. Due `EXISTS` (per vino, per annata) al posto di un `OR`. Con `p_annata` o `p_non_millesimato` la composizione di annata deve essere quella **stessa**
+annata (caso 17); un vitigno richiesto che dopo la normalizzazione è vuoto («%», «---») non dà nessuna riga, mai «nessun vincolo» (caso 16).
+
+**Scheda e contesto.** `private.vino_canonico_documentazione` espone la chiave `vitigni`: per ogni composizione viva, livello (`vino`/`annata`),
+anno, elementi `{dichiarato, vitigno, percentuale}`, fonte, licenza e attribuzione.
+
+**Impronta di promozione LWIN.** Invariata (`64e038526a78f44070a54498fd0ff607`, verificata nella migration e nel caso 13). Per questo **non** si
+aggiunge alcun trigger su `attribute_claims` (l'impronta li include): la forma della composizione si controlla nelle porte che scrivono le
+rivendicazioni (`propose_attribute_claim`, `source_proposal_claims_register`). Una prima versione con trigger e tabella derivata è stata scartata
+per questo motivo (la migration stessa lo rilevava).
+
+**Pilota complementare: NON eseguito.** Il mandato lo ammette (fino a 100 record locali) solo con licenza e accesso verificati; le licenze di
+ELID e BC Liquor non sono verificate (`CHANGES.log`). Nessun dato reale è stato letto.
+
+**Revisione indipendente della Fase B (correzioni applicate, griglia casi 14–20).** Revisore di codice e audit di sicurezza, sola lettura. Corretti:
+
+- elementi senza nome (`{}`, solo percentuale), nome numerico, senza lettere o cifre, con caratteri invisibili (Cf) o percentuale testuale passavano la
+  validazione per la logica a tre valori: ora rifiutati (`23514`), con lo stesso controllo nel contratto JS (che rifiuta anche lo stesso vitigno due volte);
+- dal record, **tutto o niente**: un elemento non valido annulla l'intera composizione (prima gli elementi non oggetto sparivano in silenzio);
+- annata dichiarata dal record ma non registrata sul vino: la composizione **non** ricade più sul vino;
+- alla decisione il record di fonte è riletto: deve dichiarare ancora quella composizione con scopo `wine_composition` (evidenze generate prima della Fase B senza scopo non diventano composizioni);
+- lettori robusti a un valore non lista accettato per inserimento diretto del curatore (che non passa dalla validazione: nessun trigger per non cambiare l'impronta);
+- `vitigni` ordina il vino per primo e le annate recenti per prime. `dati_documentati` continua a contenere anche il valore grezzo di `grapes`/`grapes_vintage` (il contesto del Sommelier e il vino collegato lo leggono da lì: contratto di WI-016/WI-020): la doppia presenza è voluta, `vitigni` è la forma strutturata;
+- `source_enrichment_gap` considera anche le composizioni sulle annate del vino (non si ripropone la stessa composizione a ogni revisione);
+- chiavi di duplicato con prefisso (`id:` / `txt:`).
+
+I casi 14–20 non sono stati eseguiti contro il codice precedente (nessun RED misurato): i difetti sono stati dimostrati per lettura dai revisori e corretti.
+
+**Limiti noti.**
+1. Con più composizioni accettate per lo stesso vino da fonti diverse vale quella accettata per ultima (una sola accettata per attributo e soggetto); non c'è confronto fra fonti.
+2. La percentuale è conservata come dichiarata: la somma < 100 (vitigni non elencati) non è un errore.
+3. Il dizionario non è esteso a tutti i vitigni del mondo: i fuori dizionario restano cercabili per testo, non per sinonimo.
+4. La composizione di annata richiede che l'annata sia già registrata; altrimenti la proposta è sul vino (e il curatore può rifiutarla).
+5. Nessuna interfaccia amministrativa dedicata ai vitigni: si usano le porte generiche degli attributi.
+6. Il ruolo `catalog_curator` ha INSERT diretto su `attribute_claims` e può aggirare la validazione delle composizioni (nessun trigger, per non cambiare l'impronta di promozione); i lettori sono robusti ma non c'è rifiuto alla scrittura.
+7. La chiave `vitigni` arriva a scheda e contesto del Sommelier; il vino collegato legge solo `dati_documentati` (dove la composizione compare nel valore grezzo).
+8. Nessuna misura delle prestazioni della ricerca per solo vitigno a 200.000 vini: farla prima di accendere la proiezione (come WI-014b).
+9. La scheda frontend non mostra ancora la chiave `vitigni` (la lacuna «Vitigni» resta visibile): lavoro di interfaccia fuori da questa fase.

@@ -193,7 +193,10 @@ export function contentHashOf(record) {
 // ------------------------------------------------------------------------------------------------ validazione
 const REQUIRED_TOP = ['contract', 'source_code', 'external_id', 'record_kind', 'producer', 'wine', 'geography', 'classification',
   'vintage', 'format', 'barcodes', 'provenance', 'rights', 'verification'];
-const ALLOWED_TOP = new Set([...REQUIRED_TOP, 'grapes', 'attributes', 'economic', 'evidence', 'notes']);
+const ALLOWED_TOP = new Set([...REQUIRED_TOP, 'grapes', 'grapes_scope', 'attributes', 'economic', 'evidence', 'notes']);
+// WI-EXECUTION-18 B: i vitigni sono la composizione della bottiglia o del vino (`wine_composition`) oppure il disciplinare di una denominazione
+// (`denomination_disciplinary`): solo la prima diventa una rivendicazione. Mai dedotti dal nome; la percentuale esiste solo se documentata.
+export const GRAPES_SCOPES = ['wine_composition', 'denomination_disciplinary'];
 
 /**
  * Convalida un record normalizzato. Restituisce `{ ok, errors[] }`: un errore è un codice e un percorso, mai il contenuto.
@@ -255,7 +258,19 @@ export function validateRecord(rec, { allowedAttributeKeys = null } = {}) {
   }
   if (rec.record_kind === 'wine_identity' && (rec.barcodes?.length ?? 0) > 0) err('identity_with_barcode', 'barcodes');
   if (rec.grapes !== undefined && rec.grapes !== null) {
-    if (!Array.isArray(rec.grapes) || rec.grapes.length > 20 || rec.grapes.some((g) => typeof g?.name !== 'string' || g.name.length > 80)) err('bad_grapes', 'grapes');
+    if (!Array.isArray(rec.grapes) || rec.grapes.length > 20
+        || rec.grapes.some((g) => !g || typeof g !== 'object' || typeof g.name !== 'string' || g.name.trim().length < 2 || g.name.trim().length > 80 || /[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/.test(g.name) || !/[\p{L}\p{N}]/u.test(g.name)
+          || Object.keys(g).some((k) => k !== 'name' && k !== 'percent')
+          || (g.percent !== undefined && g.percent !== null && (typeof g.percent !== 'number' || !(g.percent > 0) || g.percent > 100)))) err('bad_grapes', 'grapes');
+    else {
+      if (rec.grapes.reduce((t, g) => t + (typeof g.percent === 'number' ? g.percent : 0), 0) > 100.5) err('grapes_percent_over_100', 'grapes');
+      // lo stesso vitigno due volte (stesso nome): il database scarterebbe l'intera composizione senza segnalarlo
+      if (new Set(rec.grapes.map((g) => g.name.trim().toLowerCase())).size !== rec.grapes.length) err('grapes_repeated', 'grapes');
+      if (rec.grapes.length > 0 && !GRAPES_SCOPES.includes(rec.grapes_scope)) err('grapes_without_scope', 'grapes_scope');
+    }
+  }
+  if (rec.grapes_scope !== undefined && rec.grapes_scope !== null && (!GRAPES_SCOPES.includes(rec.grapes_scope) || !Array.isArray(rec.grapes) || rec.grapes.length === 0)) {
+    err('bad_grapes_scope', 'grapes_scope');
   }
   if (rec.attributes !== undefined && rec.attributes !== null) {
     if (typeof rec.attributes !== 'object' || Array.isArray(rec.attributes)) err('bad_attributes', 'attributes');

@@ -133,6 +133,9 @@ begin
                         'catalog.variant_documented(uuid)', 'catalog.format_documented(uuid)', 'catalog.variant_source_backed(text,uuid)',
                         'catalog.variant_curator_confirm(text,uuid,jsonb,text,text)', 'catalog.variant_evidence_register(bigint,uuid,uuid,boolean,boolean,text)',
                         'catalog.source_proposal_assert_current(bigint)', 'catalog.source_proposal_bind(bigint,uuid,text,text)',
+                        -- WI-EXECUTION-18 B: vitigni sul modello delle rivendicazioni (validazione, lettura della composizione, riscontro per la ricerca, vitalità); interne, senza EXECUTE
+                        'catalog.grapes_validate(jsonb)', 'catalog.grapes_valid(jsonb)', 'catalog.grapes_from_record(jsonb)',
+                        'catalog.grapes_value_matches(jsonb,integer[],text)', 'catalog.grape_claim_live(bigint)',
                         -- WI-EXECUTION-12 F: registrazione e ritiro dell'associazione di un codice a barre
                         'catalog.gtin_link(text,uuid,uuid,uuid,text,text,text,text,integer,text,text)', 'catalog.gtin_unlink(bigint,text,text)',
                         -- WI-015: trigger del contatore delle partecipazioni (definer perché scatta anche nel cascade della
