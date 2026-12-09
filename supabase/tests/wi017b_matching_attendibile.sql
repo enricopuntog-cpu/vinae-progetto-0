@@ -77,7 +77,7 @@ begin
   perform catalog.assign_official_lwin(v_wine, '1234567', 'wi017b', 'wi017b');
   insert into ctx values ('wine', v_wine::text), ('prod', v_prod::text);
 
-  v_run := (catalog.begin_import_run('SINT-M', pg_temp.h('m'), 'sint-m.snap', 18, 'wi017b') ->> 'run_id')::uuid;
+  v_run := (catalog.begin_import_run('SINT-M', pg_temp.h('m'), 'sint-m.snap', 19, 'wi017b') ->> 'run_id')::uuid;
   perform catalog.stage_source_records(v_run, jsonb_build_array(
     pg_temp.srow('wine_identity', 'R01', pg_temp.pl('wine_identity', 'Bertani', 'Amarone', '2000001', 'Italy')),
     pg_temp.srow('wine_identity', 'R02', pg_temp.pl('wine_identity', 'Bertani', 'Chianti Classico', '2000001', 'Italy')),
@@ -95,10 +95,11 @@ begin
     pg_temp.srow('wine_identity', 'C4', pg_temp.pl('wine_identity', 'Produttore Canonico', 'Vino Canonico Riserva', '1234567', 'Italy')),
     pg_temp.srow('commercial_product', 'P1', pg_temp.pl('commercial_product', null, null, null, 'Italy',
       '[{"raw":"4006381333931","key14":"04006381333931","valid":true}]'::jsonb)),
+    pg_temp.srow('commercial_product', 'P2', pg_temp.pl('commercial_product', 'Antinori', 'Tignanello', '2000006', 'Italy')),
     pg_temp.srow('wine_identity', 'R11', pg_temp.pl('wine_identity', 'Domaine de la Romanée Conti', 'La Tâche', '2000001', 'France'), 'France'),
     pg_temp.srow('wine_identity', 'R12', pg_temp.pl('wine_identity', 'Antinori', 'Tignanello', '2000006', 'Italy')),
     pg_temp.srow('wine_identity', 'R13', pg_temp.pl('wine_identity', 'Frescobaldi', 'Vino Senza Controparte', null, 'Italy'))));
-  perform catalog.finish_import_run(v_run, 18, '{"test":true,"data_rows":18}');
+  perform catalog.finish_import_run(v_run, 19, '{"test":true,"data_rows":19}');
 end $$;
 
 -- 1. relazione fra produttori --------------------------------------------------------------------------------------------------
@@ -195,6 +196,18 @@ begin
   perform catalog.gtin_unlink(v_id, 'wi017b: ritirata', 'wi017b');
   v_after := pg_temp.m('P1');
   perform pg_temp.rec(25, 'GTIN: associazione REVOCATA: non compare', v_after -> 'barcodes' -> 0 -> 'linked_wines' = '[]'::jsonb, v_after::text);
+end $$;
+
+-- 5b. WI-EXECUTION-17 D: un prodotto commerciale che porta produttore, vino, LWIN e paese di un'identità nota resta PROVA ----------------
+do $$
+declare
+  v_m jsonb := pg_temp.m('P2');
+begin
+  perform pg_temp.rec(28, 'prodotto commerciale con produttore, vino, LWIN e paese noti (ostile): resta «product_evidence», mai conferma né identità',
+    v_m ->> 'decision' = 'product_evidence', v_m::text);
+  perform pg_temp.rec(29, 'prodotto commerciale: nessuna proposta, né contributo, né invio per il suo record',
+    not exists (select 1 from catalog.contribution_submissions s where s.source_ref in ('src:SINT-M:P1', 'src:SINT-M:P2'))
+    and not exists (select 1 from catalog.source_proposal_evidence e join catalog.source_records r on r.id = e.source_record_id where r.external_id in ('P1', 'P2')), '');
 end $$;
 
 -- 6. invarianti ---------------------------------------------------------------------------------------------------------------

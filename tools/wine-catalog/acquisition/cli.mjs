@@ -12,6 +12,7 @@ import { loadSnapshot, ELID_PAGES_FILE } from './sources.mjs';
 import { stageToDatabase } from './pipeline.mjs';
 import { buildLwinIndex } from './lwin-index.mjs';
 import { measureElid, measureBcl } from './measure.mjs';
+import { recognizeCommercialProduct, commercialBenchmark } from './commercial.mjs';
 import { elidCoverage, bclCoverage, coverageForManifest } from './coverage.mjs';
 import { readLedger, recordRequest, withLock } from './ledger.mjs';
 import { stagingUrlFromEnv, assertIsolatedBench } from './staging-guard.mjs';
@@ -119,6 +120,12 @@ export async function runCli(argv, deps) {
       // si misurano i SOLI record che la validazione accetta (quelli che lo staging riceverebbe): i rifiutati sono contati a parte
       const recs = loaded.prepared.rows.map((r) => r.payload);
       const report = loaded.manifest.source_code === ELID_SOURCE_CODE ? measureElid(recs, idx) : measureBcl(recs, loaded.parsed.economic ?? [], idx);
+      if (loaded.manifest.source_code !== ELID_SOURCE_CODE) {
+        // WI-EXECUTION-17 D: riconoscimento dei prodotti commerciali contro le identità note (solo candidati: nessuna identità nasce da un nome commerciale)
+        const classes = {};
+        for (const r of recs) { const c = recognizeCommercialProduct(r, idx).cls; classes[c] = (classes[c] ?? 0) + 1; }
+        report.commercial_recognition = { classes, records: recs.length, note: 'candidati per il curatore: nessun prodotto crea un\'identità; il candidato forte non è una conferma' };
+      }
       const body = { esito: 'misura', scritture_database: 0, fonte: loaded.manifest.source_code, snapshot_sha256: loaded.manifest.snapshot_sha256, lwin_file: idx.stats,
         parser: loaded.parsed.stats, record_misurati: recs.length, scartati_in_validazione: loaded.prepared.invalid.length, misure: report };
       const outPath = arg('out');
@@ -127,6 +134,11 @@ export async function runCli(argv, deps) {
         writeFileSync(outPath, `${JSON.stringify(body, null, 2)}\n`, { flag: 'wx' });
       }
       out(0, body);
+    } else if (command === 'benchmark' && target) {
+      // benchmark deterministico del riconoscimento commerciale sul file LWIN locale (sola lettura, nessun dato di fonte)
+      const idx = await (deps.buildLwinIndex ?? buildLwinIndex)(target);
+      const n = has('n') ? Math.min(Math.max(Number.parseInt(arg('n'), 10) || 100, 10), 5000) : 100;
+      out(0, { esito: 'benchmark', scritture_database: 0, lwin_file: idx.stats, risultato: commercialBenchmark(idx, { n }) });
     } else if (command === 'stage' && target) {
       // l'URL del banco non si passa negli argomenti (resterebbe visibile nell'elenco dei processi): solo da ambiente
       if (has('db-url')) out(2, { esito: 'rifiutato', motivo: 'URL del database negli argomenti non ammesso: usare la variabile d\'ambiente VINEA_STAGING_DB_URL' });
@@ -157,7 +169,7 @@ export async function runCli(argv, deps) {
       } finally {
         await db.close();
       }
-    } else out(2, { esito: 'rifiutato', motivo: 'comando non riconosciuto (fetch elid|bcl, inspect, measure, stage)' });
+    } else out(2, { esito: 'rifiutato', motivo: 'comando non riconosciuto (fetch elid|bcl, inspect, measure, benchmark, stage)' });
   } catch (e) {
     if (e instanceof Exit) return { code: e.code, body: e.body };
     if (e instanceof AcquisitionStop) return { code: 1, body: { esito: 'fermata', motivo: e.reason, ...e.detail } };

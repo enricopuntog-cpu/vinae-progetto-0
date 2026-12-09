@@ -71,6 +71,8 @@ const GENERIC_PRODUCER_WORDS = new Set([
   'srl', 'spa', 'snc', 'sas', 'di', 'del', 'della', 'dei', 'delle', 'de', 'la', 'il', 'le', 'lo', 'e', 'and', 'the', 'et', 'fratelli', 'f', 'lli', 'figli',
 ]);
 const distinctive = (s) => tokens(s).filter((t) => !GENERIC_PRODUCER_WORDS.has(t));
+/** Termini distintivi di un nome di produttore (senza parole d'impresa o di legame). */
+export const producerDistinctive = distinctive;
 
 /**
  * Coerenza forte fra due nomi di produttore: uguali, oppure l'insieme dei termini dell'uno (almeno 2) è contenuto nell'altro E i termini
