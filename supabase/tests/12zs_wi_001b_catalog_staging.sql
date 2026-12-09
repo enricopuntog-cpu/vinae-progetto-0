@@ -124,6 +124,9 @@ begin
                         -- WI-EXECUTION-16: proposte da fonte (porta del curatore)
                         'catalog.source_proposals_generate(text,integer,bigint,text)',
                         'catalog.source_proposals_unauthorized_list(integer)',
+                        -- WI-EXECUTION-17 C: riesame (porta del curatore) e funzioni interne dell'evidenza della proposta (nessuno le esegue direttamente)
+                        'catalog.source_proposals_reexamine(text,integer,text)', 'catalog.source_proposal_current_state(bigint)',
+                        'catalog.source_proposal_assert_current(bigint)', 'catalog.source_proposal_bind(bigint,uuid,text,text)',
                         -- WI-EXECUTION-12 F: registrazione e ritiro dell'associazione di un codice a barre
                         'catalog.gtin_link(text,uuid,uuid,uuid,text,text,text,text,integer,text,text)', 'catalog.gtin_unlink(bigint,text,text)',
                         -- WI-015: trigger del contatore delle partecipazioni (definer perché scatta anche nel cascade della

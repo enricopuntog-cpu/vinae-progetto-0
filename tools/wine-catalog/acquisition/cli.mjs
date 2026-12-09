@@ -1,0 +1,180 @@
+// WI-EXECUTION-17 — logica dei comandi di `acquire.mjs`, con le dipendenze iniettabili (rete, orologio, database, ambiente):
+// così il comando si prova per intero senza rete e senza database (test/acquire-cli.test.mjs). `acquire.mjs` è solo l'involucro.
+//
+// Il comando restituisce `{ code, body }`; `body` contiene SOLO conteggi e codici, mai contenuti dei dati né credenziali.
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { createSnapshot, assertPrivateRoot, verifySnapshot } from './snapshot.mjs';
+import { acquireCatalog, ELID_PARSER_VERSION, AcquisitionStop } from './adapters/elid.mjs';
+import { fetchBclCsv, parseBclCsv, listingMonthFromName, BCL_PARSER_VERSION } from './adapters/bcl.mjs';
+import { ELID_PROFILE, BCL_PROFILE, ELID_SOURCE_CODE, BCL_SOURCE_CODE } from './profiles.mjs';
+import { loadSnapshot, ELID_PAGES_FILE } from './sources.mjs';
+import { stageToDatabase } from './pipeline.mjs';
+import { buildLwinIndex } from './lwin-index.mjs';
+import { measureElid, measureBcl } from './measure.mjs';
+import { recognizeCommercialProduct, commercialBenchmark } from './commercial.mjs';
+import { elidCoverage, bclCoverage, coverageForManifest } from './coverage.mjs';
+import { readLedger, recordRequest, withLock } from './ledger.mjs';
+import { stagingUrlFromEnv, assertIsolatedBench } from './staging-guard.mjs';
+
+class Exit extends Error {
+  constructor(code, body) {
+    super('exit');
+    this.code = code;
+    this.body = body;
+  }
+}
+const out = (code, body) => {
+  throw new Exit(code, body);
+};
+
+export async function runCli(argv, deps) {
+  const [command, target] = argv;
+  const arg = (name, fallback = null) => {
+    const i = argv.indexOf(`--${name}`);
+    return i >= 0 ? argv[i + 1] : fallback;
+  };
+  const has = (name) => argv.includes(`--${name}`);
+
+  async function fetchElid() {
+    const root = assertPrivateRoot(arg('root'));
+    const max = Number(arg('max', '100'));
+    const page = Number(arg('page', '100'));
+    const q = arg('q');
+    const prefix = arg('country-prefix');
+    if (!Number.isInteger(max) || max < 1 || max > ELID_PROFILE.pilot_caps.extended_max) out(2, { esito: 'rifiutato', motivo: `--max tra 1 e ${ELID_PROFILE.pilot_caps.extended_max}` });
+    const dir = join(root, ELID_PROFILE.code);
+    mkdirSync(dir, { recursive: true });
+    const ledgerPath = join(dir, 'ledger.json');
+    // una sola acquisizione ELID alla volta: due processi insieme raddoppierebbero le richieste verso il titolare
+    await withLock(join(dir, 'fetch.lock'), async () => {
+      const ledger = readLedger(ledgerPath); // un registro illeggibile ferma l'acquisizione (non si riparte da un conteggio falso)
+      // --extend <snapshot>: il nuovo snapshot è CUMULATIVO (pagine precedenti + nuove). Una traversata cumulativa arrivata in
+      // fondo al catalogo è completa; altrimenti resta cumulativa e NON ritira nulla per assenza.
+      const extend = arg('extend');
+      let prior = null;
+      let priorText = '';
+      let priorEntries = 0;
+      if (extend) {
+        prior = verifySnapshot(extend);
+        if (prior.manifest.source_code !== ELID_PROFILE.code || typeof prior.manifest.next_cursor !== 'string') out(2, { esito: 'rifiutato', motivo: 'lo snapshot da estendere non ha un cursore di ripresa' });
+        priorText = readFileSync(join(extend, ELID_PAGES_FILE), 'utf8');
+        priorEntries = priorText.split('\n').filter((l) => l.trim()).reduce((a, l) => a + (JSON.parse(l).body?.data?.length ?? 0), 0);
+      }
+      if (prior) {
+        const pq = prior.manifest.origin?.query ?? null;
+        const pp = prior.manifest.origin?.country_prefix ?? null;
+        if ((q ?? null) !== pq || ((prefix ?? null) !== pp && prefix !== undefined && prefix !== null)) out(2, { esito: 'rifiutato', motivo: 'ricerca (--q) e filtro (--country-prefix) devono coincidere con lo snapshot da estendere' });
+      }
+      if (priorEntries + max > ELID_PROFILE.pilot_caps.extended_max) out(2, { esito: 'rifiutato', motivo: `il tetto del pilota è ${ELID_PROFILE.pilot_caps.extended_max} record (già ${priorEntries})` });
+      const result = await acquireCatalog({ maxRecords: max, pageSize: page, q, startAfter: prior ? prior.manifest.next_cursor : arg('after'), ledger },
+        { ...deps, countRequest: async () => recordRequest(ledgerPath, deps.now()) });
+      const pages = result.pages;
+      if (pages.length === 0) out(1, { esito: 'nessuna_pagina', fermata: result.stopped });
+      const body = `${priorText}${pages.map((p) => JSON.stringify({ request: p.request, received_at: p.received_at, body: p.body, discarded_fields: p.discarded_fields })).join('\n')}\n`;
+      const origin = {
+        api: `${ELID_PROFILE.access.base_url}/wines`, query: q, start_after: prior ? prior.manifest.origin.start_after : arg('after'),
+        extended_from: prior ? prior.manifest.snapshot_sha256 : null, pages: pages.length + (prior ? prior.manifest.origin.pages : 0),
+        country_prefix: prefix ?? prior?.manifest.origin.country_prefix ?? null, requests_attempts: pages.map((p) => p.attempts),
+      };
+      const coverage = elidCoverage({ origin, stop: result.stopped });
+      const snap = createSnapshot({
+        rootDir: root, profile: ELID_PROFILE, files: [{ name: ELID_PAGES_FILE, bytes: Buffer.from(body) }],
+        retrievedAt: prior ? prior.manifest.retrieved_at : pages[0].received_at, origin, parserVersion: ELID_PARSER_VERSION, coverage,
+        extra: { stop: result.stopped, next_cursor: result.next_cursor, note: 'Solo catalogo (16 campi); nessuna scheda d\'annata richiesta.' },
+      });
+      const loaded = loadSnapshot(snap.dir);
+      out(0, { esito: 'acquisito', creato: snap.created, snapshot: snap.dir, snapshot_sha256: snap.manifest.snapshot_sha256, acquisition_id: snap.manifest.acquisition_id, copertura: coverage.mode, fermata: result.stopped, parser: loaded.parsed.stats });
+    }, { timeoutMs: 1000 });
+  }
+
+  async function fetchBcl() {
+    const root = assertPrivateRoot(arg('root'));
+    const url = arg('url');
+    if (!url) out(2, { esito: 'rifiutato', motivo: 'serve --url del file ufficiale' });
+    const got = await fetchBclCsv(url, deps);
+    const name = decodeURIComponent(new URL(url).pathname.split('/').pop());
+    // il file letto per intero (il parser rifiuta i file oltre i limiti: se non lancia, la lettura è completa)
+    parseBclCsv(got.bytes.toString('utf8'), { retrievedAt: got.retrieved_at, snapshotSha256: '0'.repeat(64), listingMonth: listingMonthFromName(name) });
+    const coverage = bclCoverage({ parsedAll: true });
+    const snap = createSnapshot({
+      rootDir: root, profile: BCL_PROFILE, files: [{ name, bytes: got.bytes }], retrievedAt: got.retrieved_at, origin: got.origin,
+      parserVersion: BCL_PARSER_VERSION, coverage, extra: { dataset_notes: BCL_PROFILE.dataset_notes },
+    });
+    const loaded = loadSnapshot(snap.dir);
+    out(0, { esito: 'acquisito', creato: snap.created, snapshot: snap.dir, snapshot_sha256: snap.manifest.snapshot_sha256, acquisition_id: snap.manifest.acquisition_id, copertura: coverage.mode, parser: loaded.parsed.stats, mese_listino: loaded.listingMonth ?? null });
+  }
+
+  try {
+    if (command === 'fetch' && target === 'elid') await fetchElid();
+    else if (command === 'fetch' && target === 'bcl') await fetchBcl();
+    else if (command === 'inspect' && target) {
+      const loaded = loadSnapshot(target);
+      out(0, { esito: 'prova', scritture: 0, fonte: loaded.manifest.source_code, snapshot_sha256: loaded.manifest.snapshot_sha256, copertura: coverageForManifest(loaded.manifest).mode,
+        parser: loaded.parsed.stats, idoneita: loaded.prepared.eligibility, scartati_in_validazione: loaded.prepared.invalid.length, rilievi: loaded.prepared.issues });
+    } else if (command === 'measure' && target) {
+      const lwin = arg('lwin');
+      if (!lwin) out(2, { esito: 'rifiutato', motivo: 'serve --lwin (file LWIN locale già autorizzato)' });
+      const loaded = loadSnapshot(target);
+      const idx = await (deps.buildLwinIndex ?? buildLwinIndex)(lwin);
+      // si misurano i SOLI record che la validazione accetta (quelli che lo staging riceverebbe): i rifiutati sono contati a parte
+      const recs = loaded.prepared.rows.map((r) => r.payload);
+      const report = loaded.manifest.source_code === ELID_SOURCE_CODE ? measureElid(recs, idx) : measureBcl(recs, loaded.parsed.economic ?? [], idx);
+      if (loaded.manifest.source_code !== ELID_SOURCE_CODE) {
+        // WI-EXECUTION-17 D: riconoscimento dei prodotti commerciali contro le identità note (solo candidati: nessuna identità nasce da un nome commerciale)
+        const classes = {};
+        for (const r of recs) { const c = recognizeCommercialProduct(r, idx).cls; classes[c] = (classes[c] ?? 0) + 1; }
+        report.commercial_recognition = { classes, records: recs.length, note: 'candidati per il curatore: nessun prodotto crea un\'identità; il candidato forte non è una conferma' };
+      }
+      const body = { esito: 'misura', scritture_database: 0, fonte: loaded.manifest.source_code, snapshot_sha256: loaded.manifest.snapshot_sha256, lwin_file: idx.stats,
+        parser: loaded.parsed.stats, record_misurati: recs.length, scartati_in_validazione: loaded.prepared.invalid.length, misure: report };
+      const outPath = arg('out');
+      if (outPath) {
+        assertPrivateRoot(join(outPath, '..'));
+        writeFileSync(outPath, `${JSON.stringify(body, null, 2)}\n`, { flag: 'wx' });
+      }
+      out(0, body);
+    } else if (command === 'benchmark' && target) {
+      // benchmark deterministico del riconoscimento commerciale sul file LWIN locale (sola lettura, nessun dato di fonte)
+      const idx = await (deps.buildLwinIndex ?? buildLwinIndex)(target);
+      const n = has('n') ? Math.min(Math.max(Number.parseInt(arg('n'), 10) || 100, 10), 5000) : 100;
+      out(0, { esito: 'benchmark', scritture_database: 0, lwin_file: idx.stats, risultato: commercialBenchmark(idx, { n }) });
+    } else if (command === 'stage' && target) {
+      // l'URL del banco non si passa negli argomenti (resterebbe visibile nell'elenco dei processi): solo da ambiente
+      if (has('db-url')) out(2, { esito: 'rifiutato', motivo: 'URL del database negli argomenti non ammesso: usare la variabile d\'ambiente VINEA_STAGING_DB_URL' });
+      let url;
+      try {
+        url = stagingUrlFromEnv(deps.env ?? {});
+      } catch (e) {
+        out(2, { esito: 'rifiutato', motivo: String(e?.message ?? e).replace(/\s+/g, ' ').slice(0, 160) });
+      }
+      const loaded = loadSnapshot(target);
+      // il database raggiunto deve essere un banco isolato, non solo un indirizzo loopback
+      const admin = await deps.connectAdmin(url);
+      try {
+        await assertIsolatedBench(admin);
+      } catch (e) {
+        out(2, { esito: 'rifiutato', motivo: String(e?.message ?? e).replace(/\s+/g, ' ').slice(0, 160) });
+      } finally {
+        await admin.close();
+      }
+      const sourceCode = loaded.manifest.source_code;
+      const parserVersion = sourceCode === ELID_SOURCE_CODE ? ELID_PARSER_VERSION : sourceCode === BCL_SOURCE_CODE ? BCL_PARSER_VERSION : null;
+      const coverage = coverageForManifest(loaded.manifest);
+      const db = await deps.connectLocal(url, { role: 'catalog_loader' });
+      try {
+        const res = await stageToDatabase(db, { sourceCode, snapshot: { dir: target, manifest: loaded.manifest }, coverage, parserVersion, rows: loaded.prepared.rows,
+          expectedRows: loaded.prepared.rows.length, allowMassRemoval: has('allow-mass-removal') });
+        out(0, { esito: 'staging', copertura: coverage.mode, ...res });
+      } finally {
+        await db.close();
+      }
+    } else out(2, { esito: 'rifiutato', motivo: 'comando non riconosciuto (fetch elid|bcl, inspect, measure, benchmark, stage)' });
+  } catch (e) {
+    if (e instanceof Exit) return { code: e.code, body: e.body };
+    if (e instanceof AcquisitionStop) return { code: 1, body: { esito: 'fermata', motivo: e.reason, ...e.detail } };
+    return { code: 1, body: { esito: 'errore', codice: String(e?.message ?? e).replace(/\s+/g, ' ').slice(0, 120) } };
+  }
+  return { code: 2, body: { esito: 'errore', codice: 'nessun esito' } };
+}
+

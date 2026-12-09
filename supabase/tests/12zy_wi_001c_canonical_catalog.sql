@@ -101,10 +101,11 @@ begin
     -- WI-EXECUTION-15 C: +3 definer (porta del caricatore e due porte del curatore delle osservazioni economiche)
     -- WI-015: due definer interne senza EXECUTE (contatore delle partecipazioni e minimizzazione del proprietario)
     -- WI-EXECUTION-16: +2 definer (generatore di proposte da fonte, porta del curatore; coda di riesame, rapporto di sola lettura)
-    and (select count(*) from pg_proc p where p.pronamespace = 'catalog'::regnamespace and p.prosecdef) = 33
+    -- WI-EXECUTION-17 C: +4 definer (riesame, porta del curatore; stato attuale, controllo di attualità e legame al record di fonte, interne senza EXECUTE)
+    and (select count(*) from pg_proc p where p.pronamespace = 'catalog'::regnamespace and p.prosecdef) = 37
     and (select count(*) from catalog.surface_audit() where kind = 'internal' and fn in
           ('catalog.contribution_submissions_removed()', 'catalog.minimize_decided_submissions(text)') and ok) = 2
-    and (select count(*) from catalog.surface_audit() where kind = 'curator_door') = 26
+    and (select count(*) from catalog.surface_audit() where kind = 'curator_door') = 27
     and (select array_agg(fn order by fn) from catalog.surface_audit() where kind = 'curator_report')
         -- WI-015B: terzo rapporto, il riepilogo dell'aggiornamento LWIN
         = array['catalog.lwin_native_conflicts(integer)', 'catalog.promotion_simulation(text,text,integer)', 'catalog.source_proposals_unauthorized_list(integer)', 'catalog.update_summary()'],
@@ -1139,6 +1140,8 @@ begin
     perform catalog.source_rule_approve('SINT-Q08', 'v1', 'qa');
     -- WI-EXECUTION-16: la porta delle proposte da fonte lascia il proprio evento (il record di prova non è nel contratto: bloccato, nessuna proposta)
     perform catalog.source_proposals_generate('SINT-Q08', 10, 0, 'qa');
+    -- WI-EXECUTION-17 C: il riesame delle proposte lascia il proprio evento
+    perform catalog.source_proposals_reexamine('SINT-Q08', 10, 'qa');
     v_r := catalog.source_wine_resolve('SINT-Q08', 'Q08-1', 'create', v_p, 'Vino Q08 Multifonte', null, null, null, null, null, null, null, 'prova Q08', 'qa');
     -- WI-EXECUTION-12 F: le due porte dei codici a barre (registrazione e ritiro dell'associazione)
     v_w := (v_r ->> 'wine_id')::uuid;
@@ -1225,8 +1228,8 @@ begin
   perform pg_temp.rec('R07', 'B2: senza EXECUTE al curatore la funzione è «interna» (conforme)',
     exists (select 1 from catalog.surface_audit() a where a.fn like '%zz_bad_door%' and a.kind = 'internal' and a.ok));
   drop function catalog.zz_bad_door();
-  perform pg_temp.rec('R08', 'B2: la superficie torna conforme e le porte del curatore sono 26',
-    not exists (select 1 from catalog.surface_audit() where not ok) and (select count(*) from catalog.surface_audit() where kind = 'curator_door') = 26);
+  perform pg_temp.rec('R08', 'B2: la superficie torna conforme e le porte del curatore sono 27',
+    not exists (select 1 from catalog.surface_audit() where not ok) and (select count(*) from catalog.surface_audit() where kind = 'curator_door') = 27);
 
   -- B3: produttori già fusi --------------------------------------------------------------------------------------------------------
   set local role catalog_curator;

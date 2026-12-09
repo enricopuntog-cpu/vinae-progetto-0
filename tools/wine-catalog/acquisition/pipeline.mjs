@@ -12,6 +12,7 @@
 // La sola acquisizione di un file non autorizza la promozione.
 import { validateRecord, contentHashOf, canonicalJson } from './contract.mjs';
 import { PROFILES } from './profiles.mjs';
+import { acquisitionIdentity, summaryCoverage, validCoverage, coverageForManifest } from './coverage.mjs';
 
 export const IMPORTER_VERSION = 'WI-EXEC-16';
 export const DEFAULT_BATCH = 500;
@@ -77,13 +78,28 @@ const asJson = (v) => (typeof v === 'string' ? JSON.parse(v) : v);
 
 /**
  * Staging nel database LOCALE con il protocollo generico (lo stesso del caricatore LWIN, senza toccarlo). `db` espone
- * `query(text, params) → { rows }`. Ogni acquisizione è lo STATO COMPLETO della fonte per lo snapshot: un record assente
- * dallo snapshot è segnato «ritirato dalla fonte» (mai cancellato) e un ritiro di massa (> 20 %) richiede il consenso esplicito.
+ * `query(text, params) → { rows }`.
+ *
+ * COPERTURA (WI-EXECUTION-17): ogni chiamata DEVE dichiarare quanto della fonte lo snapshot copre (`coverage`, di norma
+ * `coverageForManifest(manifest)`). Solo uno snapshot di cui è provata la completezza (della fonte o di un ambito) ritira per
+ * assenza, «ritirato dalla fonte» e mai cancellato; un campione, una pagina o un aggiornamento incrementale non ritirano nulla.
+ * Le sole altre cause di ritiro sono le rimozioni documentate dalla fonte (`documentedRemovals`). Senza copertura non si scrive
+ * nulla. Il consenso al ritiro di massa (> 20 %) ha senso, e viaggia, solo con copertura completa.
+ * Identità dello staging = identità dell'acquisizione (byte + ambito + modalità + versione del parser), non i soli byte: lo
+ * stesso file riletto con un parser o un filtro diversi non viene saltato come «già corrente».
  */
-export async function stageToDatabase(db, { sourceCode, snapshot, rows, expectedRows = null, batchSize = DEFAULT_BATCH, takeover = false, allowMassRemoval = false, force = false, onProgress = () => {} }) {
+export async function stageToDatabase(db, { sourceCode, snapshot, rows, coverage, documentedRemovals = [], parserVersion = null, expectedRows = null, batchSize = DEFAULT_BATCH, takeover = false, allowMassRemoval = false, force = false, onProgress = () => {} }) {
+  if (!coverage) throw new Error('copertura dello snapshot non dichiarata: nessuna scrittura');
+  if ((coverage.mode === 'complete' || coverage.mode === 'complete_scope') && !coverage.proof) throw new Error('copertura completa senza prova: nessuna scrittura');
+  if (!validCoverage(coverage)) throw new Error('copertura dello snapshot non valida: nessuna scrittura');
+  const cover = summaryCoverage(coverage, documentedRemovals);
   const fileName = `${snapshot.dir.split(/[\\/]/).pop()}.snapshot`;
+  const identity = snapshot.manifest.acquisition_id ?? acquisitionIdentity({
+    sourceCode, snapshotSha256: snapshot.manifest.snapshot_sha256, parserVersion: parserVersion ?? snapshot.manifest.parser_version, origin: snapshot.manifest.origin ?? {}, coverage,
+  });
+  const absence = coverage.mode === 'complete' || coverage.mode === 'complete_scope';
   const begun = await db.query('select catalog.begin_import_run($1, $2, $3, $4, $5, $6, make_interval(mins => 10), $7) as r', [
-    sourceCode, snapshot.manifest.snapshot_sha256, fileName, expectedRows, IMPORTER_VERSION, takeover, force,
+    sourceCode, identity, fileName, expectedRows, IMPORTER_VERSION, takeover, force,
   ]);
   const begin = asJson(begun.rows[0].r);
   if (begin.mode === 'skipped') return { mode: 'skipped', run_id: begin.run_id, reason: 'snapshot_already_current', of_run: begin.of_run };
@@ -97,7 +113,7 @@ export async function stageToDatabase(db, { sourceCode, snapshot, rows, expected
       for (const k of Object.keys(totals)) totals[k] += Number(got[k] ?? 0);
       await onProgress({ written: totals.received });
     }
-    const summary = { importer_version: IMPORTER_VERSION, data_rows: expectedRows ?? rows.length, ...(allowMassRemoval ? { allow_mass_removal: true } : {}), staged: totals };
+    const summary = { importer_version: IMPORTER_VERSION, data_rows: expectedRows ?? rows.length, ...(allowMassRemoval && absence ? { allow_mass_removal: true } : {}), ...cover, staged: totals };
     const fin = await db.query('select catalog.finish_import_run($1::uuid, $2::bigint, ($3::text)::jsonb) as r', [runId, rows.length, JSON.stringify(summary)]);
     return { mode: 'stage', run_id: runId, attempt_no: begin.attempt_no, distinct_external_ids: rows.length, staged: totals, result: asJson(fin.rows[0].r) };
   } catch (e) {

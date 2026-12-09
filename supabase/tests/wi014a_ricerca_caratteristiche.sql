@@ -210,10 +210,10 @@ begin
   reset role;
   perform pg_temp.rec(24, 'privilegi: authenticated sì; anon, service_role e public no; SECURITY DEFINER con search_path vuoto',
     not v_ok_anon and not v_ok_service
-      and has_function_privilege('authenticated', 'public.vini_canonici_per_caratteristiche(text, text, text[], text[], integer)', 'execute')
-      and not has_function_privilege('anon', 'public.vini_canonici_per_caratteristiche(text, text, text[], text[], integer)', 'execute')
+      and has_function_privilege('authenticated', 'public.vini_canonici_per_caratteristiche(text, text, text[], text[], integer, integer, boolean, integer, text)', 'execute')
+      and not has_function_privilege('anon', 'public.vini_canonici_per_caratteristiche(text, text, text[], text[], integer, integer, boolean, integer, text)', 'execute')
       and (select p.prosecdef and p.proconfig @> array['search_path=""'] from pg_proc p
-            where p.oid = 'public.vini_canonici_per_caratteristiche(text, text, text[], text[], integer)'::regprocedure),
+            where p.oid = 'public.vini_canonici_per_caratteristiche(text, text, text[], text[], integer, integer, boolean, integer, text)'::regprocedure),
     format('anon=%s service=%s', v_ok_anon, v_ok_service));
 end $$;
 

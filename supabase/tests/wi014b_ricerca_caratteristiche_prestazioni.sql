@@ -65,15 +65,16 @@ end $$;
 create temp table misure (taglia integer, caso text, ms numeric, righe integer, attese integer, esatte boolean) on commit drop;
 grant all on misure to authenticated;
 
-create function pg_temp.misura(p_taglia integer, p_caso text, p_colore text, p_stile text, p_luoghi text[], p_testo text[], p_attese integer)
+create function pg_temp.misura(p_taglia integer, p_caso text, p_colore text, p_stile text, p_luoghi text[], p_testo text[], p_attese integer,
+                               p_annata integer default null, p_nv boolean default null, p_formato integer default null, p_denom text default null)
 returns void language plpgsql as $f$
 declare t0 timestamptz; n integer; ok boolean;
 begin
   perform set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000b14","role":"authenticated"}', true);
   set local role authenticated;
-  perform 1 from public.vini_canonici_per_caratteristiche(p_colore, p_stile, p_luoghi, p_testo, 15);   -- riscaldamento
+  perform 1 from public.vini_canonici_per_caratteristiche(p_colore, p_stile, p_luoghi, p_testo, 15, p_annata, p_nv, p_formato, p_denom);   -- riscaldamento
   t0 := clock_timestamp();
-  select count(*) into n from public.vini_canonici_per_caratteristiche(p_colore, p_stile, p_luoghi, p_testo, 15);
+  select count(*) into n from public.vini_canonici_per_caratteristiche(p_colore, p_stile, p_luoghi, p_testo, 15, p_annata, p_nv, p_formato, p_denom);
   insert into misure values (p_taglia, p_caso, round(extract(epoch from clock_timestamp() - t0) * 1000, 1), n, least(p_attese, 15), n = least(p_attese, 15));
   reset role;
   -- il limite per identità non deve falsare la misura
@@ -104,6 +105,14 @@ begin
       from generate_series(p_da, p_a) n
       join lateral (select id, name from catalog.producers where natural_key = 'produttore ' || (1 + n % 20000) || chr(31) || (1 + n % 20000)) pr on true
       join lateral (select (array['Barolo','Chianti Classico','Brunello','Amarone','Soave','Franciacorta Brut','Etna Rosso','Taurasi'])[1 + n % 8] as nome) nm on true;
+  -- WI-EXECUTION-17 E: annate e formati registrati (ogni quarto vino; ogni 40° non millesimato; formato 1500 su un terzo)
+  insert into catalog.wine_vintages (wine_id, vintage_year, is_non_vintage, provenance_note)
+    select w.id, case when (w.lwin7::int % 40) = 0 then null else 2005 + (w.lwin7::int % 20) end, (w.lwin7::int % 40) = 0, 'wi014b'
+      from catalog.wines w where w.lwin7 between lpad((1000000 + p_da)::text, 7, '0') and lpad((1000000 + p_a)::text, 7, '0') and (w.lwin7::int % 4) = 0;
+  insert into catalog.wine_formats (vintage_id, volume_ml, units_per_pack, provenance_note)
+    select v.id, case when (w.lwin7::int % 3) = 0 then 1500 else 750 end, 1, 'wi014b'
+      from catalog.wine_vintages v join catalog.wines w on w.id = v.wine_id
+     where w.lwin7 between lpad((1000000 + p_da)::text, 7, '0') and lpad((1000000 + p_a)::text, 7, '0') and v.provenance_note = 'wi014b' and not exists (select 1 from catalog.wine_formats f where f.vintage_id = v.id);
 end $f$;
 
 set local session_replication_role = replica;
@@ -133,6 +142,12 @@ begin
   perform pg_temp.misura(p_taglia, 'solo colore rosso (peggior caso: ~55% del catalogo)', 'red', null, array[]::text[], array[]::text[], g_rosso);
   perform pg_temp.misura(p_taglia, 'rosso + italia (paese: ~40% del catalogo)', 'red', null, array['italia'], array[]::text[], 15);
   perform pg_temp.misura(p_taglia, 'solo parola «barolo» (obbligatoria)', null, null, array[]::text[], array['barolo'], g_barolo);
+  perform pg_temp.misura(p_taglia, 'E: solo annata 2013', null, null, array[]::text[], array[]::text[], (select count(*)::int from catalog.wine_vintages v join catalog.wines w on w.id = v.wine_id where w.status = 'active' and v.vintage_year = 2013), 2013);
+  perform pg_temp.misura(p_taglia, 'E: annata 2013 + formato 1500 + rosso + italia', 'red', null, array['italia'], array[]::text[], 15, 2013, null, 1500);
+  perform pg_temp.misura(p_taglia, 'E: non millesimato', null, null, array[]::text[], array[]::text[], (select count(*)::int from catalog.wine_vintages v where v.is_non_vintage), null, true);
+  perform pg_temp.misura(p_taglia, 'E: solo formato 1500', null, null, array[]::text[], array[]::text[], (select count(*)::int from catalog.wine_formats f where f.volume_ml = 1500), null, null, 1500);
+  perform pg_temp.misura(p_taglia, 'E: denominazione «barolo» (attributo o nome)', null, null, array[]::text[], array[]::text[], 15, null, null, null, 'barolo');
+  perform pg_temp.misura(p_taglia, 'E: annata 2015 inesistente nel catalogo (1999)', null, null, array[]::text[], array[]::text[], 0, 1999);
   perform pg_temp.misura(p_taglia, 'luogo sconosciuto', 'red', null, array['atlantide'], array[]::text[], 0);
   perform pg_temp.misura(p_taglia, 'input enorme (limiti applicati)', 'red', null, array[repeat('piemonte ', 400), 'b', 'c', 'd', 'e', 'f', 'g'], array[repeat('barolo ', 400)], 0);
 end $f$;

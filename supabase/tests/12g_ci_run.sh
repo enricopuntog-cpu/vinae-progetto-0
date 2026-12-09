@@ -434,6 +434,11 @@ summary "- $(printf '%s\n' "$wi019_runtime" | grep 'wi019 runtime del worker:' |
 # senza cicli, sospensioni, porta AI, ricerca, autenticità, mercato, Sentinel e Control Center. La prova di concorrenza usa
 # sessioni parallele vere, i worker Wine Research e Authenticity con login propri e l'osservatore indipendente.
 run_grid "wi016a proposte da fonte (WI-EXECUTION-16)" wi016a_proposte_da_fonte.sql 3
+run_grid "wi017a copertura degli snapshot (WI-EXECUTION-17)" wi017a_copertura_snapshot.sql 3
+run_grid "wi017b matching attendibile (WI-EXECUTION-17)" wi017b_matching_attendibile.sql 3
+run_grid "wi017c arricchimento da fonte (WI-EXECUTION-17)" wi017c_arricchimento_da_fonte.sql 3
+# WI-EXECUTION-17 / Fase E (wi017e): ricerca per caratteristiche con annata, non millesimato, formato e denominazione (stesso motore di WI-14)
+run_grid "wi017e ricerca per annata, formato e denominazione (WI-EXECUTION-17)" wi017e_ricerca_annata_formato.sql 3
 run_grid "wi016 infrastruttura AI" wi016_infrastruttura.sql 3
 wi016_conc="$(E2E_DB_URL="$E2E_DB_URL" bash "$TESTS/wi016_concorrenza.sh")" \
   || { printf '%s\n' "$wi016_conc" | tail -n 40; die "wi016 concorrenza e processi veri: fallita."; }
