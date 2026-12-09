@@ -43,7 +43,8 @@ declare
   v_annata integer := p_annata;
   v_nv boolean := coalesce(p_non_millesimato, false);
   v_formato integer := p_formato_ml;
-  v_denom text := nullif(left(catalog.fold_text(left(coalesce(p_denominazione, ''), 80)), 60), '');
+  -- solo lettere, cifre, spazi e trattino: «%» e «_» non sono metacaratteri del confronto (un vincolo obbligatorio non diventa «tutto»)
+  v_denom text := nullif(btrim(left(regexp_replace(catalog.fold_text(left(coalesce(p_denominazione, ''), 80)), '[^a-z0-9 -]', '', 'g'), 60)), '');
   v_attr boolean;
   v_luoghi text[];
   v_testo text[];
@@ -187,7 +188,9 @@ begin
             else '' end
     -- denominazione: attributo `designation` del vino (uguale o seguito da una qualifica, es. «Barolo DOCG») oppure nome del vino
     || case when v_denom is not null
-            then ' and (catalog.fold_text(w0.designation) = $8 or catalog.fold_text(w0.designation) like $8 || '' %'' or w0.search_key like ''%'' || $8 || ''%'')'
+            then ' and (catalog.fold_text(w0.designation) = $8 or catalog.fold_text(w0.designation) like $8 || '' %'''
+              || ' or replace(catalog.fold_text(w0.designation), ''-'', '' '') = replace($8, ''-'', '' '')'   -- «Saint-Julien» = «Saint Julien»
+              || ' or w0.search_key like ''%'' || replace($8, ''-'', '' '') || ''%'')'
             else '' end;
   v_punti := (25 * (v_colore is not null)::int + 15 * (v_stile is not null)::int + 40 * (cardinality(v_luoghi) > 0)::int
               + 20 * (v_annata is not null)::int + 20 * v_nv::int + 10 * (v_formato is not null)::int + 30 * (v_denom is not null)::int)::text;

@@ -138,7 +138,7 @@ export function RicercaCaratteristiche({ cerca, applica }: Props) {
         Descrivi il vino
       </h3>
       <p className="text-[11px] text-muted-foreground">
-        Scrivi cosa cerchi, per esempio «rosso toscano» o «spumante francese». Cerco per colore, stile, luogo e parole del nome tra le
+        Scrivi cosa cerchi, per esempio «rosso toscano» o «spumante francese». Cerco per colore, stile, luogo, annata, formato, denominazione e parole del nome tra le
         schede del catalogo Vinea. Non cerco per gusto, prezzo o abbinamento: il catalogo non li ha.
       </p>
       <div className="mt-2 flex flex-wrap items-center gap-2">

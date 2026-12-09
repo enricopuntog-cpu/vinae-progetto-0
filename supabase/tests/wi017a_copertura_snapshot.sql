@@ -121,7 +121,7 @@ declare
   v jsonb;
 begin
   -- 14. rimozione DOCUMENTATA dalla fonte, in uno snapshot parziale: ritira solo l'elenco
-  v := pg_temp.run('d1', array['FR-1'], jsonb_build_object('coverage', 'incremental', 'documented_removals', jsonb_build_array('IT-3', 'XX-9')));
+  v := pg_temp.run('d1', array['FR-1'], jsonb_build_object('coverage', 'incremental', 'allow_mass_removal', true, 'documented_removals', jsonb_build_array('IT-3', 'XX-9')));
   perform pg_temp.rec(14, 'rimozione documentata (incrementale): ritira solo IT-3; XX-9 sconosciuto e` contato, non inventato',
     (v ->> 'removed_from_source')::int = 1 and (v ->> 'documented_removals_unknown')::int = 1 and pg_temp.active() = 'FR-1,IT-1', v::text);
   perform pg_temp.rec(15, 'la rimozione documentata lascia l''evento di ritiro sul record',
@@ -141,6 +141,11 @@ begin
   -- 18. documented_removals con tipo sbagliato o troppo lungo: rifiutato
   v := pg_temp.run('d3', array['FR-1'], jsonb_build_object('coverage', 'partial', 'documented_removals', '"IT-1"'::jsonb));
   perform pg_temp.rec(18, 'documented_removals non e` un array: rifiutato (22023)', v ->> 'error' = '22023' and pg_temp.active() = 'FR-1,IT-1,IT-3', v::text);
+
+  -- 21. il freno del 20 % conta anche i ritiri documentati: 2 su 3 in una corsa parziale sono rifiutati senza consenso
+  v := pg_temp.run('d4', array['FR-1'], jsonb_build_object('coverage', 'partial', 'documented_removals', jsonb_build_array('IT-1', 'IT-3')));
+  perform pg_temp.rec(21, 'ritiri documentati oltre il 20 % (2 su 3, copertura parziale): rimozione di massa rifiutata (55000), nessun ritiro',
+    v ->> 'error' = '55000' and pg_temp.active() = 'FR-1,IT-1,IT-3', v::text);
 
   -- 19. la copertura dichiarata resta nel registro della corsa
   perform pg_temp.rec(19, 'la copertura dichiarata e` registrata nel conteggio della corsa (verificabile dopo)',

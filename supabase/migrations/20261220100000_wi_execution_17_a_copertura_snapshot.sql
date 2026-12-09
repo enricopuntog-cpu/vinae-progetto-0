@@ -106,9 +106,11 @@ begin
   select count(*) into v_active from catalog.source_records r
    where r.source_id = v_source and r.removed_from_source_at is null
      and (v_prefix is null or left(r.external_id, length(v_prefix)) = v_prefix);
-  select case when v_absence then count(*) else 0 end into v_to_remove from catalog.source_records r
+  -- il freno conta ogni ritiro che questa corsa produrrebbe: per assenza (solo con copertura completa) e per documentazione della fonte
+  select count(*) into v_to_remove from catalog.source_records r
    where r.source_id = v_source and r.removed_from_source_at is null
-     and (v_prefix is null or left(r.external_id, length(v_prefix)) = v_prefix)
+     and ((v_absence and (v_prefix is null or left(r.external_id, length(v_prefix)) = v_prefix))
+          or r.external_id in (select jsonb_array_elements_text(v_doc)))
      and not exists (select 1 from catalog.import_stage s where s.run_id = p_run_id and s.external_id = r.external_id);
   if v_to_remove * 5 > v_active and coalesce((p_summary ->> 'allow_mass_removal')::boolean, false) is not true then
     raise exception 'catalog: rimozione di massa (% su %): serve allow_mass_removal', v_to_remove, v_active using errcode = '55000';

@@ -34,7 +34,7 @@ declare
   v_src uuid := (select id from catalog.sources where code = 'LIVEX-LWIN7');
   t_it bigint; t_pie bigint; t_bar bigint; t_tos bigint;
   v_p uuid; v_q uuid;
-  a uuid; b uuid; c uuid; d uuid; e uuid; f uuid; g uuid;
+  a uuid; b uuid; c uuid; d uuid; e uuid; f uuid; g uuid; h uuid;
   va uuid; vb uuid; vc uuid; vd uuid; ve uuid; vf uuid; vg uuid; vh uuid;
 begin
   insert into catalog.territories (source_id, kind, name, name_key, natural_key) values (v_src, 'country', 'Italy', 'italy', 'w17e-it') returning id into t_it;
@@ -52,6 +52,7 @@ begin
   e := catalog.add_manual_wine(v_q, 'Rosso Epsilon',     'Red',   'Wine', 'Still', null,          null, t_tos, 'wi017e', 'wi017e');   -- nessuna annata registrata
   f := catalog.add_manual_wine(v_p, 'Barolo Nascosto',   'Red',   'Wine', 'Still', 'Barolo',       null, t_bar, 'wi017e', 'wi017e');   -- 2015, NON pubblicato
   g := catalog.add_manual_wine(v_q, 'Vino Barolo Zeta',  'Red',   'Wine', 'Still', null,           null, t_tos, 'wi017e', 'wi017e');   -- «barolo» solo nel nome, 2015@750
+  h := catalog.add_manual_wine(v_q, 'Prova Saint Julien', 'White', 'Wine', 'Still', 'Saint-Julien', null, t_it, 'wi017e', 'wi017e');   -- denominazione con trattino, nessuna annata
   va := catalog.add_wine_vintage(a, 2015, false, null, null, null, 'wi017e', 'wi017e');
   perform catalog.add_wine_format(va, 750, 1, null, null, null, null, 'wi017e', 'wi017e');
   perform catalog.add_wine_format(va, 1500, 1, null, null, null, null, 'wi017e', 'wi017e');
@@ -65,8 +66,8 @@ begin
   vg := catalog.add_wine_vintage(f, 2015, false, null, null, null, 'wi017e', 'wi017e');
   vh := catalog.add_wine_vintage(g, 2015, false, null, null, null, 'wi017e', 'wi017e');
   perform catalog.add_wine_format(vh, 750, 1, null, null, null, null, 'wi017e', 'wi017e');
-  perform catalog.set_native_publication(w, true, null, 'wi017e') from unnest(array[a, b, c, d, e, g]) w;
-  insert into ctx values ('a', a::text), ('b', b::text), ('c', c::text), ('d', d::text), ('e', e::text), ('f', f::text), ('g', g::text);
+  perform catalog.set_native_publication(w, true, null, 'wi017e') from unnest(array[a, b, c, d, e, g, h]) w;
+  insert into ctx values ('a', a::text), ('b', b::text), ('c', c::text), ('d', d::text), ('e', e::text), ('f', f::text), ('g', g::text), ('h', h::text);
 end $$;
 
 create function pg_temp.cerca(p_colore text default null, p_stile text default null, p_luoghi text[] default array[]::text[], p_testo text[] default array[]::text[],
@@ -94,6 +95,8 @@ create temp table r_2018_1500 on commit drop as select * from pg_temp.cerca(p_an
 create temp table r_nv_750 on commit drop as select * from pg_temp.cerca(p_nv => true, p_formato => 750);
 create temp table r_denom on commit drop as select * from pg_temp.cerca(p_denom => 'Barolo');
 create temp table r_denom_acc on commit drop as select * from pg_temp.cerca(p_denom => '  BAROLO  ');
+create temp table r_trat on commit drop as select * from pg_temp.cerca(p_denom => 'Saint-Julien');
+create temp table r_trat_sp on commit drop as select * from pg_temp.cerca(p_denom => 'saint julien');
 create temp table r_denom_2015 on commit drop as select * from pg_temp.cerca(p_annata => 2015, p_denom => 'barolo');
 create temp table r_combo on commit drop as select * from pg_temp.cerca('red', null, array['piemonte'], array[]::text[], 2015, null, 1500, 'barolo');
 create temp table r_vecchia on commit drop as select nome from public.vini_canonici_per_caratteristiche('red', null, array['piemonte'], array[]::text[], 15);
@@ -126,6 +129,9 @@ begin
   perform pg_temp.rec(9, 'denominazione: maiuscole e spazi non cambiano il risultato; con l''annata 2015 restano Alfa e Zeta',
     (select array_agg(nome order by nome) from r_denom_acc) = (select array_agg(nome order by nome) from r_denom)
     and (select array_agg(nome order by nome) from r_denom_2015) = array['Barolo Alfa', 'Vino Barolo Zeta']::text[], (select string_agg(nome, ', ') from r_denom_2015));
+  perform pg_temp.rec(22, 'denominazione con trattino: «Saint-Julien» e «saint julien» trovano la stessa scheda (attributo e nome)',
+    (select array_agg(nome) from r_trat) = array['Prova Saint Julien']::text[] and (select array_agg(nome) from r_trat_sp) = array['Prova Saint Julien']::text[],
+    coalesce((select string_agg(nome, ', ') from r_trat), '-') || ' | ' || coalesce((select string_agg(nome, ', ') from r_trat_sp), '-'));
   perform pg_temp.rec(10, 'tutti i vincoli insieme (rosso, Piemonte, 2015, 1500, barolo): solo Barolo Alfa',
     (select array_agg(nome) from r_combo) = array['Barolo Alfa']::text[], (select string_agg(nome, ', ') from r_combo));
   perform pg_temp.rec(11, '«corrispondenze» dichiara ciò che ha deciso la riga (annata, formato, denominazione) e il punteggio sale con i vincoli',
@@ -153,11 +159,12 @@ begin
          + (select count(*) from pg_temp.cerca(p_formato => 10)) + (select count(*) from pg_temp.cerca(p_formato => 1000000))
          + (select count(*) from pg_temp.cerca(p_annata => -5))
          + (select count(*) from pg_temp.cerca(p_denom => 'x''; drop table catalog.wines; --'))
-         + (select count(*) from pg_temp.cerca(p_denom => repeat('barolo ', 40000)));
+         + (select count(*) from pg_temp.cerca(p_denom => repeat('barolo ', 40000)))
+         + (select count(*) from pg_temp.cerca(p_denom => '%')) + (select count(*) from pg_temp.cerca(p_denom => '_%_%_'));
   exception when others then v_err := sqlerrm; v_n := -1; end;
   reset role;
   v_dopo := (select count(*) from catalog.wines) + (select count(*) from catalog.wine_vintages) + (select count(*) from catalog.wine_formats);
-  perform pg_temp.rec(14, 'annata o formato fuori dai limiti, denominazione ostile (apici, SQL, 280.000 caratteri): nessuna riga, nessun errore',
+  perform pg_temp.rec(14, 'annata o formato fuori dai limiti, denominazione ostile (apici, SQL, 280.000 caratteri, «%» e «_» non sono jolly): nessuna riga, nessun errore',
     v_err = '' and v_n = 0, format('errore=%s righe=%s', v_err, v_n));
   perform pg_temp.rec(15, 'nessuna scrittura sul catalogo dagli input ostili', v_prima = v_dopo, format('%s -> %s', v_prima, v_dopo));
 end $$;
