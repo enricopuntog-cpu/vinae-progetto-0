@@ -433,6 +433,7 @@ summary "- $(printf '%s\n' "$wi019_runtime" | grep 'wi019 runtime del worker:' |
 # WI-016 (wi016): infrastruttura AI — consenso persistente, percorso completo fino ai consumer, quarantena, orchestrazione
 # senza cicli, sospensioni, porta AI, ricerca, autenticità, mercato, Sentinel e Control Center. La prova di concorrenza usa
 # sessioni parallele vere, i worker Wine Research e Authenticity con login propri e l'osservatore indipendente.
+run_grid "wi016a proposte da fonte (WI-EXECUTION-16)" wi016a_proposte_da_fonte.sql 3
 run_grid "wi016 infrastruttura AI" wi016_infrastruttura.sql 3
 wi016_conc="$(E2E_DB_URL="$E2E_DB_URL" bash "$TESTS/wi016_concorrenza.sh")" \
   || { printf '%s\n' "$wi016_conc" | tail -n 40; die "wi016 concorrenza e processi veri: fallita."; }
