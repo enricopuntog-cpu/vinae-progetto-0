@@ -20,6 +20,9 @@ end $$;
 create temp table esiti (id integer primary key, descrizione text not null, passed boolean not null, detail text not null) on commit drop;
 create function pg_temp.rec(p_id integer, p_desc text, p_ok boolean, p_detail text default '')
 returns void language sql as $f$ insert into esiti values (p_id, p_desc, coalesce(p_ok, false), coalesce(p_detail, '')) $f$;
+-- la registrazione torna un intero: nel tabulato del runner 12g una riga non-«t» sarebbe un falso caso fallito; il wrapper torna void (riga vuota, scartata)
+create function pg_temp.reg(p_owner uuid, p_sess text, p_d text, p_r text, p_c boolean)
+returns void language plpgsql as $f$ begin perform public.sommelier_scambio_registra(p_owner, p_sess, p_d, p_r, p_c); end $f$;
 create function pg_temp.come(p_ruolo text, p_uid uuid, p_sql text) returns text language plpgsql as $f$
 declare v text;
 begin
@@ -46,10 +49,10 @@ insert into auth.users (id, email) values
   ('19c00000-0000-4000-8000-0000000000b2', 'wi019c-b@vinea.test');
 
 -- sessione A: uno scambio senza costo, uno con costo, uno senza costo; sessione B (altro utente) con costo
-select public.sommelier_scambio_registra('19c00000-0000-4000-8000-0000000000a1', 'sess-c-uno', 'D1 senza costo', 'R1 senza costo', false);
-select public.sommelier_scambio_registra('19c00000-0000-4000-8000-0000000000a1', 'sess-c-uno', 'D2 con costo', 'R2 il tuo costo e 40 euro', true);
-select public.sommelier_scambio_registra('19c00000-0000-4000-8000-0000000000a1', 'sess-c-uno', 'D3 senza costo', 'R3 senza costo', false);
-select public.sommelier_scambio_registra('19c00000-0000-4000-8000-0000000000b2', 'sess-c-uno', 'DB con costo', 'RB costo di B', true);
+select pg_temp.reg('19c00000-0000-4000-8000-0000000000a1', 'sess-c-uno', 'D1 senza costo', 'R1 senza costo', false);
+select pg_temp.reg('19c00000-0000-4000-8000-0000000000a1', 'sess-c-uno', 'D2 con costo', 'R2 il tuo costo e 40 euro', true);
+select pg_temp.reg('19c00000-0000-4000-8000-0000000000a1', 'sess-c-uno', 'D3 senza costo', 'R3 senza costo', false);
+select pg_temp.reg('19c00000-0000-4000-8000-0000000000b2', 'sess-c-uno', 'DB con costo', 'RB costo di B', true);
 
 -- 1. senza consenso al costo nella richiesta: lo scambio con costo non torna al modello, gli altri sì, nell'ordine
 select pg_temp.rec(1, 'senza il consenso al costo lo scambio nato con il costo (domanda e risposta) è escluso; gli altri tornano nell''ordine esatto',
@@ -77,7 +80,7 @@ select pg_temp.rec(4, 'il tetto di righe vale dopo l''esclusione: nessun accorci
 
 -- 5. la cronologia visibile all'utente non perde nulla: la vista mostra tutte le sei righe, compreso lo scambio con costo
 create temp table vis (n integer not null) on commit drop;
-select pg_temp.come('authenticated', '19c00000-0000-4000-8000-0000000000a1', 'select 1');
+do $$ begin perform pg_temp.come('authenticated', '19c00000-0000-4000-8000-0000000000a1', 'select 1'); end $$;
 do $$
 declare v text;
 begin
@@ -118,7 +121,7 @@ select pg_temp.rec(9, 'domanda e risposta dello stesso scambio portano lo stesso
   '');
 
 -- 10. un valore nullo non diventa «vero»: p_con_costo null = non marcato; p_includi_costo null = non incluso
-select public.sommelier_scambio_registra('19c00000-0000-4000-8000-0000000000a1', 'sess-c-tre', 'Dn', 'Rn', null);
+select pg_temp.reg('19c00000-0000-4000-8000-0000000000a1', 'sess-c-tre', 'Dn', 'Rn', null);
 select pg_temp.rec(10, 'un valore nullo vale falso, in scrittura e in lettura (nessuna inclusione per errore)',
   (select count(*) from public.sommelier_messaggi where owner_id = '19c00000-0000-4000-8000-0000000000a1' and session_id = 'sess-c-tre' and not con_costo) = 2
   and (select count(*) from public.sommelier_contesto_leggi('19c00000-0000-4000-8000-0000000000a1', 'sess-c-uno', 12, null)) = 4,
@@ -130,7 +133,7 @@ insert into public.sommelier_messaggi (owner_id, session_id, ruolo, contenuto, e
   ('19c00000-0000-4000-8000-0000000000a1', 'sess-c-vecchia', 'sommelier', 'vecchia risposta con costo', now() - interval '1 day', true),
   ('19c00000-0000-4000-8000-0000000000a1', 'sess-c-vecchia2', 'utente', 'vecchia senza costo', now() - interval '1 day', false),
   ('19c00000-0000-4000-8000-0000000000b2', 'sess-c-vecchia', 'utente', 'vecchia di B con costo', now() - interval '1 day', true);
-select public.sommelier_scambio_registra('19c00000-0000-4000-8000-0000000000a1', 'sess-c-nuova', 'Dr', 'Rr', false);
+select pg_temp.reg('19c00000-0000-4000-8000-0000000000a1', 'sess-c-nuova', 'Dr', 'Rr', false);
 select pg_temp.rec(12, 'le righe scadute nate con il costo si tolgono alla scrittura dello stesso proprietario; le scadute senza costo e quelle di un altro proprietario restano',
   (select count(*) from public.sommelier_messaggi where owner_id = '19c00000-0000-4000-8000-0000000000a1' and con_costo and expires_at <= now()) = 0
   and (select count(*) from public.sommelier_messaggi where owner_id = '19c00000-0000-4000-8000-0000000000a1' and session_id = 'sess-c-vecchia2') = 1
