@@ -146,14 +146,22 @@ export type BloccoCantina = { testo: string; gruppi: number; omessi: number };
  */
 export function bloccoEconomicoCantina(
   porta: unknown,
-  costi: readonly (number | null)[],
+  soggetti: readonly { slug: string; formato: string; costoCents: number | null }[],
   consensoCosto: boolean,
   adesso: Date,
+  /** Quanti gruppi ha il contesto della Cantina: i gruppi oltre quelli valutati si dichiarano «non valutati». */
+  gruppiNelContesto: number = soggetti.length,
 ): BloccoCantina | null {
+  const costi = soggetti.map((g) => g.costoCents);
   if (!abilitata(porta) || !Array.isArray(porta.voci)) return null;
   const voci = porta.voci as unknown[];
   // la porta ripete una voce una volta sola: se le voci non sono tante quante i gruppi, la corrispondenza per posizione non regge
   if (voci.length !== costi.length) return null;
+  // eco: ogni voce deve essere proprio quella richiesta (slug e formato come li restituisce la porta: 200 e 40 caratteri)
+  for (let i = 0; i < voci.length; i++) {
+    const v = voci[i] as { slug?: unknown; formato?: unknown } | null;
+    if (!v || v.slug !== soggetti[i]!.slug.slice(0, 200) || v.formato !== soggetti[i]!.formato.slice(0, 40)) return null;
+  }
   const considerate = Math.min(voci.length, LIMITI_ECONOMIA.gruppiMax);
   const gruppi: VoceCompatta[] = [];
   for (let i = 0; i < considerate; i++) {
@@ -171,7 +179,14 @@ export function bloccoEconomicoCantina(
   if (gruppi.length === 0) return null;
   let tenuti = gruppi;
   const serializza = (g: VoceCompatta[]) =>
-    JSON.stringify({ versione: VERSIONE_CONTESTO_ECONOMICO, gruppiConRiferimenti: g.length, regole: REGOLE_ECONOMIA, gruppi: g });
+    JSON.stringify({
+      versione: VERSIONE_CONTESTO_ECONOMICO,
+      // quali gruppi del contesto sono stati valutati: gli altri NON sono valutati (non «senza dati»)
+      gruppiNelContesto,
+      gruppiValutati: g.length,
+      regole: REGOLE_ECONOMIA,
+      gruppi: g,
+    });
   let testoBlocco = serializza(tenuti);
   while (testoBlocco.length > LIMITI_ECONOMIA.caratteriMaxCantina && tenuti.length > 1) {
     tenuti = tenuti.slice(0, -1);
@@ -186,7 +201,8 @@ export const PROMPT_ISTRUZIONI_ECONOMIA =
   " Il blocco può contenere riferimenti economici (versione economia-v1) con le loro regole: seguile alla lettera. " +
   "valoreStimato è l'unica stima da vendite concluse; prezzoRichiesto, listino, ingrosso e asta sono fatti di mercato di natura diversa e non vanno mai presentati come il valore. " +
   "Una voce non_disponibile o insufficiente significa che il dato manca: dillo, non stimare tu un numero. Gli importi sono centesimi di euro. " +
-  "Per la Cantina il campo gruppo è la posizione, da 1, nell'elenco dei gruppi del blocco; i gruppi senza una voce economica non hanno dati: non dedurli. " +
+  "Per la Cantina il campo gruppo è la posizione, da 1, nell'elenco dei gruppi del blocco; sono valutati solo i primi gruppiValutati su gruppiNelContesto: gli altri non sono stati valutati, quindi non dire che mancano dati, di' che non li hai valutati. " +
+  "costoPersonale non_condiviso significa solo che il costo non è nel contesto (non consentito, non noto o diverso fra le bottiglie del gruppo): non dire all'utente che non l'ha condiviso. " +
   "Il costoPersonale, se c'è, è dell'utente e non è un prezzo di mercato. Non promettere rendimenti e non consigliare investimenti.";
 
 export { LIMITE_CARATTERI_ECONOMIA };

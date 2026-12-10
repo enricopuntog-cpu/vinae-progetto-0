@@ -326,13 +326,15 @@ La forma `economia-v1` (WI-EXECUTION-15 F) era un contratto puro, non collegato.
 | Valutazione ≠ riferimento di prezzo | `valoreStimato` (solo vendite concluse) resta distinto da `prezzoRichiesto` e da listino, ingrosso, asta; i richiesti da soli danno «non disponibile» per la stima. Le regole fisse viaggiano con i dati |
 | Minimizzazione | solo conteggi e sintesi: nessuna fonte, slug, identificativo o riga (il test cerca le fonti sentinella). Scheda: una riga ≤ 1.500 caratteri. Cantina: regole una volta, al più 4 gruppi (i primi del contesto, indicati per posizione), ≤ 4.000 caratteri; sopra il tetto si tolgono gruppi dalla coda |
 | Costo personale | la colonna `acquisition_cost_cents` si legge **solo** con `consenso_costo: true` (senza, l'elenco colonne è identico a prima, test sull'elenco chiuso invariato). Entra solo nel blocco economico e solo se **uguale su tutte** le bottiglie del gruppo: costi diversi o mancanti → «non_condiviso» (nessuna media, nessuna scelta). Mai sul vino di un annuncio |
+| Affidabilità del blocco | le porte hanno una scadenza di 4 secondi (poi «nessun blocco»); la porta della Cantina deve rispondere proprio per gli `slug`/`formato` chiesti e nello stesso ordine, altrimenti nessun blocco; il blocco dichiara `gruppiNelContesto` e `gruppiValutati` (i gruppi oltre i valutati sono «non valutati», non «senza dati») e `non_condiviso` è spiegato al modello come «costo non nel contesto», non come rifiuto dell'utente |
 | Budget e gateway | invariati; il blocco è un'aggiunta: se farebbe superare il tetto di ingresso del gateway, si omette e la risposta è quella di prima |
 
 ### Prove
-- `sommelier-edge.test.ts`: 108 → 124 (16 nuovi, database e fornitore finti, nessuna rete). RED misurato per mutazione: leggere sempre la colonna del costo → 3 fallimenti; accettare `consenso_costo` senza `economia` → 1.
-- `sommelier-economia-server.test.ts` (22): parità delle copie, stessa decisione di `accettaRiferimento`, tetti, costo solo con `true`.
+- `sommelier-edge.test.ts`: 108 → 125 (17 nuovi, database e fornitore finti, nessuna rete). RED misurato per mutazione: leggere sempre la colonna del costo → 3 fallimenti; accettare `consenso_costo` senza `economia` → 1.
+- `sommelier-economia-server.test.ts` (24): parità delle copie, stessa decisione di `accettaRiferimento`, tetti, costo solo con `true`.
 - Stack vero in CI (`wi004_sommelier_postgrest.sh`): quattro prove nuove con PostgREST e Auth veri e interruttore acceso solo nello stack effimero (rispento in uscita).
-- Suite `frontend-next`: 4.810 test; soglia CI alzata a 4.800.
+- Revisione indipendente (agente `vinea-security-auditor`, sola lettura): nessun rilievo critico o alto; quattro rilievi bassi corretti (scadenza delle porte, gruppi non valutati dichiarati, spiegazione di `non_condiviso`, eco di slug/formato). Resta come nota che una risposta del modello che riportasse il costo verrebbe salvata nello storico della stessa sessione (stesso utente), senza ricontrollare il consenso nei turni successivi, e che la porta economica consuma la quota `prezzi-valutazione` anche con l'AI chiusa per budget.
+- Suite `frontend-next`: 4.812 test; soglia CI alzata a 4.800.
 
 ### Non fatto, e perché
 - Il frontend **non** invia ancora `economia`: nessun comando nella chat. Collegarlo è una decisione di prodotto separata.

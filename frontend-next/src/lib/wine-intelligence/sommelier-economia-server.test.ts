@@ -60,7 +60,10 @@ describe("WI-EXECUTION-18 F — accettaRiferimento: stessa decisione del fronten
   }
 });
 
+const sogg = (costoCents: number | null = null) => ({ slug: "slug-x", formato: "0,75 L", costoCents });
 const voce = (n: number) => ({
+  slug: "slug-x",
+  formato: "0,75 L",
   soggetto: { vinoId: "w", annata: 2018, formatoMl: 750, valuta: "eur" },
   osservazioni: [
     ...[0, 1, 2, 3, 4].map((i) => ({ ...base, id: `v${n}${i}`, centesimi: 20000 + i * 1000, fonte: `Fonte-SEGRETA-${n}` })),
@@ -87,7 +90,7 @@ describe("WI-EXECUTION-18 F — blocchi economici del server", () => {
 
   it("Cantina: le regole viaggiano una volta, al massimo 4 gruppi, tetto di caratteri rispettato", () => {
     const voci = [1, 2, 3, 4, 5, 6].map(voce);
-    const b = bloccoEconomicoCantina(abil({ voci }), voci.map(() => 5000), true, ADESSO)!;
+    const b = bloccoEconomicoCantina(abil({ voci }), voci.map(() => sogg(5000)), true, ADESSO)!;
     expect(b.gruppi).toBeLessThanOrEqual(LIMITI_ECONOMIA.gruppiMax);
     expect(b.testo.length).toBeLessThanOrEqual(LIMITI_ECONOMIA.caratteriMaxCantina);
     expect(b.testo.split("Non promettere rendimenti").length - 1).toBe(1);
@@ -96,7 +99,7 @@ describe("WI-EXECUTION-18 F — blocchi economici del server", () => {
 
   it("Cantina: sopra il tetto si tolgono gruppi dalla coda e lo si dichiara", () => {
     const voci = [1, 2, 3, 4].map(voce);
-    const pieno = bloccoEconomicoCantina(abil({ voci }), voci.map(() => 5000), true, ADESSO)!;
+    const pieno = bloccoEconomicoCantina(abil({ voci }), voci.map(() => sogg(5000)), true, ADESSO)!;
     expect(pieno.gruppi).toBeGreaterThan(0);
     const dimensione = pieno.testo.length;
     expect(dimensione).toBeLessThanOrEqual(LIMITI_ECONOMIA.caratteriMaxCantina);
@@ -104,27 +107,43 @@ describe("WI-EXECUTION-18 F — blocchi economici del server", () => {
 
   it("Cantina: il costo entra solo con il booleano true e un importo valido; altrimenti non condiviso", () => {
     const voci = [voce(1)];
-    const con = bloccoEconomicoCantina(abil({ voci }), [7777], true, ADESSO)!.testo;
+    const con = bloccoEconomicoCantina(abil({ voci }), [sogg(7777)], true, ADESSO)!.testo;
     expect(con).toContain('"costoPersonale":{"stato":"consentito","valuta":"eur","centesimi":7777}');
     for (const consenso of ["true", 1, undefined, false] as unknown[]) {
-      const t = bloccoEconomicoCantina(abil({ voci }), [7777], consenso as boolean, ADESSO)!.testo;
+      const t = bloccoEconomicoCantina(abil({ voci }), [sogg(7777)], consenso as boolean, ADESSO)!.testo;
       expect(t).not.toContain("7777");
     }
     for (const costo of [null, -1, 1.5, Number.NaN]) {
-      expect(bloccoEconomicoCantina(abil({ voci }), [costo as number], true, ADESSO)!.testo).not.toContain('"consentito"');
+      expect(bloccoEconomicoCantina(abil({ voci }), [sogg(costo as number)], true, ADESSO)!.testo).not.toContain('"consentito"');
     }
   });
 
   it("Cantina: voci non corrispondenti ai gruppi, porta spenta o assente → nessun blocco", () => {
-    expect(bloccoEconomicoCantina(abil({ voci: [voce(1)] }), [null, null], false, ADESSO)).toBeNull();
-    expect(bloccoEconomicoCantina({ abilitata: false }, [null], false, ADESSO)).toBeNull();
-    expect(bloccoEconomicoCantina(abil({}), [null], false, ADESSO)).toBeNull();
+    expect(bloccoEconomicoCantina(abil({ voci: [voce(1)] }), [sogg(), sogg()], false, ADESSO)).toBeNull();
+    expect(bloccoEconomicoCantina({ abilitata: false }, [sogg()], false, ADESSO)).toBeNull();
+    expect(bloccoEconomicoCantina(abil({}), [sogg()], false, ADESSO)).toBeNull();
     expect(bloccoEconomicoCantina(abil({ voci: [] }), [], false, ADESSO)).toBeNull();
   });
 
+  it("la porta deve rispondere proprio per i gruppi chiesti: slug o formato diversi, o in altro ordine → nessun blocco", () => {
+    const a = { ...voce(1), slug: "uno" };
+    const b = { ...voce(2), slug: "due" };
+    const soggetti = [{ slug: "uno", formato: "0,75 L", costoCents: null }, { slug: "due", formato: "0,75 L", costoCents: null }];
+    expect(bloccoEconomicoCantina(abil({ voci: [a, b] }), soggetti, false, ADESSO)).not.toBeNull();
+    expect(bloccoEconomicoCantina(abil({ voci: [b, a] }), soggetti, false, ADESSO)).toBeNull();
+    expect(bloccoEconomicoCantina(abil({ voci: [a, { ...b, formato: "1,5 L" }] }), soggetti, false, ADESSO)).toBeNull();
+  });
+
+  it("dichiara quanti gruppi del contesto sono stati valutati: gli altri non sono «senza dati»", () => {
+    const voci = [1, 2].map(voce);
+    const t = JSON.parse(bloccoEconomicoCantina(abil({ voci }), voci.map(() => sogg()), false, ADESSO, 9)!.testo) as { gruppiNelContesto: number; gruppiValutati: number };
+    expect(t.gruppiNelContesto).toBe(9);
+    expect(t.gruppiValutati).toBe(2);
+  });
+
   it("una voce senza alcun dato è dichiarata «nessun_dato», non riempita", () => {
-    const vuota = { soggetto: { vinoId: "w", annata: 2018, formatoMl: 750, valuta: "eur" }, osservazioni: [] };
-    const t = bloccoEconomicoCantina(abil({ voci: [vuota] }), [null], false, ADESSO)!.testo;
+    const vuota = { slug: "slug-x", formato: "0,75 L", soggetto: { vinoId: "w", annata: 2018, formatoMl: 750, valuta: "eur" }, osservazioni: [] };
+    const t = bloccoEconomicoCantina(abil({ voci: [vuota] }), [sogg()], false, ADESSO)!.testo;
     expect(t).toContain('"stato":"nessun_dato"');
     expect(t).not.toContain("medianaCents");
   });

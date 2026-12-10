@@ -86,9 +86,11 @@ let rpcUtente: { name: string; args: Record<string, unknown> }[];
 let portaVino: unknown;
 let portaCantina: unknown | ((voci: { slug: string; formato: string }[]) => unknown);
 let portaEconomicaKo: boolean;
+let portaEconomicaMuta = false;
 const fakeUtente = {
   rpc: async (name: string, args: Record<string, unknown>) => {
     rpcUtente.push({ name, args });
+    if (portaEconomicaMuta) return new Promise<never>(() => {});
     if (portaEconomicaKo) return { data: null, error: { code: "42501", message: "SEGRETO-DI-DB" } };
     if (name === "prezzi_vino_riferimenti") return { data: portaVino, error: null };
     if (name === "prezzi_cantina_riferimenti") {
@@ -379,6 +381,7 @@ beforeEach(() => {
   portaVino = { abilitata: false };
   portaCantina = { abilitata: false };
   portaEconomicaKo = false;
+  portaEconomicaMuta = false;
   vinoCollegato = null;
   vinoCollegatoKo = false;
   viniCollegati = {};
@@ -1572,6 +1575,17 @@ describe("WI-EXECUTION-18 F — Sommelier economia-v1: scheda del vino", () => {
     expect(chiamateProvider[0].prompt).not.toContain("economia-v1");
   });
 
+  it("una porta economica che non risponde non trattiene il Sommelier: dopo la scadenza risponde senza economia", async () => {
+    portaEconomicaMuta = true;
+    const t0 = Date.now();
+    const r = await chiama({ contesto: VINO_ECO });
+    expect(r.status).toBe(200);
+    await r.text();
+    expect(Date.now() - t0).toBeLessThan(9000);
+    expect(chiamateProvider).toHaveLength(1);
+    expect(chiamateProvider[0].prompt).not.toContain("economia-v1");
+  }, 12000);
+
   it("configurazione incompleta (nessuna chiave pubblica): niente economia, nessun errore all'utente", async () => {
     const prima = ENV.SUPABASE_ANON_KEY;
     delete ENV.SUPABASE_ANON_KEY;
@@ -1621,9 +1635,11 @@ describe("WI-EXECUTION-18 F — Sommelier economia-v1: scheda del vino", () => {
 
 describe("WI-EXECUTION-18 F — Sommelier economia-v1: Cantina", () => {
   const voceDi = (osservazioni: unknown[]) => voceEco(osservazioni);
+  const conEco = (voci: { slug: string; formato: string }[], f: (i: number) => unknown[]) =>
+    portaAbilitata({ voci: voci.map((v, i) => ({ slug: v.slug, formato: v.formato.slice(0, 40), ...voceDi(f(i)) })) });
 
   it("senza consenso al costo: la colonna non si legge e il costo non esiste nel prompt; una sola richiesta per i gruppi inclusi", async () => {
-    portaCantina = (voci: { slug: string; formato: string }[]) => portaAbilitata({ voci: voci.map((_, i) => voceDi(i === 0 ? venduti5() : [])) });
+    portaCantina = (voci: { slug: string; formato: string }[]) => conEco(voci, (i) => (i === 0 ? venduti5() : []));
     const r = await chiama({ contesto: { tipo: "cantina", consenso: true, economia: true } });
     expect(r.status).toBe(200);
     await r.text();
@@ -1651,7 +1667,7 @@ describe("WI-EXECUTION-18 F — Sommelier economia-v1: Cantina", () => {
       bottigliaRiga(USER_A, "a-vermentino", { acquisition_cost_cents: 1500 }, { produttore: "Cantina Mare", nome: "Vermentino A" }),
       bottigliaRiga(USER_B, "b-segreto", { acquisition_cost_cents: 424242 }, { produttore: "Produttore-SOLO-DI-B" }),
     ];
-    portaCantina = (voci: { slug: string; formato: string }[]) => portaAbilitata({ voci: voci.map(() => voceDi(venduti5())) });
+    portaCantina = (voci: { slug: string; formato: string }[]) => conEco(voci, () => venduti5());
     await (await chiama({ contesto: { tipo: "cantina", consenso: true, economia: true, consenso_costo: true } })).text();
     expect(lettureCantina()[0].select).toContain("acquisition_cost_cents");
     const { prompt } = chiamateProvider[0];
@@ -1667,7 +1683,7 @@ describe("WI-EXECUTION-18 F — Sommelier economia-v1: Cantina", () => {
   it("al più 4 gruppi con riferimenti, e la risposta della porta che non torna per numero di voci non produce economia", async () => {
     dati.bottle_units = ["v1", "v2", "v3", "v4", "v5", "v6"].map((s, i) =>
       bottigliaRiga(USER_A, s, {}, { produttore: `Produttore ${i}`, nome: `Nome ${i}` }));
-    portaCantina = (voci: { slug: string; formato: string }[]) => portaAbilitata({ voci: voci.map(() => voceDi(venduti5())) });
+    portaCantina = (voci: { slug: string; formato: string }[]) => conEco(voci, () => venduti5());
     await (await chiama({ contesto: { tipo: "cantina", consenso: true, economia: true } })).text();
     expect((rpcUtente[0].args.p_voci as unknown[]).length).toBe(4);
     const eco = bloccoEconomico(chiamateProvider[0].prompt);
@@ -1676,7 +1692,7 @@ describe("WI-EXECUTION-18 F — Sommelier economia-v1: Cantina", () => {
 
     chiamateProvider = [];
     rpcUtente = [];
-    portaCantina = portaAbilitata({ voci: [voceDi(venduti5())] });
+    portaCantina = portaAbilitata({ voci: [{ slug: "a-barolo", formato: "0,75 L", ...voceDi(venduti5()) }] });
     await (await chiama({ contesto: { tipo: "cantina", consenso: true, economia: true } })).text();
     expect(chiamateProvider[0].prompt).not.toContain("economia-v1");
   });

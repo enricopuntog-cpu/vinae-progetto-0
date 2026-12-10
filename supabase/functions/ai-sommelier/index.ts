@@ -376,6 +376,17 @@ ${testoDati}`;
   return { ...(arricchita ?? { ok: true as const, blocco: serializzaContesto(contesto).testo }), economia };
 };
 
+/** Una porta economica che non risponde in pochi secondi vale «nessun blocco»: non trattiene la risposta del Sommelier. */
+const SCADENZA_ECONOMIA_MS = 4000;
+// deno-lint-ignore no-explicit-any
+const conScadenza = <T>(promessa: PromiseLike<T>): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout>;
+  const scaduta = new Promise<never>((_, rifiuta) => {
+    timer = setTimeout(() => rifiuta(new Error("ScadenzaEconomia")), SCADENZA_ECONOMIA_MS);
+  });
+  return Promise.race([Promise.resolve(promessa), scaduta]).finally(() => clearTimeout(timer));
+};
+
 /**
  * WI-EXECUTION-18 F — riferimenti economici di UN vino (porta `prezzi_vino_riferimenti`, con l'identità dell'utente: interruttori,
  * kill switch e limite di richieste sono quelli del database). Spenta, in errore o senza dati → nessun blocco: il Sommelier
@@ -385,7 +396,7 @@ ${testoDati}`;
 const economiaVino = async (cliente: any, slug: string, formato: string | null, adesso: Date): Promise<string | undefined> => {
   if (!cliente) return undefined;
   try {
-    const { data, error } = await cliente.rpc("prezzi_vino_riferimenti", { p_wine_slug: slug, p_formato: formato ?? "" });
+    const { data, error } = await conScadenza(cliente.rpc("prezzi_vino_riferimenti", { p_wine_slug: slug, p_formato: formato ?? "" }));
     if (error) {
       console.error("[ai-sommelier] riferimenti economici non disponibili", { code: error.code });
       return undefined;
@@ -408,14 +419,14 @@ const economiaCantina = async (
   if (!cliente || soggetti.length === 0) return undefined;
   const scelti = soggetti.slice(0, LIMITI_ECONOMIA.gruppiMax);
   try {
-    const { data, error } = await cliente.rpc("prezzi_cantina_riferimenti", {
+    const { data, error } = await conScadenza(cliente.rpc("prezzi_cantina_riferimenti", {
       p_voci: scelti.map((g) => ({ slug: g.slug, formato: g.formato })),
-    });
+    }));
     if (error) {
       console.error("[ai-sommelier] riferimenti economici non disponibili", { code: error.code });
       return undefined;
     }
-    return bloccoEconomicoCantina(data, scelti.map((g) => g.costoCents), conCosto, adesso)?.testo;
+    return bloccoEconomicoCantina(data, scelti, conCosto, adesso, soggetti.length)?.testo;
   } catch (errore) {
     console.error("[ai-sommelier] riferimenti economici non letti", { tipo: errore instanceof Error ? errore.name : "sconosciuto" });
     return undefined;
