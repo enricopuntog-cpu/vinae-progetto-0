@@ -14,24 +14,31 @@ returns boolean language sql immutable set search_path = '' as $$
   select coalesce(p_payload #>> '{vintage,basis}' = 'explicit_field', false)
      and (   (p_year is not null and case when jsonb_typeof(p_payload #> '{vintage,year}') = 'number' then (p_payload #>> '{vintage,year}')::numeric end = p_year)
           or (coalesce(p_nv, false) and p_payload #>> '{vintage,non_vintage}' = 'true'))
-     and (p_ml is null or case when jsonb_typeof(p_payload #> '{format,volume_ml}') = 'number' then (p_payload #>> '{format,volume_ml}')::numeric end = p_ml);
+     and (p_ml is null or (case when jsonb_typeof(p_payload #> '{format,volume_ml}') = 'number' then (p_payload #>> '{format,volume_ml}')::numeric end = p_ml
+                           -- il formato sostenuto è la bottiglia singola: un record che dichiara una confezione da più pezzi non sostiene il formato singolo
+                           and coalesce(case when jsonb_typeof(p_payload #> '{format,units_per_pack}') = 'number' then (p_payload #>> '{format,units_per_pack}')::numeric end, 1) = 1));
 $$;
 
 -- una proposta approvata sostiene la variante solo se almeno un record vivo di una fonte autorizzata (quello dell'evidenza o quello di un'altra
 -- fonte che ha proposto la stessa identità) dichiara ANCORA quell'annata (e quel formato)
 create or replace function catalog.contribution_declares_variant(p_contribution bigint, p_year integer, p_nv boolean, p_ml integer)
 returns boolean language sql stable security definer set search_path = '' as $$
-  select exists (select 1 from catalog.source_proposal_evidence e
+  select exists (select 1 from catalog.contributions k
+                   join catalog.source_proposal_evidence e on e.contribution_id = k.id
                    join catalog.sources s on s.id = e.source_id and s.authorization_status = 'authorized'
                    join catalog.source_records r on r.id = e.source_record_id and r.removed_from_source_at is null
-                  where e.contribution_id = p_contribution and catalog.record_declares_variant(r.payload, p_year, p_nv, p_ml))
+                  where k.id = p_contribution and catalog.record_declares_variant(r.payload, p_year, p_nv, p_ml)
+                    -- il record descrive ANCORA lo stesso vino (produttore e nome): se la fonte lo ha corretto o riusato per un altro, non sostiene più questa variante
+                    and public.vini_normalizza((r.payload #>> '{producer,name}') || ' ' || (r.payload #>> '{wine,name}')) = k.identity_key)
       or exists (select 1 from catalog.contribution_submissions u
+                   join catalog.contributions k on k.id = u.contribution_id
                    cross join lateral (select regexp_replace(u.source_ref, '#[0-9a-f]{16}$', '') as ref) x
                    join catalog.sources s on s.code = split_part(x.ref, ':', 2) and s.authorization_status = 'authorized'
                    join catalog.source_records r on r.source_id = s.id and r.external_id = substr(x.ref, length('src:' || s.code || ':') + 1)
                                                 and r.removed_from_source_at is null
                   where u.contribution_id = p_contribution and u.source_ref like 'src:%'
-                    and catalog.record_declares_variant(r.payload, p_year, p_nv, p_ml));
+                    and catalog.record_declares_variant(r.payload, p_year, p_nv, p_ml)
+                    and public.vini_normalizza((r.payload #>> '{producer,name}') || ' ' || (r.payload #>> '{wine,name}')) = k.identity_key);
 $$;
 
 create or replace function catalog.variant_documented(p_vintage uuid)
@@ -89,9 +96,11 @@ begin
     if v_m.k = 'grapes' and (v_c.identity ->> 'annata') ~ '^[0-9]{4}$' and v_vint is null then continue; end if;
     if v_m.k = 'grapes' and v_vint is not null then v_key := 'grapes_vintage'; end if;
     select exists (select 1 from catalog.attribute_claims c
-                    where c.attribute_key = v_key and c.value = v_val
+                    where c.attribute_key = v_key
+                      -- le composizioni si confrontano per contenuto (ordine, maiuscole e sinonimi non le rendono «nuove»)
+                      and (case when v_key in ('grapes', 'grapes_vintage') then catalog.grapes_equivalent(c.value, v_val) else c.value = v_val end)
                       and coalesce(c.wine_id, c.vintage_id) = case when v_key = 'grapes_vintage' then v_vint else p_wine_id end
-                      and ((c.status in ('proposed', 'accepted') and c.source_record_id = p_record_id)
+                      and ((c.status in ('proposed', 'accepted', 'superseded') and c.source_record_id = p_record_id)
                            or (c.status = 'rejected' and c.source_id = p_source_id))) into v_skip;
     if not v_skip then
       insert into catalog.attribute_claims (attribute_key, wine_id, vintage_id, value, source_id, source_record_id, evidence_note)
@@ -369,7 +378,13 @@ returns boolean language sql stable security definer set search_path = '' as $$
   select not exists (select k from catalog.grapes_signature(p_a) except select k from catalog.grapes_signature(p_b))
      and not exists (select k from catalog.grapes_signature(p_b) except select k from catalog.grapes_signature(p_a))
      and not exists (select 1 from catalog.grapes_signature(p_a) x join catalog.grapes_signature(p_b) y on x.k = y.k
-                      where x.pct is not null and y.pct is not null and abs(x.pct - y.pct) > 0.5);
+                      where x.pct is not null and y.pct is not null and abs(x.pct - y.pct) > 0.5)
+     -- percentuali IMPLICITE: una percentuale dichiarata da un solo lato non può superare ciò che resta all'altro dopo le percentuali che questo dichiara
+     -- ([X 60, Y] e [X, Y 60] sono incompatibili, [X 60, Y] e [X, Y 40] no)
+     and not exists (select 1 from catalog.grapes_signature(p_a) x
+                      where x.pct is not null and x.pct + coalesce((select sum(y.pct) from catalog.grapes_signature(p_b) y where y.k <> x.k and y.pct is not null), 0) > 100.5)
+     and not exists (select 1 from catalog.grapes_signature(p_b) x
+                      where x.pct is not null and x.pct + coalesce((select sum(y.pct) from catalog.grapes_signature(p_a) y where y.k <> x.k and y.pct is not null), 0) > 100.5);
 $$;
 
 -- la composizione ACCETTATA e VIVA dello stesso soggetto che questa rivendicazione contraddice (vino con vino, annata con la stessa annata)
@@ -410,6 +425,10 @@ begin
       raise exception 'catalog: rivendicazione inesistente o già revisionata' using errcode = 'P0002';
     end if;
     -- due decisioni concorrenti sullo stesso soggetto e attributo si serializzano
+    if v_key in ('vintage_documented', 'format_documented') then
+      -- la conferma indipendente di una variante nasce solo da `variant_curator_confirm`, con la fonte del curatore e il valore controllato
+      raise exception 'catalog: la conferma di una variante non si decide da questa porta' using errcode = '42501';
+    end if;
     perform pg_advisory_xact_lock(hashtextextended(v_key || ':' || v_subject::text, 19));
     if v_key in ('grapes', 'grapes_vintage') then
       perform catalog.grapes_validate(v_val);
@@ -462,7 +481,7 @@ begin
   if p_attribute_key in ('grapes', 'grapes_vintage') then
     perform catalog.grapes_validate(p_value);
   elsif v_type = 'text' then
-    if jsonb_typeof(p_value) <> 'string' or length(btrim(p_value #>> '{}')) not between 1 and 1000 or (p_value #>> '{}') ~ '[[:cntrl:]]' then
+    if jsonb_typeof(p_value) <> 'string' or length(btrim(p_value #>> '{}')) not between 1 and 1000 or (p_value #>> '{}') ~ '[\x01-\x08\x0b-\x1f\x7f]' then
       raise exception 'catalog: il valore di questo attributo è un testo da 1 a 1000 caratteri' using errcode = '23514';
     end if;
   elsif v_type = 'number' then
@@ -470,8 +489,8 @@ begin
       raise exception 'catalog: il valore di questo attributo è un numero' using errcode = '23514';
     end if;
   elsif v_type = 'list' then
-    if jsonb_typeof(p_value) <> 'array' or jsonb_array_length(p_value) not between 1 and 50 then
-      raise exception 'catalog: il valore di questo attributo è una lista da 1 a 50 elementi' using errcode = '23514';
+    if jsonb_typeof(p_value) <> 'array' or jsonb_array_length(p_value) not between 1 and 50 or pg_column_size(p_value) > 8192 then
+      raise exception 'catalog: il valore di questo attributo è una lista da 1 a 50 elementi (al più 8 KB)' using errcode = '23514';
     end if;
     if p_attribute_key = 'declared_format_ml' and exists (select 1 from jsonb_array_elements(p_value) g(item)
          where jsonb_typeof(g.item) <> 'number' or (g.item #>> '{}') !~ '^[0-9]{2,6}$' or (g.item #>> '{}')::integer not between 50 and 100000) then

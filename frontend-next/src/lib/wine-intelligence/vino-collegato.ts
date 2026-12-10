@@ -5,12 +5,15 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { codiceErrore } from "@/lib/errore-per-log";
 import { UUID_SCHEDA } from "./codice-scheda";
 import { leggiDatiDocumentati, type DatoDocumentato } from "./dati-documentati";
+import { leggiComposizioniVitigni, type ComposizioneVitigni } from "./composizione-vitigni";
 
 export type DatiVinoCollegato = {
   /** UUID del vino canonico: apre la scheda del catalogo. */
   codice: string;
   annata: number | null;
   dati: DatoDocumentato[];
+  /** Composizione dei vitigni documentata (WI-EXECUTION-19): vale per questo vino e per l'annata del collegamento, mai per altre. */
+  composizioni: ComposizioneVitigni[];
 };
 
 /**
@@ -39,10 +42,12 @@ export async function leggiVinoCollegato(client: SupabaseClient | null, wineSlug
     if (error || !data || typeof data !== "object") return null;
     const r = data as Record<string, unknown>;
     if (typeof r.codice !== "string" || !UUID_SCHEDA.test(r.codice)) return null;
+    const composizioni = leggiComposizioniVitigni(r.vitigni);
     return {
       codice: r.codice,
       annata: Number.isInteger(r.annata) ? (r.annata as number) : null,
-      dati: leggiDatiDocumentati(r.dati_documentati),
+      dati: leggiDatiDocumentati(r.dati_documentati).filter((d) => composizioni.length === 0 || d.attributo !== "grapes"),
+      composizioni,
     };
   } catch (errore) {
     console.error("[vino-collegato] lettura non riuscita:", codiceErrore(errore));

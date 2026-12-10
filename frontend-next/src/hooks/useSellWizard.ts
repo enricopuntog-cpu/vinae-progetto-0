@@ -36,6 +36,7 @@ import {
 } from "@/lib/geografia/selezione";
 import { creaMotoreRicerca } from "@/lib/vendi/ricerca-vini/rpc";
 import { cercaPerCaratteristiche, type CercaPerCaratteristiche } from "@/lib/vendi/ricerca-vini/caratteristiche";
+import { leggiDizionarioVitigni, type IndiceVitigni } from "@/lib/vendi/ricerca-vini/vitigni";
 import { campiWizardDaConferma } from "@/lib/vendi/foto-etichetta/applica";
 import type { CampiConfermati } from "@/hooks/useFotoEtichetta";
 import type { CandidatoVino } from "@/lib/vendi/foto-etichetta/candidati";
@@ -567,6 +568,11 @@ export function useSellWizard({
   // con `applicaRicercaManuale` (stessa scelta PERSONALE della ricerca per nome).
   const cercaCaratteristiche = useMemo<CercaPerCaratteristiche | null>(
     () => (supabase && autenticato ? (interpretazione, segnale) => cercaPerCaratteristiche(supabase, interpretazione, segnale) : null),
+    [supabase, autenticato],
+  );
+  // WI-EXECUTION-19 / B — il dizionario dei vitigni è quello del catalogo (porta `vitigni_dizionario`), mai una copia nel frontend
+  const dizionarioVitigni = useMemo<(() => Promise<IndiceVitigni | null>) | null>(
+    () => (supabase && autenticato ? () => leggiDizionarioVitigni(supabase) : null),
     [supabase, autenticato],
   );
 
@@ -1239,6 +1245,7 @@ export function useSellWizard({
     applicaEtichetta,
     applicaRicercaManuale,
     cercaCaratteristiche,
+    dizionarioVitigni,
     portaCodici,
     applicaCodiceBarre,
     schedaScelta: schedaValida,

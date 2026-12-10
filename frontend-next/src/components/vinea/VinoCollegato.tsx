@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { Button } from "@/components/ui/button";
+import { ComposizioneVitigniElenco } from "@/components/vinea/ComposizioneVitigni";
 import { DatiDocumentatiElenco } from "@/components/vinea/DatiDocumentati";
 import { leggiVinoCollegato, type DatiVinoCollegato } from "@/lib/wine-intelligence/vino-collegato";
 
@@ -45,6 +46,7 @@ export function VinoCollegato({
   if (mostrata?.dati) {
     return (
       <div className="space-y-2" data-testid="vino-collegato">
+        <ComposizioneVitigniElenco composizioni={mostrata.dati.composizioni} titolo="Composizione dei vitigni documentata dal catalogo" />
         <DatiDocumentatiElenco dati={mostrata.dati.dati} titolo="Dati documentati dal catalogo" />
         <p className="text-xs text-muted-foreground">
           <Link href={`/vino-catalogo/${mostrata.dati.codice}`} className="underline">

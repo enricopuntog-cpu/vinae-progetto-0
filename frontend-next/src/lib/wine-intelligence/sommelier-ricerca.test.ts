@@ -1,6 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import {
   LIMITI_RICERCA,
+  LIMITI_SCHEDA,
+  PROMPT_ISTRUZIONI_RICERCA,
   candidatiDaRigheCanoniche,
   costruisciSchedaDocumentata,
   serializzaSchedaDocumentata,
@@ -186,5 +188,40 @@ describe("WI-016 — scheda documentata del solo vino identificato", () => {
     expect(costruisciSchedaDocumentata(null)).toBeNull();
     expect(costruisciSchedaDocumentata({ annate: [], dati_documentati: [] })).toBeNull();
     expect(serializzaSchedaDocumentata(null)).toBe("");
+  });
+});
+
+describe("WI-EXECUTION-19 B — composizione dei vitigni documentata nel contesto del Sommelier", () => {
+  const comp = (extra: Record<string, unknown> = {}) => ({
+    livello: "annata", anno: 2016, fonte: "Consorzio", licenza: "CC BY", attribuzione: "x",
+    vitigni: [{ dichiarato: "Spanna", vitigno: "Nebbiolo", percentuale: 85 }, { dichiarato: "Vespolina", vitigno: null, percentuale: null }],
+    ...extra,
+  });
+
+  it("entra con livello, annata, fonte e percentuale solo se documentata; niente licenza né dichiarato", () => {
+    const s = costruisciSchedaDocumentata({ vitigni: [comp(), comp({ livello: "vino", anno: null })] });
+    expect(s?.vitigni).toEqual([
+      { livello: "annata", annata: 2016, composizione: "Nebbiolo 85%, Vespolina", fonte: "Consorzio" },
+      { livello: "vino", composizione: "Nebbiolo 85%, Vespolina", fonte: "Consorzio" },
+    ]);
+    expect(serializzaSchedaDocumentata(s)).not.toContain("Spanna");
+    expect(serializzaSchedaDocumentata(s)).not.toContain("CC BY");
+  });
+
+  it("senza fonte, con livello ignoto o annata mancante non entra; senza nulla la scheda è assente", () => {
+    expect(costruisciSchedaDocumentata({ vitigni: [comp({ fonte: "" }), comp({ livello: "x" }), comp({ anno: null }), comp({ vitigni: [] })] })).toBeNull();
+    expect(costruisciSchedaDocumentata({ vitigni: "Nebbiolo" })).toBeNull();
+  });
+
+  it("rispetta il tetto di caratteri togliendo le composizioni dal fondo, mai quelle documentate prima", () => {
+    const molte = Array.from({ length: 6 }, (_, i) => comp({ anno: 2010 + i, vitigni: Array.from({ length: 8 }, (_, j) => ({ dichiarato: "Uva".repeat(15) + j, vitigno: null, percentuale: 12 })) }));
+    const testo = serializzaSchedaDocumentata(costruisciSchedaDocumentata({ vitigni: molte }));
+    expect(testo.length).toBeLessThanOrEqual(LIMITI_SCHEDA.caratteriMax);
+    expect(JSON.parse(testo).vitigni[0].annata).toBe(2010);
+  });
+
+  it("le istruzioni dicono di citare la fonte e di non estendere la composizione ad altre annate", () => {
+    expect(PROMPT_ISTRUZIONI_RICERCA).toContain("composizione dei vitigni");
+    expect(PROMPT_ISTRUZIONI_RICERCA).toContain("senza completarla né estenderla ad altre annate");
   });
 });

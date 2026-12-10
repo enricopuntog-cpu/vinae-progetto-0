@@ -8,6 +8,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { codiceErrore } from "@/lib/errore-per-log";
 import { eCodiceScheda, LWIN7, UUID_SCHEDA } from "./codice-scheda";
 import { leggiDatiDocumentati, type DatoDocumentato } from "./dati-documentati";
+import { leggiComposizioniVitigni, type ComposizioneVitigni } from "./composizione-vitigni";
 
 /** Un annuncio attivo di un vino collegato a questa scheda da un collegamento rivisto: prezzo RICHIESTO. */
 export type AnnuncioCollegato = { slug: string; prezzoCents: number; annata: number | null; formato: string | null };
@@ -32,6 +33,8 @@ export type SchedaCanonica = {
   /** Annate note del vino; `null` = non millesimato. */
   annate: (number | null)[];
   datiDocumentati: DatoDocumentato[];
+  /** Composizione dei vitigni documentata da una fonte, per vino e per annata (WI-EXECUTION-19). */
+  composizioni: ComposizioneVitigni[];
   annunci: AnnuncioCollegato[];
 };
 
@@ -84,6 +87,9 @@ export async function leggiSchedaCanonica(client: SupabaseClient | null, codice:
     if (!r || (lwin7 && !LWIN7.test(lwin7)) || !codiceScheda || !produttore || !nome) {
       return { stato: "assente" };
     }
+    const composizioni = leggiComposizioniVitigni(risposta.vitigni);
+    // la composizione strutturata dice già i vitigni, con fonte e livello: l'elenco generico non li ripete
+    const datiDocumentati = leggiDatiDocumentati(risposta.dati_documentati).filter((d) => composizioni.length === 0 || d.attributo !== "grapes");
     return {
       stato: "trovata",
       scheda: {
@@ -102,7 +108,8 @@ export async function leggiSchedaCanonica(client: SupabaseClient | null, codice:
         licenza: testo(r.fonte_licenza),
         attribuzione: testo(r.attribuzione),
         annate: leggiAnnate(risposta.annate),
-        datiDocumentati: leggiDatiDocumentati(risposta.dati_documentati),
+        datiDocumentati,
+        composizioni,
         annunci: leggiAnnunci(risposta.annunci),
       },
     };

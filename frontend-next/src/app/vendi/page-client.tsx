@@ -183,6 +183,7 @@ function WizardVendi() {
     applicaEtichetta,
     applicaRicercaManuale,
     cercaCaratteristiche,
+    dizionarioVitigni,
     portaCodici,
     applicaCodiceBarre,
     schedaScelta,
@@ -590,7 +591,7 @@ function WizardVendi() {
             />
 
             {cercaCaratteristiche ? (
-              <RicercaCaratteristiche cerca={cercaCaratteristiche} applica={applicaRicercaManuale} />
+              <RicercaCaratteristiche cerca={cercaCaratteristiche} applica={applicaRicercaManuale} dizionario={dizionarioVitigni ?? undefined} />
             ) : null}
 
             {schedaScelta ? <SchedaSceltaNota scheda={schedaScelta} proposta={proposteAttive} /> : null}

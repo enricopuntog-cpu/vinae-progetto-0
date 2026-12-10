@@ -78,7 +78,7 @@ export type SchedaAdmin = {
   fonte: { nome: string; autorizzazione: string } | null;
   produttore: { id: string; nome: string };
   annate: { id: string; anno: number | null; non_millesimato: boolean; formati: { id: string; ml: number; pezzi: number }[] }[];
-  attributi: { id: number; attributo: string; valore: unknown; stato: string; evidenza: string | null; fonte: string }[];
+  attributi: { id: number; attributo: string; valore: unknown; stato: string; evidenza: string | null; fonte: string; conflitto_con?: number | null }[];
   alias: { alias: string; tipo: string }[];
   collegamenti: { id: number; vino_app: string; stato: string }[];
   storico: { id: number; azione: string; esecutore: string; quando: string }[];

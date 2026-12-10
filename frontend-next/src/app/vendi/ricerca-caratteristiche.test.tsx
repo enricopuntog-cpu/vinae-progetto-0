@@ -166,3 +166,59 @@ describe("annata, formato, denominazione mostrati e inviati (WI-EXECUTION-17 E)"
     expect(screen.getByTestId("ricerca-caratteristiche-preferenze").textContent).toContain("jéroboam");
   });
 });
+
+describe("RicercaCaratteristiche: vitigno del dizionario (WI-EXECUTION-19 B)", () => {
+  const { indiceDaDizionario } = require("@/lib/vendi/ricerca-vini/vitigni") as typeof import("@/lib/vendi/ricerca-vini/vitigni");
+  const indice = indiceDaDizionario([
+    { nome: "Nebbiolo", chiavi: ["nebbiolo", "spanna"] },
+    { nome: "Syrah", chiavi: ["shiraz", "syrah"] },
+  ]);
+
+  function montaConDizionario(dizionario: () => Promise<typeof indice>) {
+    const richieste: Interpretazione[] = [];
+    const cerca: CercaPerCaratteristiche = async (i) => {
+      richieste.push(i);
+      return { ok: true, data: [{ candidato: VINO, motivi: ["Luogo", "Vitigno (nella composizione documentata)"] }] };
+    };
+    render(<RicercaCaratteristiche cerca={cerca} applica={(() => undefined) as never} dizionario={dizionario} />);
+    return richieste;
+  }
+
+  it("«Nebbiolo piemontese»: il vitigno è un vincolo mostrato, inviato, e dichiarato come documentato da una fonte", async () => {
+    const richieste = montaConDizionario(async () => indice);
+    scrivi("Nebbiolo piemontese");
+    premiCerca();
+    await waitFor(() => expect(screen.getByTestId("ricerca-caratteristiche-interpretazione")).toBeTruthy());
+    expect(richieste[0].vincoli).toMatchObject({ vitigno: "Nebbiolo", luoghi: ["Piemonte"], parole: [] });
+    const sintesi = screen.getByTestId("ricerca-caratteristiche-interpretazione").textContent ?? "";
+    expect(sintesi).toContain("vitigno Nebbiolo (come documentato da una fonte, non dal nome)");
+    expect(sintesi).toContain("luogo Piemonte");
+    expect(screen.getByTestId(`ricerca-caratteristiche-risultato-${UUID}`).textContent).toContain("Vitigno");
+  });
+
+  it("«Shiraz»: mostra l'equivalenza con il vitigno del dizionario", async () => {
+    montaConDizionario(async () => indice);
+    scrivi("Shiraz australiano");
+    premiCerca();
+    await waitFor(() => expect(screen.getByTestId("ricerca-caratteristiche-equivalenze")).toBeTruthy());
+    expect(screen.getByTestId("ricerca-caratteristiche-equivalenze").textContent).toContain("Syrah");
+  });
+
+  it("dizionario non disponibile: nessun vincolo di vitigno, la richiesta prosegue e lo dichiara", async () => {
+    const richieste = montaConDizionario(async () => null);
+    scrivi("Nebbiolo piemontese");
+    premiCerca();
+    await waitFor(() => expect(screen.getByTestId("ricerca-caratteristiche-non-interpretabili")).toBeTruthy());
+    expect(richieste[0].vincoli.vitigno).toBeNull();
+    expect(screen.getByTestId("ricerca-caratteristiche-non-interpretabili").textContent).toContain("dizionario dei vitigni non disponibile");
+  });
+
+  it("un dizionario che lancia non blocca la ricerca", async () => {
+    const richieste = montaConDizionario(async () => {
+      throw new Error("rete");
+    });
+    scrivi("rosso toscano");
+    premiCerca();
+    await waitFor(() => expect(richieste).toHaveLength(1));
+  });
+});

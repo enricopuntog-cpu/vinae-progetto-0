@@ -28,7 +28,7 @@ describe("WI-EXECUTION-14 / C — interprete deterministico della descrizione", 
   it("annata, formato e denominazione sono vincoli ESPLICITI (WI-EXECUTION-17 E): vengono mostrati e inviati, mai scartati", () => {
     const i = interpretaDomanda("Barolo 2015 magnum");
     expect(i.vincoli).toEqual({
-      colore: null, stile: null, luoghi: [], parole: [], annata: 2015, nonMillesimato: false, formatoMl: 1500, denominazione: "Barolo",
+      colore: null, stile: null, luoghi: [], parole: [], annata: 2015, nonMillesimato: false, formatoMl: 1500, denominazione: "Barolo", vitigno: null,
     });
     expect(i.preferenze).toEqual([]);
     expect(i.eseguibile).toBe(true);
@@ -50,7 +50,7 @@ describe("WI-EXECUTION-14 / C — interprete deterministico della descrizione", 
     expect(i.nonInterpretabili.length).toBe(2);
   });
 
-  it("il vitigno non è un attributo del catalogo: si cerca solo come parola del nome e lo si dichiara", () => {
+  it("senza dizionario il vitigno non è un vincolo: si cerca solo come parola del nome e lo si dichiara", () => {
     const i = interpretaDomanda("Sangiovese toscano");
     expect(i.vincoli.parole).toEqual(["sangiovese"]);
     expect(i.vincoli.luoghi).toEqual(["Toscana"]);
@@ -123,7 +123,7 @@ describe("parole spurie e misure (revisione WI-EXECUTION-14)", () => {
 });
 
 describe("annata, non millesimato, formato, denominazione (WI-EXECUTION-17 E)", () => {
-  const senza = { colore: null, stile: null, luoghi: [], parole: [], annata: null, nonMillesimato: false, formatoMl: null, denominazione: null };
+  const senza = { colore: null, stile: null, luoghi: [], parole: [], annata: null, nonMillesimato: false, formatoMl: null, denominazione: null, vitigno: null };
 
   it("un'annata esatta diventa un vincolo; più annate diverse non ne applicano nessuna e lo dicono", () => {
     expect(interpretaDomanda("rosso 2015").vincoli).toMatchObject({ colore: "red", annata: 2015 });
@@ -176,11 +176,12 @@ describe("annata, non millesimato, formato, denominazione (WI-EXECUTION-17 E)", 
     expect(interpretaDomanda("Barolo").equivalenze).toEqual([]);
   });
 
-  it("senza questi elementi i vincoli nuovi restano vuoti; il vitigno resta non documentato (nessun campo vitigni nel catalogo)", () => {
+  it("senza questi elementi i vincoli nuovi restano vuoti; senza dizionario il vitigno resta una parola del nome, dichiarata", () => {
     expect(interpretaDomanda("rosso toscano").vincoli).toEqual({ ...senza, colore: "red", luoghi: ["Toscana"] });
     const v = interpretaDomanda("Sangiovese 2018");
     expect(v.vincoli).toMatchObject({ annata: 2018, parole: ["sangiovese"] });
-    expect(v.nonInterpretabili.join(" ")).toContain("il catalogo non lo documenta");
+    expect(v.vincoli.vitigno).toBeNull();
+    expect(v.nonInterpretabili.join(" ")).toContain("dizionario dei vitigni non disponibile");
   });
 
   it("solo un'annata o solo una denominazione è già una ricerca eseguibile; la richiesta ostile non rompe nulla", () => {

@@ -115,9 +115,10 @@ create function pg_temp.decidi(p_ext text, p_dec text, p_vino text default null)
 create function pg_temp.cerca(p_annata integer default null) returns text language plpgsql as $f$
 begin
   delete from private.rate_limit_buckets where scope = 'ricerca-caratteristiche';
-  return regexp_replace(pg_temp.admin(format(
+  -- un errore della ricerca NON deve far passare un test negativo: la risposta inizia con «#ERR»
+  return coalesce(nullif(regexp_replace(regexp_replace(pg_temp.admin(format(
     'select coalesce(string_agg(r.nome, '','' order by r.nome), '''') from public.vini_canonici_per_caratteristiche(p_annata => %s) r',
-    coalesce(p_annata::text, 'null'))), '^OK:', '');
+    coalesce(p_annata::text, 'null'))), '^OK:', ''), '^([0-9A-Z]{5}:.*)$', '#ERR \1'), ''), '(nessuno)');
 end $f$;
 
 -- ===================================================================================================
@@ -410,8 +411,8 @@ select pg_temp.rec(22, 'A.4 — nessun accesso diretto alla tabella delle rivend
                where has_table_privilege(r, 'catalog.attribute_claims', p) or (p in ('INSERT', 'UPDATE') and has_any_column_privilege(r, 'catalog.attribute_claims', p))),
   'ok');
 select pg_temp.rec(23, 'A.4 — le conferme interne delle varianti (vintage_documented, format_documented) non si propongono dalla porta generica (42501)',
-  pg_temp.pc('vintage_documented', 'vintage', pg_temp.vid('Vino A Gamma', 2016), '{"year":2016}') like '42501:%'
-  and pg_temp.pc('format_documented', 'format', (select f.id from catalog.wine_formats f where f.vintage_id = pg_temp.vid('Vino A Gamma', 2016) limit 1), '{"volume_ml":750}') like '42501:%',
+  pg_temp.pc('vintage_documented', 'vintage', pg_temp.vid('Vino A Gamma', 2016), '{"year":2016}') like '42501:%non si propone da questa porta%'
+  and pg_temp.pc('format_documented', 'format', (select f.id from catalog.wine_formats f where f.vintage_id = pg_temp.vid('Vino A Gamma', 2016) limit 1), '{"volume_ml":750}') like '42501:%non si propone da questa porta%',
   pg_temp.pc('vintage_documented', 'vintage', pg_temp.vid('Vino A Gamma', 2016), '{"year":2016}'));
 select pg_temp.rec(24, 'A.4 — forma e tipo: testo non testo, numero non numero, formati non interi, lista vuota, oggetto non oggetto → 23514; valori corretti passano',
   pg_temp.pc('declared_designation', 'wine', pg_temp.wid('Vino A Gamma'), '42') like '23514:%'
@@ -435,6 +436,110 @@ select pg_temp.rec(26, 'sicurezza — le funzioni nuove non hanno EXECUTE per i 
                where has_function_privilege(r, f, 'execute'))
   and catalog.promotion_logic_fingerprint('lwin-conservative-v1') = '64e038526a78f44070a54498fd0ff607',
   catalog.promotion_logic_fingerprint('lwin-conservative-v1'));
+
+-- ===================================================================================================
+-- Rilievi delle revisioni indipendenti (identità del record, confezioni, due fonti, percentuali implicite, conferma interna, ortografia)
+-- ===================================================================================================
+create function pg_temp.plu(p_ext text, p_prod text, p_wine text, p_year integer, p_units integer) returns jsonb language sql as $f$
+  select jsonb_set(pg_temp.pl(p_ext, p_prod, p_wine, p_year), '{format,units_per_pack}', to_jsonb(p_units)) $f$;
+create function pg_temp.pl_s(p_ext text, p_prod text, p_wine text, p_year integer) returns jsonb language sql as $f$
+  select jsonb_set(pg_temp.pl(p_ext, p_prod, p_wine, p_year), '{source_code}', '"SINT-S"') $f$;
+-- seconda fonte sintetica, autorizzata
+insert into catalog.sources (code, name, authorization_status, trust_tier, verified_at, license)
+values ('SINT-S', 'Fonte sintetica S', 'authorized', 3, current_date, 'Uso di prova (fixture sintetica)');
+create temp table cur_s (ext text primary key, payload jsonb not null) on commit drop;
+create function pg_temp.revise_s(p_changes jsonb) returns void language plpgsql as $f$
+declare v_run uuid; v_recs jsonb; v_n integer; v_k text;
+begin
+  for v_k in select jsonb_object_keys(p_changes) loop
+    if jsonb_typeof(p_changes -> v_k) = 'null' then delete from cur_s where ext = v_k;
+    else insert into cur_s values (v_k, p_changes -> v_k) on conflict (ext) do update set payload = excluded.payload; end if;
+  end loop;
+  select jsonb_agg(pg_temp.srow(ext, payload) order by ext), count(*) into v_recs, v_n from cur_s;
+  v_run := (catalog.begin_import_run('SINT-S', md5(random()::text || clock_timestamp()::text) || md5(random()::text), 'sint-s-' || clock_timestamp()::text || '.snapshot', v_n, 'wi019a') ->> 'run_id')::uuid;
+  perform catalog.stage_source_records(v_run, v_recs);
+  perform catalog.finish_import_run(v_run, v_n, jsonb_build_object('test', true, 'allow_mass_removal', true, 'data_rows', v_n));
+end;
+$f$;
+
+do $$
+declare r text := '';
+begin
+  perform catalog.source_rule_register('SINT-S', 'v1', 'regola sintetica di prova S', 'wi019a');
+  perform catalog.source_rule_approve('SINT-S', 'v1', 'wi019a');
+  -- I1: identità che la fonte poi corregge (stessa annata, altro vino); U1: confezione da 6 pezzi; I2: dichiarata da DUE fonti
+  perform pg_temp.revise(jsonb_build_object(
+    'I1', pg_temp.pl('I1', 'Cantina I Uno', 'Vino I Uno', 2014),
+    'U1', pg_temp.plu('U1', 'Cantina U Uno', 'Vino U Uno', 2014, 6),
+    'I2', pg_temp.pl('I2', 'Cantina I Due', 'Vino I Due', 2013)));
+  perform pg_temp.gen();
+  r := r || pg_temp.decidi('I1', 'crea') || pg_temp.decidi('U1', 'crea') || pg_temp.decidi('I2', 'crea');
+  perform catalog.set_native_publication(w.id, true, null, 'wi019a') from catalog.wines w where w.name in ('Vino I Uno', 'Vino U Uno', 'Vino I Due');
+  perform pg_temp.salva('dec2', r);
+end $$;
+do $$
+declare prima text; dopo text;
+begin
+  prima := pg_temp.vd('Vino I Uno', 2014);
+  perform pg_temp.revise(jsonb_build_object('I1', pg_temp.pl('I1', 'Cantina I Altra', 'Vino I Altro', 2014)));
+  dopo := pg_temp.vd('Vino I Uno', 2014) || '/' || pg_temp.fd('Vino I Uno', 2014, 750);
+  perform pg_temp.rec(27, 'rilievo — il record dichiara annata e formato ma un ALTRO vino (la fonte lo ha corretto): la variante nata dal vecchio nome non è più sostenuta, neanche se l''annata resta uguale',
+    prima = 'true' and dopo = 'false/false', prima || ' -> ' || dopo);
+end $$;
+select pg_temp.rec(28, 'rilievo — una confezione da 6 pezzi non sostiene il formato singolo 750 (l''annata resta sostenuta)',
+  pg_temp.vd('Vino U Uno', 2014) = 'true' and pg_temp.fd('Vino U Uno', 2014, 750) = 'false',
+  pg_temp.vd('Vino U Uno', 2014) || '/' || pg_temp.fd('Vino U Uno', 2014, 750));
+do $$
+declare ok1 boolean; ok2 boolean; ok3 boolean; ok4 boolean; ok5 boolean; n integer;
+begin
+  -- la seconda fonte dichiara la STESSA identità (Cantina I Due / Vino I Due 2013): stessa proposta condivisa
+  -- S0 resta sempre nello snapshot (uno snapshot vuoto non si importa)
+  perform pg_temp.revise_s(jsonb_build_object('S0', pg_temp.pl_s('S0', 'Cantina S Zero', 'Vino S Zero', 2000), 'S2', pg_temp.pl_s('S2', 'Cantina I Due', 'Vino I Due', 2013)));
+  perform catalog.source_proposals_generate('SINT-S', 200, 0, 'wi019a');
+  select count(*) into n from catalog.contribution_submissions u join catalog.source_proposal_evidence e on e.contribution_id = u.contribution_id
+   where e.external_id = 'I2' and u.source_ref like 'src:SINT-S:%';
+  ok1 := pg_temp.vd('Vino I Due', 2013) = 'true';
+  -- la prima fonte sposta il suo record all'annata 2012: il 2013 resta sostenuto SOLO se la seconda fonte lo dichiara ancora
+  perform pg_temp.revise(jsonb_build_object('I2', pg_temp.pl('I2', 'Cantina I Due', 'Vino I Due', 2012)));
+  ok2 := pg_temp.vd('Vino I Due', 2013) = case when n > 0 then 'true' else 'false' end;
+  -- anche la seconda fonte ritira il record: nessuno dichiara più il 2013
+  perform pg_temp.revise_s(jsonb_build_object('S2', null));
+  ok3 := pg_temp.vd('Vino I Due', 2013) = 'false';
+  perform pg_temp.rec(29, 'rilievo — variante dichiarata da DUE fonti: la correzione di una non la fa cadere finché l''altra la dichiara; cade quando nessuna la dichiara più',
+    n > 0 and ok1 and ok2 and ok3,
+    n::text || '/' || ok1::text || '/' || ok2::text || '/' || ok3::text);
+end $$;
+select pg_temp.rec(30, 'rilievo — percentuali implicite: [X 60, Y] e [X, Y 60] sono incompatibili; [X 60, Y] e [X, Y 40] e l''ordine/le maiuscole dei nomi restano equivalenti',
+  not catalog.grapes_equivalent('[{"name":"Barbera","percent":60},{"name":"Merlot"}]', '[{"name":"Barbera"},{"name":"Merlot","percent":60}]')
+  and catalog.grapes_equivalent('[{"name":"Barbera","percent":60},{"name":"Merlot"}]', '[{"name":"Barbera"},{"name":"Merlot","percent":40}]')
+  and catalog.grapes_equivalent('[{"name":"Merlot"},{"name":"BARBERA"}]', '[{"name":"barbera"},{"name":"merlot"}]')
+  and catalog.grapes_equivalent('[{"name":"Spanna"}]', '[{"name":"Nebbiolo"}]')
+  and not catalog.grapes_equivalent('[{"name":"Barbera","percent":90},{"name":"Merlot"}]', '[{"name":"Barbera"},{"name":"Merlot","percent":30}]'),
+  '');
+do $$
+declare v16 uuid := pg_temp.vid('Vino A Gamma', 2016); c bigint; r text;
+begin
+  -- una conferma interna «proposta» da una fonte precedente alla migration non diventa una variante «verificata» dalla porta di decisione
+  insert into catalog.attribute_claims (attribute_key, vintage_id, value, source_id, evidence_note)
+  values ('vintage_documented', pg_temp.vid('Vino A Beta', 2016), '{"year":2016}', (select id from catalog.sources where code = 'SINT-R'), 'residuo di prova')
+  returning id into c;
+  r := pg_temp.dec(c, 'accepted');
+  perform pg_temp.rec(31, 'rilievo — la decisione del curatore non accetta una conferma interna di variante (42501): la conferma indipendente nasce solo dalla porta controllata',
+    r like '42501:%non si decide da questa porta%' and (select status from catalog.attribute_claims where id = c) = 'proposed', r);
+end $$;
+do $$
+declare w uuid := pg_temp.wid('Vino A Delta'); c1 bigint; c2 bigint; r1 text; r2 text; n1 integer; n2 integer;
+begin
+  -- composizione respinta: la stessa composizione riscritta (sinonimo, ordine) non si riproporrebbe; qui si prova la memoria sulla porta generica del generatore
+  c1 := pg_temp.prop('grapes', 'wine', w, '[{"name":"Nebbiolo"},{"name":"Barbera"}]');
+  r1 := pg_temp.dec(c1, 'rejected');
+  select count(*) into n1 from catalog.attribute_claims where wine_id = w and attribute_key = 'grapes';
+  perform pg_temp.rec(32, 'rilievo — i testi della porta generica ammettono a capo e tabulazioni; un carattere di controllo vero è rifiutato (23514)',
+    pg_temp.pc('tasting_notes', 'vintage', pg_temp.vid('Vino A Gamma', 2016), to_jsonb(E'riga uno\nriga due\tcon tab'::text)::text) like 'OK:%'
+    and pg_temp.pc('tasting_notes', 'vintage', pg_temp.vid('Vino A Gamma', 2016), to_jsonb('x' || chr(7) || 'y')::text) like '23514:%'
+    and r1 like 'OK:%' and n1 = 1,
+    r1 || '/' || n1::text);
+end $$;
 
 select id, descrizione, passed, detail from esiti order by id;
 

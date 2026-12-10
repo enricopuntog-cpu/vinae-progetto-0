@@ -296,7 +296,13 @@ const leggiContesto = async (
       else {
         const documentata = costruisciSchedaDocumentata(scheda.data);
         const testo = serializzaSchedaDocumentata(
-          documentata && { ...documentata, dati_documentati: documentata.dati_documentati.filter((d) => datoAmmesso(JSON.stringify(d))) },
+          documentata && {
+            ...documentata,
+            dati_documentati: documentata.dati_documentati.filter((d) => datoAmmesso(JSON.stringify(d))),
+            ...((documentata.vitigni ?? []).some((v) => datoAmmesso(JSON.stringify(v)))
+              ? { vitigni: (documentata.vitigni ?? []).filter((v) => datoAmmesso(JSON.stringify(v))) }
+              : { vitigni: undefined }),
+          },
         );
         if (testo) blocco += `\nScheda documentata del candidato identificato:\n${testo}`;
       }
@@ -337,12 +343,17 @@ const leggiContesto = async (
     const collegata = await supabase.rpc("vino_scheda_collegata_servizio", { p_wine_id: annuncio.wine_id });
     if (collegata.error) console.error("[ai-sommelier] vino collegato non disponibile", { code: collegata.error.code });
     else {
-      const scheda = costruisciSchedaDocumentata({ dati_documentati: collegata.data?.dati_documentati });
+      const scheda = costruisciSchedaDocumentata({ dati_documentati: collegata.data?.dati_documentati, vitigni: collegata.data?.vitigni });
       // un recapito dentro un dato farebbe rifiutare l'intera richiesta: si lascia fuori solo quel dato
+      const vitigniAmmessi = (scheda?.vitigni ?? []).filter((v) => datoAmmesso(JSON.stringify(v)));
       const testoDati = serializzaSchedaDocumentata(
-        scheda && { ...scheda, dati_documentati: scheda.dati_documentati.filter((d) => datoAmmesso(JSON.stringify(d))) },
+        scheda && {
+          ...scheda,
+          dati_documentati: scheda.dati_documentati.filter((d) => datoAmmesso(JSON.stringify(d))),
+          ...(vitigniAmmessi.length > 0 ? { vitigni: vitigniAmmessi } : { vitigni: undefined }),
+        },
       );
-      if (scheda?.dati_documentati.some((d) => datoAmmesso(JSON.stringify(d))) && testoDati) {
+      if ((scheda?.dati_documentati.some((d) => datoAmmesso(JSON.stringify(d))) || vitigniAmmessi.length > 0) && testoDati) {
         blocco += `
 Dati documentati dal catalogo per questo vino (collegamento verificato):
 ${testoDati}`;

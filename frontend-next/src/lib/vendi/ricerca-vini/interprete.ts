@@ -10,9 +10,16 @@
 //     (alzano la riga in classifica, non escludono);
 //   • preferenze dichiarate non applicate — un formato ambiguo (jéroboam, split) o più annate/denominazioni nella stessa richiesta:
 //     il motore ne applica una sola, quindi non si sceglie al posto dell'utente;
-//   • concetti non interpretabili — vitigno, gusto, abbinamento, prezzo, ecc.: il catalogo non li documenta (nessun campo vitigni),
-//     quindi non diventano filtri e non producono corrispondenze. Sono detti, mai nascosti.
+//   • vitigno (WI-EXECUTION-19) — solo se la parola è nel dizionario chiuso del catalogo (lo stesso del server, sinonimi compresi): diventa il
+//     vincolo `p_vitigno` e vale sulla composizione DOCUMENTATA da una fonte, mai sul nome del vino. Una parola che è anche una
+//     denominazione o un luogo («brunello», «calabrese»), o che precede «di/d'» («Greco di Tufo», «Nebbiolo d'Alba»), NON diventa un
+//     vincolo di vitigno: si applica la denominazione o il luogo, o la parola resta del nome, e l'ambiguità è detta. Un vitigno fuori
+//     dal dizionario («Riesling») o il dizionario non disponibile restano dichiarati e cercati solo come parola del nome;
+//   • concetti non interpretabili — gusto, abbinamento, prezzo, ecc.: il catalogo non li documenta, quindi non diventano filtri e non
+//     producono corrispondenze. Sono detti, mai nascosti.
 // Nessun attributo viene inventato: ciò che qui non è nella tabella resta una parola del nome o un concetto dichiarato.
+
+import type { IndiceVitigni } from "./vitigni";
 
 export type Colore = "red" | "white" | "rose";
 export type Stile = "still" | "sparkling" | "fortified";
@@ -36,6 +43,8 @@ export type Interpretazione = {
     formatoMl: number | null;
     /** Denominazione (attributo del vino o parola del nome), nella forma con cui il catalogo la riporta. */
     denominazione: string | null;
+    /** Vitigno del dizionario (nome canonico), da cercare nella composizione documentata. Mai una parola fuori dal dizionario. */
+    vitigno: string | null;
   };
   equivalenze: Equivalenza[];
   preferenze: Preferenza[];
@@ -243,7 +252,11 @@ const VUOTE = new Set([
 
 const ANNATA = /^(19[5-9]\d|20[0-4]\d)$/;
 
-export function interpretaDomanda(grezzo: string): Interpretazione {
+/**
+ * @param vitigni il dizionario dei vitigni del catalogo (vedi `vitigni.ts`). `null` = non disponibile: nessun vitigno diventa un
+ *   vincolo e la richiesta lo dichiara.
+ */
+export function interpretaDomanda(grezzo: string, vitigni: IndiceVitigni | null = null): Interpretazione {
   const testo = grezzo.trim().slice(0, LUNGHEZZA_MASSIMA_DESCRIZIONE);
   // misure di volume: estratte e tolte dal testo prima di separare le parole
   const volumi: Array<{ ml: number | null; scritto: string }> = [];
@@ -265,6 +278,7 @@ export function interpretaDomanda(grezzo: string): Interpretazione {
   const annate: number[] = [];
   const formatiMl: Array<{ ml: number; etichetta: string }> = [];
   const denominazioni: string[] = [];
+  const vitigniTrovati: string[] = [];
   let nonMillesimato = false;
 
   const aggiungiUnica = (lista: string[], v: string) => {
@@ -272,6 +286,12 @@ export function interpretaDomanda(grezzo: string): Interpretazione {
   };
   const aggiungiEquivalenza = (da: string, a: string) => {
     if (da !== a && !equivalenze.some((e) => e.da === da && e.a === a)) equivalenze.push({ da, a });
+  };
+  // Una chiave di denominazione o di luogo che è anche un nome di vitigno («brunello», «calabrese»): vince la denominazione o il luogo,
+  // il vitigno non si impone, e lo si dice.
+  const dichiaraOmonimia = (chiave: string, comeCosa: string) => {
+    const nome = vitigni?.chiavi.get(chiave);
+    if (nome) aggiungiUnica(nonInterpretabili, `«${chiave}» è anche un vitigno (${nome}): applicato come ${comeCosa}, non come vitigno`);
   };
 
   let i = 0;
@@ -300,6 +320,7 @@ export function interpretaDomanda(grezzo: string): Interpretazione {
       aggiungiUnica(denominazioni, denominazione.nome);
       // l'equivalenza si mostra solo se la forma del catalogo differisce da ciò che è stato scritto («st emilion» → Saint-Emilion)
       if (normalizzaParole(denominazione.nome).join(" ") !== denominazione.testo) aggiungiEquivalenza(denominazione.testo, `denominazione ${denominazione.nome}`);
+      dichiaraOmonimia(denominazione.testo, "denominazione");
       i += denominazione.usate;
       continue;
     }
@@ -313,8 +334,31 @@ export function interpretaDomanda(grezzo: string): Interpretazione {
     if (luogo) {
       aggiungiUnica(luoghi, luogo.nome);
       aggiungiEquivalenza(luogo.testo, luogo.nome);
+      dichiaraOmonimia(luogo.testo, "luogo");
       i += luogo.usate;
       continue;
+    }
+    // vitigno del dizionario: si prova prima la sequenza più lunga («cabernet sauvignon» prima di «cabernet»)
+    if (vitigni) {
+      let vitigno: { nome: string; usate: number; testo: string } | null = null;
+      for (let n = Math.min(vitigni.paroleMassime, parole.length - i); n >= 1 && !vitigno; n--) {
+        const chiave = parole.slice(i, i + n).join(" ");
+        const nome = vitigni.chiavi.get(chiave);
+        if (nome) vitigno = { nome, usate: n, testo: chiave };
+      }
+      if (vitigno) {
+        const dopo = parole[i + vitigno.usate];
+        if ((dopo === "di" || dopo === "d") && parole[i + vitigno.usate + 1] !== undefined) {
+          // «Greco di Tufo», «Nebbiolo d'Alba»: nome di una denominazione. Non si sceglie al posto dell'utente: il vitigno non è un vincolo.
+          aggiungiUnica(nonInterpretabili, `«${vitigno.testo} ${dopo} ${parole[i + vitigno.usate + 1]}»: può essere una denominazione e non il vitigno ${vitigno.nome}: nessun vitigno applicato, ${vitigno.testo} cercato solo come parola del nome`);
+          for (const parola of vitigno.testo.split(" ")) if (parola.length >= LUNGHEZZA_MINIMA_PAROLA) aggiungiUnica(paroleNome, parola);
+        } else {
+          aggiungiUnica(vitigniTrovati, vitigno.nome);
+          aggiungiEquivalenza(vitigno.testo, `vitigno ${vitigno.nome}`);
+        }
+        i += vitigno.usate;
+        continue;
+      }
     }
 
     const p = parole[i];
@@ -352,7 +396,12 @@ export function interpretaDomanda(grezzo: string): Interpretazione {
       // Il vitigno non è un attributo del catalogo (LWIN-7 non lo fornisce): la parola si cerca SOLO come parola del nome,
       // perché spesso fa parte del nome del vino, e l'utente lo legge così. Gli altri concetti non producono nulla.
       if (concetto === "vitigno") {
-        aggiungiUnica(nonInterpretabili, `vitigno «${p}»: il catalogo non lo documenta, cercato solo come parola del nome`);
+        aggiungiUnica(
+          nonInterpretabili,
+          vitigni
+            ? `vitigno «${p}»: non individua un vitigno del dizionario del catalogo, cercato solo come parola del nome`
+            : `vitigno «${p}»: dizionario dei vitigni non disponibile, cercato solo come parola del nome`,
+        );
         aggiungiUnica(paroleNome, p);
       } else {
         aggiungiUnica(nonInterpretabili, `${concetto}: «${p}» (non documentato dal catalogo)`);
@@ -392,6 +441,9 @@ export function interpretaDomanda(grezzo: string): Interpretazione {
   let denominazioneScelta: string | null = null;
   if (denominazioni.length === 1) denominazioneScelta = denominazioni[0];
   else if (denominazioni.length > 1) nonInterpretabili.push(`più denominazioni (${denominazioni.join(", ")}): nessuna applicata`);
+  let vitigno: string | null = null;
+  if (vitigniTrovati.length === 1) vitigno = vitigniTrovati[0];
+  else if (vitigniTrovati.length > 1) nonInterpretabili.push(`più vitigni (${vitigniTrovati.join(", ")}): nessuno applicato`);
   if (annata !== null && nonMillesimato) {
     annata = null;
     nonMillesimato = false;
@@ -407,6 +459,7 @@ export function interpretaDomanda(grezzo: string): Interpretazione {
     nonMillesimato,
     formatoMl,
     denominazione: denominazioneScelta,
+    vitigno,
   };
   if (luoghi.length > MAX_LUOGHI) nonInterpretabili.push(`troppi luoghi: usati i primi ${MAX_LUOGHI}`);
   if (paroleNome.length > MAX_PAROLE) nonInterpretabili.push(`troppe parole: usate le prime ${MAX_PAROLE}`);
@@ -421,7 +474,7 @@ export function interpretaDomanda(grezzo: string): Interpretazione {
     nonInterpretabili,
     eseguibile: Boolean(
       vincoli.colore || vincoli.stile || vincoli.luoghi.length > 0 || vincoli.parole.length > 0 || vincoli.annata !== null ||
-        vincoli.nonMillesimato || vincoli.formatoMl !== null || vincoli.denominazione !== null,
+        vincoli.nonMillesimato || vincoli.formatoMl !== null || vincoli.denominazione !== null || vincoli.vitigno !== null,
     ),
   };
 }
