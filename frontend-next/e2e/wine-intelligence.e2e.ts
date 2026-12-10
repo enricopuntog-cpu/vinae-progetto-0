@@ -122,11 +122,12 @@ test.describe.serial("WI-020 · Wine Intelligence collegata @smoke @cross", () =
     await page.goto(`/vino-catalogo/${canonico.vino}`);
     const scheda = page.getByTestId("scheda-catalogo");
     await expect(scheda).toContainText(PRODUTTORE_CANONICO);
-    const dati = scheda.getByTestId("dati-documentati");
+    // WI-EXECUTION-19 B: il dato «grapes» non sta più nell'elenco generico: è la composizione dei vitigni, con fonte e licenza.
+    const dati = scheda.getByTestId("composizione-vitigni");
     await expect(dati).toContainText(DATO);
     await expect(dati).toContainText(FONTE.nome);
-    await expect(dati.getByTestId("attribuzione-dato")).toContainText(FONTE.attribuzione);
-    await expect(dati.getByRole("link", { name: FONTE.licenza })).toHaveAttribute("href", FONTE.licenzaUrl);
+    await expect(dati.getByTestId("composizione-vitigni-fonte")).toContainText(FONTE.attribuzione);
+    await expect(dati.getByTestId("composizione-vitigni-fonte")).toContainText(`Licenza: ${FONTE.licenza}`);
     await expect(scheda).toContainText("prezzo richiesto");
     await expect(scheda).not.toContainText(FONTE.riferimento);
     expect(await problemiAccessibilita(page)).toEqual([]);

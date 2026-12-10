@@ -144,7 +144,7 @@ verifica "1. l'aggiornamento ha ATTESO la fine della decisione (>= 1,2 s)" "$([ 
 verifica "1. la decisione vale per la revisione 1 che il curatore ha visto" "$(sql "select (i.evidence ->> 'revision') from catalog.external_identifiers i where i.scheme = 'source_record' and i.value = 'K1' and i.status = 'active'")" "1"
 verifica "1. il record è poi passato alla revisione 2" "$(sql "select r.revision from catalog.source_records r where r.external_id = 'K1' and r.source_id = (select id from catalog.sources where code = '${SRC}')")" "2"
 verifica "1. nessun errore dell'aggiornamento" "$(grep -c ERROR "$OUT/b1.err" || true)" "0"
-verifica "1. la fonte è viva: l'annata approvata di K1 resta presentata come verificata" "$(sql "select catalog.variant_documented(k.resolved_vintage_id) from catalog.contributions k where k.id = ${K1}")" "t"
+verifica "1. WI-EXECUTION-19 A.1: il record è cambiato (2019 → 2020): l'annata approvata 2019 non è più sostenuta dal contenuto corrente" "$(sql "select catalog.variant_documented(k.resolved_vintage_id) from catalog.contributions k where k.id = ${K1}")" "f"
 
 # 2. revoca durante l'approvazione ----------------------------------------------------------------------------------------------------
 K2="$(cid K2)"
