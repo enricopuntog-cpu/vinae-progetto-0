@@ -136,6 +136,9 @@ begin
                         -- WI-EXECUTION-18 B: vitigni sul modello delle rivendicazioni (validazione, lettura della composizione, riscontro per la ricerca, vitalità); interne, senza EXECUTE
                         'catalog.grapes_validate(jsonb)', 'catalog.grapes_valid(jsonb)', 'catalog.grapes_from_record(jsonb)',
                         'catalog.grapes_value_matches(jsonb,integer[],text)', 'catalog.grape_claim_live(bigint)',
+                        -- WI-EXECUTION-19 A: sostegno delle varianti dal contenuto corrente, arricchimenti dopo la decisione, equivalenza e conflitto delle composizioni; interne, senza EXECUTE
+                        'catalog.contribution_declares_variant(bigint,integer,boolean,integer)', 'catalog.source_attributes_claims_propose(bigint,uuid,uuid,bigint,text,integer,jsonb)',
+                        'catalog.grapes_signature(jsonb)', 'catalog.grapes_equivalent(jsonb,jsonb)', 'catalog.grapes_conflict(bigint)',
                         -- WI-EXECUTION-12 F: registrazione e ritiro dell'associazione di un codice a barre
                         'catalog.gtin_link(text,uuid,uuid,uuid,text,text,text,text,integer,text,text)', 'catalog.gtin_unlink(bigint,text,text)',
                         -- WI-015: trigger del contatore delle partecipazioni (definer perché scatta anche nel cascade della

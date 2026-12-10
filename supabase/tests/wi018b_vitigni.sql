@@ -319,7 +319,13 @@ begin
   select w.id into v_w from catalog.wines w where w.name = 'Vino G Sei';
   insert into catalog.attribute_claims (attribute_key, wine_id, value, source_id, evidence_note)
     select 'grapes', v_w, '"Merlot"'::jsonb, s.id, 'inserimento diretto di prova' from catalog.sources s where s.code = 'SINT-R' returning id into v_id;
-  perform catalog.review_attribute_claim(v_id, 'accepted', 'wi018b');
+  -- WI-EXECUTION-19 A.4: la porta di decisione ora rifiuta una composizione non valida; il valore arriva accettato solo «fuori banda» (aggiornamento diretto del proprietario), per provare i lettori
+  begin
+    perform catalog.review_attribute_claim(v_id, 'accepted', 'wi018b');
+    raise exception 'la decisione su una composizione non valida doveva essere rifiutata';
+  exception when sqlstate '23514' then null;
+  end;
+  update catalog.attribute_claims set status = 'accepted', reviewed_by = 'wi018b', reviewed_at = now() where id = v_id;
   select w.id into v_w from catalog.wines w where w.name = 'Vino G Due';
   insert into fx values ('cur', pg_temp.admin(format('select public.catalogo_admin_azione(''attributo_proponi'', jsonb_build_object(''attributo'', ''grapes'', ''soggetto'', ''wine'', ''soggetto_id'', %L, ''valore'', ''[{"name":"Colorino","percent":90},{"name":"Ciliegiolo"}]''::jsonb), ''prova'')::text', v_w)));
   perform catalog.review_attribute_claim((select max(c.id) from catalog.attribute_claims c where c.wine_id = v_w and c.attribute_key = 'grapes'), 'accepted', 'wi018b');
