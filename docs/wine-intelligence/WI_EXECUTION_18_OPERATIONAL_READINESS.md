@@ -184,10 +184,10 @@ I casi 14–20 non sono stati eseguiti contro il codice precedente (nessun RED m
 3. Il dizionario non è esteso a tutti i vitigni del mondo: i fuori dizionario restano cercabili per testo, non per sinonimo.
 4. La composizione di annata richiede che l'annata sia già registrata; altrimenti la proposta è sul vino (e il curatore può rifiutarla).
 5. Nessuna interfaccia amministrativa dedicata ai vitigni: si usano le porte generiche degli attributi.
-6. Il ruolo `catalog_curator` ha INSERT diretto su `attribute_claims` e può aggirare la validazione delle composizioni (nessun trigger, per non cambiare l'impronta di promozione); i lettori sono robusti ma non c'è rifiuto alla scrittura.
+6. ~~Il ruolo `catalog_curator` ha INSERT diretto su `attribute_claims`~~ **Affermazione errata, corretta in WI-EXECUTION-19 A.4:** il ruolo aveva privilegi di tabella ereditati che la migration `20261224100000` revoca; le scritture passano da porte validate (`catalog.propose_attribute_claim`, `catalog.review_attribute_claim`). Nessun trigger nuovo; impronta e digest invariati.
 7. La chiave `vitigni` arriva a scheda e contesto del Sommelier; il vino collegato legge solo `dati_documentati` (dove la composizione compare nel valore grezzo).
-8. Nessuna misura delle prestazioni della ricerca per solo vitigno a 200.000 vini: farla prima di accendere la proiezione (come WI-014b).
-9. La scheda frontend non mostra ancora la chiave `vitigni` (la lacuna «Vitigni» resta visibile): lavoro di interfaccia fuori da questa fase.
+8. ~~Nessuna misura delle prestazioni della ricerca per solo vitigno a 200.000 vini.~~ Misurata e corretta in WI-EXECUTION-19 E (`wi019e`, migration `20261224130000`).
+9. ~~La scheda frontend non mostra ancora la chiave `vitigni`.~~ Collegata in WI-EXECUTION-19 B (dizionario, `p_vitigno`, scheda canonica, vino collegato, contesto del Sommelier).
 
 ## Fase C — Company Brain operativo sul banco
 
@@ -337,6 +337,6 @@ La forma `economia-v1` (WI-EXECUTION-15 F) era un contratto puro, non collegato.
 - Suite `frontend-next`: 4.812 test; soglia CI alzata a 4.800.
 
 ### Non fatto, e perché
-- Il frontend **non** invia ancora `economia`: nessun comando nella chat. Collegarlo è una decisione di prodotto separata.
-- Nessuna prova con osservazioni reali nello stack: la tabella delle osservazioni è append-only (nessun DELETE, nemmeno il servizio) e non si pulirebbe; il calcolo con dati è coperto dai test sui moduli, il percorso col token dalla prova sullo stack (gruppi «nessun_dato»).
+- ~~Il frontend non invia ancora `economia`.~~ Collegato in WI-EXECUTION-19 C: due interruttori spenti per difetto nel pannello del Sommelier; il browser invia solo booleani.
+- Nessuna prova con osservazioni reali nello stack di CI (la tabella è append-only). In WI-EXECUTION-19 C è stata aggiunta una prova a due stadi con osservazioni SINTETICHE su uno stack effimero dedicato (uscita vera della porta → codice vero del server → fornitore simulato).
 - La qualità statistica su dati reali resta sconosciuta (limite di WI-EXECUTION-15).
