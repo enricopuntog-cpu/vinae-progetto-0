@@ -17,7 +17,7 @@
 # bisogno di grazia (VINEA_WORKER_GRACE_SECONDS, 6) più 3 secondi.
 FROM oven/bun:1.3.14-alpine
 WORKDIR /app
-COPY tools/company-brain/worker.mjs tools/company-brain/esecutore.mjs tools/company-brain/segnale.mjs tools/company-brain/osservatore.mjs tools/company-brain/
+COPY tools/company-brain/worker.mjs tools/company-brain/esecutore.mjs tools/company-brain/segnale.mjs tools/company-brain/osservatore.mjs tools/company-brain/verifica-ambiente.mjs tools/company-brain/
 COPY tools/company-brain/lib tools/company-brain/lib
 COPY tools/wine-catalog/lib/cloud-tls.mjs tools/wine-catalog/lib/
 USER bun
