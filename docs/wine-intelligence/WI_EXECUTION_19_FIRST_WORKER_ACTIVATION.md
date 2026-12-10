@@ -11,28 +11,27 @@ documento mette in un solo ordine ciò che era sparso in `COMPANY_BRAIN.md` §3.
 - **Limiti e isolamento:** 0,5 vCPU e 512 MB; utente non root; immagine con i soli moduli del worker; nessun `.env`, certificato o chiave nell'immagine. Railway **non**
   offre `--read-only`, `--cap-drop`, `no-new-privileges`, `--pids-limit`: l'isolamento è minore di quello provato in laboratorio (la prova dell'immagine passa con e senza i flag) e
   va **accettato per iscritto** dal founder prima dell'accensione.
-- **Login dedicato:** `agente/registra.sql` crea un login per agente, membro solo di `brain_worker`, limite di due connessioni, nessun attributo elevato; password scelta
-  con `\password` dal founder; mai nel repository, in chat o in un file.
+- **Login dedicato (corretto in WI-ACTIVATION-01):** `agente/registra.sql` crea un login **`LOGIN`** per agente (membro solo di `brain_worker`, limite di due connessioni,
+  nessun attributo elevato; i privilegi non si ampliano) e una riga `brain.agents` con `enabled = false`; password scelta con `password` dal founder, mai nel repository,
+  in chat o in un file. Il login è **abilitato alla connessione** perché `verifica-ambiente.mjs` ha bisogno di una connessione vera; **non** è «nologin». Ciò che impedisce il lavoro
+  prima dell'autorizzazione sono tre gate indipendenti: (1) agente spento nel database (`brain.claim_task_core` rifiuta con `42501` finché `enabled = false`), (2) interruttore del processo
+  `VINEA_WORKER_ENABLED` assente (il worker esce con 2 «disattivato» prima di connettersi), (3) nessun cron. `nologin` resta solo un gradino di arresto (sotto).
 - **TLS:** `sslmode=verify-full`, Session Pooler **5432** (mai 6543), `VINEA_DB_CA_PEM` con il certificato pubblico del progetto; fuori da loopback il contenitore rifiuta
   senza CA o con un altro modo (uscita 2) **prima** di connettersi.
 - **Costo incrementale:** stima ≈ 1 USD/mese (0,5 vCPU / 512 MB con un giro di pochi secondi ogni 15 minuti), dentro i 5 USD di consumo inclusi nel piano Hobby già pagato.
   **Stima, non fattura:** il consumo reale va letto sul pannello dopo una settimana.
 
-## Sequenza (azioni del founder in grassetto; ogni passo ha la sua prova)
+## Sequenza
 
-| # | Azione | Chi | Prova / uscita attesa |
-|---|---|---|---|
-| 1 | Autorizzare il servizio e il costo; accettare per iscritto l'isolamento minore di Railway | **founder** | decisione scritta |
-| 2 | Creare il login con `agente/registra.sql` e scegliere la password con `\password` | **founder** | il login esiste, `nologin` finché l'agente non è acceso |
-| 3 | Creare il servizio (impostazioni di §3.2: cron ogni 15 minuti, comando di default, `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` ≥ 10, watch paths `tools/company-brain/**` e `tools/wine-catalog/lib/cloud-tls.mjs`) e inserire `VINEA_AGENT_DATABASE_URL` e `VINEA_DB_CA_PEM` — **senza** `VINEA_WORKER_ENABLED` | **founder** | il giro esce 2 «disattivato», nessuna connessione |
-| 4 | Eseguire una volta `bun tools/company-brain/verifica-ambiente.mjs` nel servizio | founder (o agente con accesso già concesso) | uscita **0 «pronto»**; con 1 «non pronto» si corregge e si ripete; 2 = non configurato |
-| 5 | Accendere l'agente nel database: `update brain.agents set enabled = true where agent_key = '…';` (COMPANY_BRAIN §8.4, solo con l'ambiente pronto) | founder | il worker può prendere lavoro; senza lavoro esce 0 |
-| 6 | Primo giro **supervisionato** con `--max 1` (§8.4), senza cron | founder o agente | un task preso, consegnato, battito e consumo registrati; uscita 0 |
-| 7 | Attivare il cron di 15 minuti | founder | i giri successivi escono 0 in pochi secondi; coda vuota = 0 senza lavoro |
-| 8 | **Per ultima** `VINEA_WORKER_ENABLED=true` | founder | il worker prende lavoro nei giri programmati |
-| 9 | **Prima** di dichiarare il worker «sorvegliato»: controllo di assenza esterno acceso e provato (vedi il documento dedicato) | founder | email di assenza ricevuta alla prova deliberata |
+**La sequenza ordinata, con chi fa che cosa, sta in un solo posto:** [`WI_ACTIVATION_01_SEQUENZA.md`](WI_ACTIVATION_01_SEQUENZA.md) §5 Fase 3. Qui restano le due regole tecniche corrette:
 
-L'ordine 5 → 8 è deliberato: il database e l'ambiente sono pronti prima che l'interruttore del processo apra.
+1. **Login e agente.** Si crea il login e la riga agente spenta (passo 3.1), si verifica l'ambiente con la connessione (3.5), e solo dopo si accende l'agente nel database (3.6).
+2. **Primo giro supervisionato.** Il worker esce con codice 2 se `VINEA_WORKER_ENABLED` non è esattamente `true` (`tools/company-brain/worker.mjs`), quindi il primo giro **non** si può fare «prima» dell'interruttore.
+   Lo si fa con un'**abilitazione circoscritta**: `VINEA_WORKER_ENABLED=true` solo sul servizio, **senza cron**, restart policy «Never», comando `worker.mjs --max 1`; la ridistribuzione è l'unico giro e non ne
+   parte un altro da solo. Se l'esito non è 0 si arresta (nulla programmato). Solo dopo un giro riuscito si imposta il cron di 15 minuti con il comando di default; l'interruttore resta `true`.
+   Un agente acceso senza giri per oltre 30 minuti rende rosso l'osservatore (`worker_senza_battito`): dopo il giro supervisionato si programma subito il cron, oppure si spegne l'agente.
+
+L'osservatore e il controllo di assenza sono armati **prima** del worker (Fase 2 della sequenza unica), non dopo come nella versione precedente di questo documento.
 
 ## Kill switch e rollback (scala provata sul solo Data Quality, di cui ogni gradino ferma il giro successivo)
 
