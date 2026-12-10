@@ -83,7 +83,7 @@ Prove: fixture piccole e una da 2.000 bottiglie (`portfolio.test.ts`); lotti e d
 
 ## 6. Compatibilità con il Sommelier (Fase F)
 
-`lib/wine-intelligence/sommelier-economia.ts`: **contratto puro, non collegato a nessuna Edge Function.** Oggi il Sommelier esclude
+`lib/wine-intelligence/sommelier-economia.ts`: contratto puro. **Aggiornamento (WI-EXECUTION-18 F): collegato lato server** a `ai-sommelier` solo su richiesta esplicita del client, con calcolo identico (copie esatte) e tutti i presidi sotto; vedi `WI_EXECUTION_18_OPERATIONAL_READINESS.md`, Fase F. Testo originale di questa sezione: Oggi il Sommelier esclude
 di proposito prezzi e costi e gateway, consenso, minimizzazione, budget e interruttori restano com'erano. Il contratto fissa solo la
 forma `economia-v1`: valore stimato, prezzo richiesto, riferimenti (listino, ingrosso, asta), non disponibile, costo personale **solo
 con il booleano `true`** del consenso; nessuna fonte, nome o identificativo; tetto di 1.500 caratteri; regole fisse per il modello

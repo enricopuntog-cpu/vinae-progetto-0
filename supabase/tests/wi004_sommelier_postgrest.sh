@@ -53,6 +53,8 @@ cleanup() {
   local status=$? residue
   trap - EXIT
   budget null || status=1
+  # WI-EXECUTION-18 F: l'interruttore dei riferimenti di prezzo torna spento (default del database)
+  sql "update private.prezzi_settings set valutazione_utenti_enabled = false" >/dev/null || status=1
   # WI-015: le prenotazioni di spesa della prova (fornitore finto) si rimuovono come le altre fixture
   sql "delete from private.ai_chiamate; delete from private.ai_tariffe where inserita_da='wi004-fixture'" >/dev/null || status=1
   sql "begin;
@@ -68,6 +70,8 @@ cleanup() {
 }
 trap cleanup EXIT
 budget 1000
+# WI-EXECUTION-18 F: la porta dei riferimenti economici si accende SOLO nello stack effimero, per provare il percorso con il token vero
+sql "update private.prezzi_settings set valutazione_utenti_enabled = true" >/dev/null
 sql "insert into private.ai_tariffe (provider, modello, versione, input_per_milione, output_per_milione, valida_dal, inserita_da)
   values ('openai', 'gpt-4.1-mini-2025-04-14', 'fixture', 1, 4, now(), 'wi004-fixture');" >/dev/null
 
@@ -97,9 +101,9 @@ begin
   values ('wi004-e2e-a4', 'Prova A', 'Eliminato Prova-A4', 2011, 'Veneto', 'DOCG', 'Rosso', '0,75 L', 'utente', v_a) returning id into w4;
   insert into public.wines (slug, produttore, nome, annata, regione, denominazione, tipo, formato, provenienza, creato_da)
   values ('wi004-e2e-b1', 'Produttore-SOLO-DI-B', 'Segreto Prova-B1', 2018, 'Sicilia', 'DOC', 'Bianco', '0,75 L', 'utente', v_b) returning id into wb;
-  insert into public.bottle_units (owner_id, wine_id, stato, visibilita, note_personali)
-  values (v_a, w1, 'chiusa', 'privata', 'NOTA-PRIVATA-A'), (v_a, w1, 'chiusa', 'privata', ''),
-         (v_a, w2, 'aperta', 'privata', ''), (v_a, w3, 'consumata', 'privata', '');
+  insert into public.bottle_units (owner_id, wine_id, stato, visibilita, note_personali, acquisition_cost_cents, acquisition_fonte)
+  values (v_a, w1, 'chiusa', 'privata', 'NOTA-PRIVATA-A', 5100, 'manuale'), (v_a, w1, 'chiusa', 'privata', '', 5100, 'manuale'),
+         (v_a, w2, 'aperta', 'privata', '', null, 'sconosciuta'), (v_a, w3, 'consumata', 'privata', '', null, 'sconosciuta');
   insert into public.bottle_units (owner_id, wine_id, stato, visibilita, deleted_at) values (v_a, w4, 'chiusa', 'privata', now());
   insert into public.bottle_units (owner_id, wine_id, stato, visibilita) values (v_b, wb, 'chiusa', 'privata');
 end \$f\$;" >/dev/null

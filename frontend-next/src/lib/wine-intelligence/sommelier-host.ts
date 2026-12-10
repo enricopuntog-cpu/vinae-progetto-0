@@ -10,7 +10,7 @@ import { join } from "node:path";
 
 export type GestoreEdge = (request: Request) => Promise<Response>;
 
-const CONDIVISI = ["ai-cors", "chiave-servizio", "ai-provider", "ai-sicurezza", "sommelier-contesto", "sommelier-ricerca"] as const;
+const CONDIVISI = ["ai-cors", "chiave-servizio", "ai-provider", "ai-sicurezza", "sommelier-contesto", "sommelier-ricerca", "sommelier-economia-lettura"] as const;
 
 /**
  * `env` resta del chiamante e si legge a ogni richiesta: cambiandolo si prova l'arresto senza ricaricare. Gli import

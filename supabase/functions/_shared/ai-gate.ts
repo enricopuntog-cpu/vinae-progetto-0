@@ -80,6 +80,23 @@ export type PortaAperta = {
   userId: string;
 };
 
+/**
+ * WI-EXECUTION-18 F — un client con l'IDENTITÀ DELL'UTENTE (chiave pubblica + il suo token), per le sole porte che il database
+ * concede a `authenticated` e che applicano da sole interruttori, kill switch e limite di richieste (riferimenti di prezzo).
+ * Non ha alcuna autorità in più dell'utente. Configurazione incompleta: `null`, e il chiamante non aggiunge nulla.
+ * `SUPABASE_ANON_KEY` è la variabile che la piattaforma inietta nelle Edge Function: nessuna variabile nuova.
+ */
+export const creaClienteUtente = (accessToken: string): SupabaseClient | null => {
+  try {
+    return createClient(env("SUPABASE_URL"), env("SUPABASE_ANON_KEY"), {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: { headers: { Authorization: `Bearer ${accessToken}` } },
+    });
+  } catch {
+    return null;
+  }
+};
+
 /** Quando la porta non si apre, il chiamante restituisce questa risposta e basta. */
 export type PortaChiusa = { risposta: Response };
 

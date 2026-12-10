@@ -1,7 +1,8 @@
-// WI-EXECUTION-15 / F — il contesto ECONOMICO che il Sommelier potrà ricevere, come contratto puro. NON è collegato a nessuna Edge
-// Function: oggi il Sommelier esclude di proposito prezzi e costi (elenco chiuso di colonne), e restano spenti l'attivazione AI,
-// il gateway, il budget e gli interruttori. Qui si fissa soltanto la FORMA, con test di contratto e simulazioni, perché un
-// domani il dato economico arrivi al modello già etichettato per ciò che è.
+// WI-EXECUTION-15 / F e WI-EXECUTION-18 / F — il contesto ECONOMICO `economia-v1` che il Sommelier riceve. Il contratto è puro. Lo
+// usa la Edge Function `ai-sommelier` tramite una COPIA ESATTA in `supabase/functions/_shared/sommelier-economia.ts` (un test
+// confronta i due file e fallisce se divergono): il calcolo è uno solo. Il browser non lo costruisce e non lo porta: può solo
+// chiedere (`economia: true`, `consenso_costo: true`) che il server lo legga dalle porte del database con l'identità dell'utente.
+// Resta in vigore ogni presidio del gateway AI: consenso, minimizzazione, budget, interruttori e kill switch. L'AI è spenta.
 //
 // Cinque cose che il modello non deve mai confondere:
 //   valoreStimato     — stima dalle vendite concluse (realizzati-v1), con la sua incertezza;

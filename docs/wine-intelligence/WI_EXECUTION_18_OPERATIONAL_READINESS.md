@@ -311,3 +311,32 @@ progetto in `VINEA_DB_CA_PEM` sul servizio; le metriche reali di CPU/memoria; l'
 3. Eseguire una volta `verifica-ambiente.mjs` sul servizio e leggere «pronto»; solo dopo accendere l'agente nel database, fare il primo giro supervisionato `--max 1` e, per **ultima**, `VINEA_WORKER_ENABLED=true`.
 4. Scegliere il controllo di assenza esterno e il canale di avviso (lacuna della Fase D) **prima** di dichiarare il worker «sorvegliato».
 5. Decidere quando riprendere DATA READY: il Data Quality su un catalogo vuoto non produce nulla di utile, e il lavoro `qualita_catalogo` dello scheduler si accende solo dopo l'ambiente.
+
+## Fase F — Sommelier `economia-v1` lato server
+
+La forma `economia-v1` (WI-EXECUTION-15 F) era un contratto puro, non collegato. Ora la Edge Function `ai-sommelier` può includerla, **solo se il client la chiede** e **solo calcolata dal server**. L'AI resta spenta (`AI_ENABLED` assente); nessun fornitore reale è stato chiamato.
+
+### Cosa è collegato
+| Elemento | Scelta |
+|---|---|
+| Richiesta | `contesto: { tipo: "vino", annuncio_id, economia: true }` oppure `{ tipo: "cantina", consenso: true, economia: true, consenso_costo?: true }`. Solo il booleano `true` accende; ogni altro tipo, `consenso_costo` sul vino o senza `economia`, e `economia` sulla ricerca → 400 «Contesto non valido», prima di qualunque lettura |
+| Il client non porta valori | prezzi, valori, stime o costi nel corpo sono ignorati (provato con numeri sentinella). Il solo dato economico che il modello vede è quello letto dal server |
+| Fonte dei dati | le porte `prezzi_vino_riferimenti` e `prezzi_cantina_riferimenti` (concesse a `authenticated`, non a `service_role`), chiamate con un client creato con `SUPABASE_ANON_KEY` (iniettata dalla piattaforma: nessuna variabile nuova) e il **token dell'utente**. Interruttori, kill switch (`brain.is_suspended`), limite di 60 richieste/min e protezione letture sono quelli del database; porta spenta, errore o configurazione incompleta → nessun blocco, il Sommelier risponde come prima. Prova sullo stack vero: la porta risponde al token (con il client di servizio rifiuterebbe) |
+| Calcolo | lo stesso codice del frontend: `_shared/prezzi-valutazione.ts`, `prezzi-riferimenti.ts` e `sommelier-economia.ts` sono copie esatte (un test confronta i file e fallisce alla minima divergenza); la decisione dell'elenco chiuso dei campi è provata sugli stessi casi |
+| Valutazione ≠ riferimento di prezzo | `valoreStimato` (solo vendite concluse) resta distinto da `prezzoRichiesto` e da listino, ingrosso, asta; i richiesti da soli danno «non disponibile» per la stima. Le regole fisse viaggiano con i dati |
+| Minimizzazione | solo conteggi e sintesi: nessuna fonte, slug, identificativo o riga (il test cerca le fonti sentinella). Scheda: una riga ≤ 1.500 caratteri. Cantina: regole una volta, al più 4 gruppi (i primi del contesto, indicati per posizione), ≤ 4.000 caratteri; sopra il tetto si tolgono gruppi dalla coda |
+| Costo personale | la colonna `acquisition_cost_cents` si legge **solo** con `consenso_costo: true` (senza, l'elenco colonne è identico a prima, test sull'elenco chiuso invariato). Entra solo nel blocco economico e solo se **uguale su tutte** le bottiglie del gruppo: costi diversi o mancanti → «non_condiviso» (nessuna media, nessuna scelta). Mai sul vino di un annuncio |
+| Affidabilità del blocco | le porte hanno una scadenza di 4 secondi (poi «nessun blocco»); la porta della Cantina deve rispondere proprio per gli `slug`/`formato` chiesti e nello stesso ordine, altrimenti nessun blocco; il blocco dichiara `gruppiNelContesto` e `gruppiValutati` (i gruppi oltre i valutati sono «non valutati», non «senza dati») e `non_condiviso` è spiegato al modello come «costo non nel contesto», non come rifiuto dell'utente |
+| Budget e gateway | invariati; il blocco è un'aggiunta: se farebbe superare il tetto di ingresso del gateway, si omette e la risposta è quella di prima |
+
+### Prove
+- `sommelier-edge.test.ts`: 108 → 125 (17 nuovi, database e fornitore finti, nessuna rete). RED misurato per mutazione: leggere sempre la colonna del costo → 3 fallimenti; accettare `consenso_costo` senza `economia` → 1.
+- `sommelier-economia-server.test.ts` (24): parità delle copie, stessa decisione di `accettaRiferimento`, tetti, costo solo con `true`.
+- Stack vero in CI (`wi004_sommelier_postgrest.sh`): quattro prove nuove con PostgREST e Auth veri e interruttore acceso solo nello stack effimero (rispento in uscita).
+- Revisione indipendente (agente `vinea-security-auditor`, sola lettura): nessun rilievo critico o alto; quattro rilievi bassi corretti (scadenza delle porte, gruppi non valutati dichiarati, spiegazione di `non_condiviso`, eco di slug/formato). Resta come nota che una risposta del modello che riportasse il costo verrebbe salvata nello storico della stessa sessione (stesso utente), senza ricontrollare il consenso nei turni successivi, e che la porta economica consuma la quota `prezzi-valutazione` anche con l'AI chiusa per budget.
+- Suite `frontend-next`: 4.812 test; soglia CI alzata a 4.800.
+
+### Non fatto, e perché
+- Il frontend **non** invia ancora `economia`: nessun comando nella chat. Collegarlo è una decisione di prodotto separata.
+- Nessuna prova con osservazioni reali nello stack: la tabella delle osservazioni è append-only (nessun DELETE, nemmeno il servizio) e non si pulirebbe; il calcolo con dati è coperto dai test sui moduli, il percorso col token dalla prova sullo stack (gruppi «nessun_dato»).
+- La qualità statistica su dati reali resta sconosciuta (limite di WI-EXECUTION-15).

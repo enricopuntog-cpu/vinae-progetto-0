@@ -49,10 +49,17 @@ const datoAmmesso = (testo: string): boolean =>
   rilevaDatiSensibili(testo) === null && !rilevaIstruzioniSospette(testo);
 import { AiFormatError, attendiAi } from "../_shared/ai-provider.ts";
 import {
+  bloccoEconomicoCantina,
+  bloccoEconomicoVino,
+  LIMITI_ECONOMIA,
+  PROMPT_ISTRUZIONI_ECONOMIA,
+} from "../_shared/sommelier-economia-lettura.ts";
+import {
   apriIngresso,
   apriPorta,
   chiamataGovernata,
   chiusa,
+  creaClienteUtente,
   json,
   leggiCorpo,
   testo,
@@ -163,14 +170,20 @@ const sse = (payload: Record<string, unknown>): string =>
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// WI-EXECUTION-18 F — `economia` e `consenso_costo` sono SOLO richieste: il client non porta mai un valore, un prezzo, un costo
+// o una stima. Il server legge i riferimenti dalle porte del database con l'identità dell'utente e li etichetta (economia-v1).
+// Solo il booleano `true` accende; qualunque altro tipo è un contesto non valido.
 type RichiestaContesto =
-  | { tipo: "vino"; annuncioId: string }
-  | { tipo: "cantina" }
+  | { tipo: "vino"; annuncioId: string; economia: boolean }
+  | { tipo: "cantina"; economia: boolean; costo: boolean }
   | { tipo: "ricerca"; produttore: string; nome: string; codice: string | null };
 
 type EsitoContesto =
   | { ok: true; richiesta: RichiestaContesto | null }
   | { ok: false; status: number; corpo: Record<string, unknown> };
+
+const interruttore = (v: unknown): boolean | null => (v === undefined || v === null ? false : typeof v === "boolean" ? v : null);
+const NON_VALIDO: EsitoContesto = { ok: false, status: 400, corpo: { error: "Contesto non valido." } };
 
 const leggiRichiestaContesto = (grezzo: unknown): EsitoContesto => {
   if (grezzo === undefined || grezzo === null) return { ok: true, richiesta: null };
@@ -179,14 +192,21 @@ const leggiRichiestaContesto = (grezzo: unknown): EsitoContesto => {
   }
   const c = grezzo as Record<string, unknown>;
   if (c.tipo === "vino") {
+    const economia = interruttore(c.economia);
+    // il costo personale non esiste per il vino di un annuncio: chiederlo è un contesto non valido
+    if (economia === null || (c.consenso_costo !== undefined && c.consenso_costo !== null)) return NON_VALIDO;
     return typeof c.annuncio_id === "string" && UUID.test(c.annuncio_id)
-      ? { ok: true, richiesta: { tipo: "vino", annuncioId: c.annuncio_id.toLowerCase() } }
-      : { ok: false, status: 400, corpo: { error: "Contesto non valido." } };
+      ? { ok: true, richiesta: { tipo: "vino", annuncioId: c.annuncio_id.toLowerCase(), economia } }
+      : NON_VALIDO;
   }
   if (c.tipo === "cantina") {
     // Solo il booleano `true`: «true», 1 e simili non sono un consenso.
+    const economia = interruttore(c.economia);
+    const costo = interruttore(c.consenso_costo);
+    // il costo personale richiede il riferimento economico e il consenso alla Cantina: da solo non ha senso
+    if (economia === null || costo === null || (costo && !economia)) return NON_VALIDO;
     return c.consenso === true
-      ? { ok: true, richiesta: { tipo: "cantina" } }
+      ? { ok: true, richiesta: { tipo: "cantina", economia, costo } }
       : {
         ok: false,
         status: 400,
@@ -194,6 +214,8 @@ const leggiRichiestaContesto = (grezzo: unknown): EsitoContesto => {
       };
   }
   if (c.tipo === "ricerca") {
+    // nessun dato economico per la ricerca nel catalogo canonico
+    if ([c.economia, c.consenso_costo].some((v) => v !== undefined && v !== null)) return NON_VALIDO;
     const campo = (v: unknown): string | null =>
       v === undefined || v === null ? "" : typeof v === "string" && v.length <= 120 ? v.trim() : null;
     const produttore = campo(c.produttore);
@@ -216,14 +238,19 @@ const COLONNE_VINO = "slug, produttore, nome, annata, regione, denominazione, ti
   "temperatura_servizio, decantazione_minuti, calice, occasione, abbinamenti";
 
 // Elenco chiuso. Assenti di proposito: id, owner_id, note_personali,
-// override_nota, degustazione_nota, acquisition_cost_cents, immagini, posizione
+// override_nota, degustazione_nota, acquisition_cost_cents (salvo consenso_costo, sotto), immagini, posizione
 // (cellar_slots), prezzi, date, collegamenti a annunci e ordini.
 // `wine_id` serve solo alla lettura dal catalogo lato server: non entra nel blocco inviato al fornitore.
 const COLONNE_BOTTIGLIA = "wine_id, stato, formato, ceduta_at, override_finestra_inizio, override_finestra_fine, " +
   `override_apice_inizio, override_apice_fine, override_preferenza, wines!inner(${COLONNE_VINO})`;
 
+// WI-EXECUTION-18 F: `acquisition_cost_cents` si legge SOLO con il consenso esplicito al costo personale (`consenso_costo: true`);
+// senza, l'elenco è identico a quello chiuso sopra e il costo non lascia il database.
+const colonneBottiglia = (conCosto: boolean): string =>
+  conCosto ? COLONNE_BOTTIGLIA.replace("override_preferenza,", "override_preferenza, acquisition_cost_cents,") : COLONNE_BOTTIGLIA;
+
 type Letto =
-  | { ok: true; blocco: string; istruzioni?: string }
+  | { ok: true; blocco: string; istruzioni?: string; economia?: string }
   // `vuoto`: nessun contesto utilizzabile (catalogo spento/vuoto/in errore): si prosegue come il Sommelier generale.
   | { ok: true; vuoto: true }
   | { ok: false; status: number; corpo: Record<string, unknown> };
@@ -234,8 +261,16 @@ const primo = <T>(valore: T | T[] | null | undefined): T | null =>
   Array.isArray(valore) ? (valore[0] ?? null) : (valore ?? null);
 
 // deno-lint-ignore no-explicit-any
-const leggiContesto = async (supabase: any, userId: string, richiesta: RichiestaContesto, messaggio: string): Promise<Letto> => {
-  const annoCorrente = new Date().getUTCFullYear();
+const leggiContesto = async (
+  supabase: any,
+  userId: string,
+  richiesta: RichiestaContesto,
+  messaggio: string,
+  // deno-lint-ignore no-explicit-any
+  utente: () => any,
+): Promise<Letto> => {
+  const adesso = new Date();
+  const annoCorrente = adesso.getUTCFullYear();
 
   if (richiesta.tipo === "ricerca") {
     // Porta di sola lettura riservata a service_role, spenta con l'interruttore del catalogo. Il limite per utente è quello
@@ -313,13 +348,13 @@ Dati documentati dal catalogo per questo vino (collegamento verificato):
 ${testoDati}`;
       }
     }
-    return { ok: true, blocco };
+    return { ok: true, blocco, economia: richiesta.economia ? await economiaVino(utente(), riga.slug, riga.formato, adesso) : undefined };
   }
 
   // Cantina: il proprietario è `userId` e basta.
   const { data, error, count } = await supabase
     .from("bottle_units")
-    .select(COLONNE_BOTTIGLIA, { count: "exact" })
+    .select(colonneBottiglia(richiesta.costo), { count: "exact" })
     .eq("owner_id", userId)
     .eq("inventario", "personale")
     .is("deleted_at", null)
@@ -335,9 +370,67 @@ ${testoDati}`;
     .map((r) => ({ ...r, wines: primo(r.wines) }))
     .filter((r): r is RigaBottiglia => r.wines !== null);
   const letturaLimitata = typeof count === "number" && count > righe.length;
-  const { contesto, viniInclusi } = costruisciContestoCantinaConVini(righe, messaggio, { annoCorrente, letturaLimitata });
+  const { contesto, viniInclusi, soggettiInclusi } = costruisciContestoCantinaConVini(righe, messaggio, { annoCorrente, letturaLimitata });
   const arricchita = await cantinaDalCatalogo(supabase, contesto, viniInclusi);
-  return arricchita ?? { ok: true, blocco: serializzaContesto(contesto).testo };
+  const economia = richiesta.economia ? await economiaCantina(utente(), soggettiInclusi, richiesta.costo, adesso) : undefined;
+  return { ...(arricchita ?? { ok: true as const, blocco: serializzaContesto(contesto).testo }), economia };
+};
+
+/** Una porta economica che non risponde in pochi secondi vale «nessun blocco»: non trattiene la risposta del Sommelier. */
+const SCADENZA_ECONOMIA_MS = 4000;
+// deno-lint-ignore no-explicit-any
+const conScadenza = <T>(promessa: PromiseLike<T>): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout>;
+  const scaduta = new Promise<never>((_, rifiuta) => {
+    timer = setTimeout(() => rifiuta(new Error("ScadenzaEconomia")), SCADENZA_ECONOMIA_MS);
+  });
+  return Promise.race([Promise.resolve(promessa), scaduta]).finally(() => clearTimeout(timer));
+};
+
+/**
+ * WI-EXECUTION-18 F — riferimenti economici di UN vino (porta `prezzi_vino_riferimenti`, con l'identità dell'utente: interruttori,
+ * kill switch e limite di richieste sono quelli del database). Spenta, in errore o senza dati → nessun blocco: il Sommelier
+ * risponde come prima. Gli errori non escono, nemmeno nel log (solo il codice).
+ */
+// deno-lint-ignore no-explicit-any
+const economiaVino = async (cliente: any, slug: string, formato: string | null, adesso: Date): Promise<string | undefined> => {
+  if (!cliente) return undefined;
+  try {
+    const { data, error } = await conScadenza(cliente.rpc("prezzi_vino_riferimenti", { p_wine_slug: slug, p_formato: formato ?? "" }));
+    if (error) {
+      console.error("[ai-sommelier] riferimenti economici non disponibili", { code: error.code });
+      return undefined;
+    }
+    return bloccoEconomicoVino(data, adesso) ?? undefined;
+  } catch (errore) {
+    console.error("[ai-sommelier] riferimenti economici non letti", { tipo: errore instanceof Error ? errore.name : "sconosciuto" });
+    return undefined;
+  }
+};
+
+/** Come sopra per i gruppi inclusi della Cantina: UNA richiesta (porta `prezzi_cantina_riferimenti`), solo i primi gruppi. */
+const economiaCantina = async (
+  // deno-lint-ignore no-explicit-any
+  cliente: any,
+  soggetti: readonly { slug: string; formato: string; costoCents: number | null }[],
+  conCosto: boolean,
+  adesso: Date,
+): Promise<string | undefined> => {
+  if (!cliente || soggetti.length === 0) return undefined;
+  const scelti = soggetti.slice(0, LIMITI_ECONOMIA.gruppiMax);
+  try {
+    const { data, error } = await conScadenza(cliente.rpc("prezzi_cantina_riferimenti", {
+      p_voci: scelti.map((g) => ({ slug: g.slug, formato: g.formato })),
+    }));
+    if (error) {
+      console.error("[ai-sommelier] riferimenti economici non disponibili", { code: error.code });
+      return undefined;
+    }
+    return bloccoEconomicoCantina(data, scelti, conCosto, adesso, soggetti.length)?.testo;
+  } catch (errore) {
+    console.error("[ai-sommelier] riferimenti economici non letti", { tipo: errore instanceof Error ? errore.name : "sconosciuto" });
+    return undefined;
+  }
 };
 
 /** Quanti dati del catalogo al massimo per ciascun gruppo della Cantina. */
@@ -393,7 +486,9 @@ Deno.serve(async (request) => {
   if ("risposta" in ingresso) return ingresso.risposta;
   let inStream = false;
   try {
-    const risposta = await rispondi({ cors, supabase, userId, sessionId, messaggio, richiestaContesto, ingresso, segnaleRichiesta: request.signal });
+    // il token è già stato verificato da `apriPorta`; serve solo a leggere i riferimenti economici con l'identità dell'utente
+    const accessToken = (request.headers.get("authorization") ?? "").slice(7);
+    const risposta = await rispondi({ cors, supabase, userId, sessionId, messaggio, richiestaContesto, ingresso, accessToken, segnaleRichiesta: request.signal });
     inStream = risposta.headers.get("content-type") === "text/event-stream";
     return risposta;
   } finally {
@@ -410,10 +505,11 @@ type Turno = {
   messaggio: string;
   richiestaContesto: RichiestaContesto | null;
   ingresso: Ingresso;
+  accessToken: string;
   segnaleRichiesta: AbortSignal;
 };
 
-const rispondi = async ({ cors, supabase, userId, sessionId, messaggio, richiestaContesto, ingresso, segnaleRichiesta }: Turno): Promise<Response> => {
+const rispondi = async ({ cors, supabase, userId, sessionId, messaggio, richiestaContesto, ingresso, accessToken, segnaleRichiesta }: Turno): Promise<Response> => {
   // Il contesto passa dalla porta concessa a `service_role`, non dalla vista:
   // con il client di servizio `auth.uid()` è nullo e la vista darebbe zero
   // righe, cioè una conversazione senza memoria che sembra funzionare.
@@ -436,7 +532,8 @@ const rispondi = async ({ cors, supabase, userId, sessionId, messaggio, richiest
     // Lettura autorizzata PRIMA del fornitore: se fallisce non parte nessuna chiamata.
     let letto: Letto;
     try {
-      letto = await leggiContesto(supabase, userId, richiestaContesto, messaggio);
+      let clienteUtente: ReturnType<typeof creaClienteUtente> | undefined;
+      letto = await leggiContesto(supabase, userId, richiestaContesto, messaggio, () => (clienteUtente ??= creaClienteUtente(accessToken)));
     } catch (errore) {
       // Anche un'eccezione imprevista resta un 503 generico con gli header CORS:
       // senza, il browser vedrebbe un errore opaco e i log lo stack.
@@ -450,13 +547,28 @@ const rispondi = async ({ cors, supabase, userId, sessionId, messaggio, richiest
       system = SYSTEM + PROMPT_ISTRUZIONI_CONTESTO + (letto.istruzioni ?? "");
       // Lo storico è testo di conversazioni precedenti: con dati in gioco potrebbe
       // ripetere un valore ostile del database, quindi ogni riga torna ripulita.
-      prompt = costruisciPromptConContesto(
-        letto.blocco,
-        costruisciPrompt(
-          contesto.map((riga) => ({ ruolo: riga.ruolo, contenuto: pulisciRigaStorico(riga.contenuto) })),
-          messaggio,
-        ),
+      const conversazione = costruisciPrompt(
+        contesto.map((riga) => ({ ruolo: riga.ruolo, contenuto: pulisciRigaStorico(riga.contenuto) })),
+        messaggio,
       );
+      prompt = costruisciPromptConContesto(letto.blocco, conversazione);
+      if (letto.economia) {
+        // WI-EXECUTION-18 F: il blocco economico è un'aggiunta. Se farebbe superare il tetto di ingresso del gateway, si lascia
+        // fuori e il Sommelier risponde come prima: non deve mai peggiorare una risposta che prima passava.
+        const systemEco = system + PROMPT_ISTRUZIONI_ECONOMIA;
+        const promptEco = costruisciPromptConContesto(
+          `${letto.blocco}
+Riferimenti economici (economia-v1, calcolati dal server):
+${letto.economia}`,
+          conversazione,
+        );
+        if (systemEco.length + promptEco.length <= ingresso.maxInputCaratteri) {
+          system = systemEco;
+          prompt = promptEco;
+        } else {
+          console.error("[ai-sommelier] riferimenti economici omessi: oltre il tetto di ingresso");
+        }
+      }
     }
   }
 

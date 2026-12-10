@@ -119,6 +119,11 @@ export type RigaBottiglia = {
   override_apice_inizio: number | null;
   override_apice_fine: number | null;
   override_preferenza: string | null;
+  /**
+   * WI-EXECUTION-18 F: letta SOLO con il consenso esplicito al costo personale. Il costruttore non la mette mai nel contesto
+   * serializzato: ne ricava, a parte, il costo uniforme del gruppo per il blocco economico.
+   */
+  acquisition_cost_cents?: number | null;
   wines: RigaVino;
 };
 
@@ -509,10 +514,21 @@ export function riconosciIntento(domanda: string, produttoriNoti: readonly strin
 
 type Candidato = {
   vinoId: string | null;
+  soggetto: SoggettoGruppo;
   gruppo: GruppoCantina;
   punteggio: number;
   chiaveOrdine: string;
   corrispondeAbbinamento: boolean;
+};
+
+/** Chi sono i gruppi inclusi per le porte economiche: slug e formato (restano FUORI dal contesto) e il costo uniforme, se letto. */
+export type SoggettoGruppo = { slug: string; formato: string; costoCents: number | null };
+
+/** L'importo se TUTTE le unità del gruppo hanno un costo noto e uguale; altrimenti nulla (nessuna media, nessuna scelta). */
+const costoUniformeDelGruppo = (unita: readonly RigaBottiglia[]): number | null => {
+  const primo = unita[0]?.acquisition_cost_cents;
+  if (typeof primo !== "number" || !Number.isSafeInteger(primo) || primo < 0) return null;
+  return unita.every((u) => u.acquisition_cost_cents === primo) ? primo : null;
 };
 
 const unitaAttive = (righe: readonly RigaBottiglia[]): RigaBottiglia[] =>
@@ -531,7 +547,7 @@ export function costruisciContestoCantinaConVini(
   righe: readonly RigaBottiglia[],
   domanda: string,
   opzioni: OpzioniCantina,
-): { contesto: ContestoCantina; viniInclusi: (string | null)[] } {
+): { contesto: ContestoCantina; viniInclusi: (string | null)[]; soggettiInclusi: SoggettoGruppo[] } {
   const anno = opzioni.annoCorrente;
   const attive = unitaAttive(righe);
 
@@ -683,6 +699,7 @@ export function costruisciContestoCantinaConVini(
     };
     candidati.push({
       vinoId,
+      soggetto: { slug: vino.slug, formato, costoCents: costoUniformeDelGruppo(unita) },
       gruppo,
       punteggio,
       corrispondeAbbinamento,
@@ -724,7 +741,7 @@ export function costruisciContestoCantinaConVini(
     },
     gruppi: inclusi.map((c) => c.gruppo),
   };
-  return { contesto, viniInclusi: inclusi.map((c) => c.vinoId) };
+  return { contesto, viniInclusi: inclusi.map((c) => c.vinoId), soggettiInclusi: inclusi.map((c) => c.soggetto) };
 }
 
 /**
