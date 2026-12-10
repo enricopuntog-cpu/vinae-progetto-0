@@ -72,11 +72,15 @@ tolleranza, giro saltato (uno sì, due no), segnali duplicati o a raffica, orolo
 rosso → segnale non inviato, invio non consegnato → assenza, indirizzo mai in uscita, non configurato → nessun falso verde. Non è una prova del
 fornitore reale: **nessun segnale è mai stato inviato a un servizio vero.**
 
-## Accensione (azioni del founder, in un'unica sequenza con il resto)
+## Accensione
 
-1. Creare l'account del controllo con la casella dedicata e accettare i termini; creare il controllo (periodo 30 min, tolleranza 30 min), copiare l'indirizzo.
-2. Inserire l'indirizzo come `VINEA_PRESENZA_URL` **sul servizio osservatore di Railway** (mai nel repository, in chat o nel workflow GitHub).
-3. Prova: un giro con `"presenza":"consegnato"` nell'uscita e il controllo **verde nel pannello del fornitore** (un controllo ancora «in attesa» oltre il periodo non è verde: l'indirizzo è sbagliato o il segnale non parte); togliere il cron per una finestra e verificare che l'email di assenza arrivi davvero; ripristinare.
-4. Configurare sul telefono le regole di notifica persistente per quella casella (escalation P0).
+**La sequenza esatta, con chi fa che cosa, è in [`WI_ACTIVATION_01_SEQUENZA.md`](WI_ACTIVATION_01_SEQUENZA.md) §5 Fase 1–2** (scheduler → login e servizio dell'osservatore → account e controllo
+Healthchecks.io con periodo 30 minuti e tolleranza 30 minuti → inserimento privato dell'indirizzo come ultima variabile → primo segnale **verde e vero** → prova deliberata di assenza di 61 minuti → ricezione
+dell'email → ripristino). Punti fissati qui:
+
+- L'osservatore ha un login **proprio** (`brain_monitor_read`, `VINEA_OBSERVER_DATABASE_URL`), diverso da quello del Data Quality; l'eventuale mittente di battiti (`brain_ingest`, `VINEA_INGEST_DATABASE_URL`) è un terzo login, facoltativo.
+- Il primo segnale deve nascere da un osservatore verde (scheduler visto, Sentinel completa, nessun agente muto): senza scheduler installato l'osservatore è rosso e il controllo resta «in attesa», che **non avvisa**.
+  Perciò lo scheduler (Fase 1) precede l'armamento del controllo, e nessun segnale si invia a mano.
+- Fornitore (verificato il 10/12): Hobbyist 0 USD, 20 controlli; nessun SLA («multi-hour or even multi-day outages are possible»), nessun DPA firmato, dati in Germania, avviso per episodio; nessuna pagina vieta o consente espressamente l'uso aziendale del piano gratuito (l'FAQ lo cita come esempio).
 
 Finché non sono fatte, l'assenza simultanea **non è coperta**: è un residuo bloccante per OPERATIONAL READY, non per BUILD READY.

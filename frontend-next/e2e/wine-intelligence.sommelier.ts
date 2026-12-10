@@ -137,6 +137,50 @@ test.describe.serial("WI-020 · Sommelier attraverso la sua Edge Function", () =
     await contesto.close();
   });
 
+  test("consensi economici (WI-EXECUTION-19 C): spenti per difetto; il costo solo per la Cantina, con consenso e con le informazioni di mercato", async ({ browser, diagnostica }, info) => {
+    await prova({ azzera: true });
+    // Vino di un annuncio: le informazioni di mercato si possono dare, il costo di acquisto mai.
+    const altro = await contestoAutenticato(browser, "altro", opzioniDelProgetto(info));
+    const paginaAnnuncio = await altro.newPage();
+    diagnostica.osserva(paginaAnnuncio, "altro");
+    await inoltraAllOspite(paginaAnnuncio);
+    await paginaAnnuncio.goto(`/annuncio/${slugAnnuncio}`);
+    await attendiCaricamento(paginaAnnuncio);
+    await paginaAnnuncio.getByTestId("sommelier-chiedi-vino").click();
+    await expect(paginaAnnuncio.getByTestId("sommelier-mercato-economia")).not.toBeChecked();
+    await expect(paginaAnnuncio.getByTestId("sommelier-mercato-costo")).toHaveCount(0);
+    await altro.close();
+
+    // Cantina: senza consenso nessun interruttore; con consenso entrambi spenti, il costo bloccato finché le informazioni di mercato sono spente.
+    const contesto = await contestoAutenticato(browser, "venditore", opzioniDelProgetto(info));
+    const page = await contesto.newPage();
+    diagnostica.osserva(page, "venditore");
+    await inoltraAllOspite(page);
+    await page.goto("/cantina");
+    await attendiCaricamento(page);
+    await page.getByTestId("sommelier-chiedi-cantina").click();
+    await expect(page.getByTestId("sommelier-consenso-richiesto")).toBeVisible();
+    await expect(page.getByTestId("sommelier-mercato")).toHaveCount(0);
+    await page.getByTestId("sommelier-consenso-concedi").click();
+    await expect(page.getByTestId("sommelier-consenso-attivo")).toBeVisible();
+    const economia = page.getByTestId("sommelier-mercato-economia");
+    const costo = page.getByTestId("sommelier-mercato-costo");
+    await expect(economia).not.toBeChecked();
+    await expect(costo).not.toBeChecked();
+    await expect(costo).toBeDisabled();
+    await economia.check();
+    await expect(costo).toBeEnabled();
+    await costo.check();
+    await expect(costo).toBeChecked();
+    // Spegnere le informazioni di mercato blocca di nuovo il costo.
+    await economia.uncheck();
+    await expect(costo).toBeDisabled();
+    // Revocare il consenso alla Cantina toglie gli interruttori economici.
+    await page.getByTestId("sommelier-consenso-revoca").click();
+    await expect(page.getByTestId("sommelier-mercato")).toHaveCount(0);
+    await contesto.close();
+  });
+
   test("fonte revocata: il dato non arriva più; AI spenta: nulla raggiunge il fornitore e l'utente lo sa", async ({ browser, diagnostica }, info) => {
     eseguiSql(`update catalog.sources set authorization_status = 'revoked' where code = '${FONTE.codice}';`);
     await prova({ azzera: true });
