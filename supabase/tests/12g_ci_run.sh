@@ -438,6 +438,13 @@ wi018c_ciclo="$(E2E_DB_URL="$E2E_DB_URL" bash "$TESTS/wi018c_ciclo_operativo.sh"
   || { printf '%s\n' "$wi018c_ciclo" | tail -n 40; die "wi018c ciclo operativo: fallito."; }
 printf '%s\n' "$wi018c_ciclo"
 summary "- $(printf '%s\n' "$wi018c_ciclo" | grep 'wi018c ciclo operativo del Company Brain:' | tail -n 1)"
+# WI-EXECUTION-18 / Fase D (wi018d): osservazione coordinata con processi veri — scheduler, worker, Sentinel e osservatore indipendente prima MAI
+# PARTITI e poi FERMATI uno alla volta (chi se ne accorge e chi no, lacuna dichiarata compresa), Founder Control Center, anomalie, escalation e
+# notifiche SIMULATE (nessun canale). Parte da brain vuoto e lavori spenti; ripristina scheduler, fonte e ruoli.
+wi018d_oss="$(E2E_DB_URL="$E2E_DB_URL" bash "$TESTS/wi018d_osservazione.sh")" \
+  || { printf '%s\n' "$wi018d_oss" | tail -n 60; die "wi018d osservazione coordinata: fallita."; }
+printf '%s\n' "$wi018d_oss"
+summary "- $(printf '%s\n' "$wi018d_oss" | grep 'wi018d osservazione coordinata:' | tail -n 1)"
 # WI-016 (wi016): infrastruttura AI — consenso persistente, percorso completo fino ai consumer, quarantena, orchestrazione
 # senza cicli, sospensioni, porta AI, ricerca, autenticità, mercato, Sentinel e Control Center. La prova di concorrenza usa
 # sessioni parallele vere, i worker Wine Research e Authenticity con login propri e l'osservatore indipendente.
