@@ -107,3 +107,36 @@ describe("sommelierChat con contesto", () => {
     expect(esito).toEqual({ ok: true, data: { testo: "Ciao mondo", troncato: false } });
   });
 });
+
+describe("sommelierChat — contesto economico (WI-EXECUTION-19 C)", () => {
+  const invia = (contesto: Parameters<ReturnType<typeof createSupabaseAiService>["sommelierChat"]>[0]["contesto"]) =>
+    createSupabaseAiService(client("tok")).sommelierChat({ sessionId: "s-1234", messaggio: "ciao", contesto }, () => {});
+
+  it("senza interruttori il corpo è quello di prima, per vino e Cantina", async () => {
+    await invia({ tipo: "vino", annuncioId: ANNUNCIO });
+    expect(corpo().contesto).toEqual({ tipo: "vino", annuncio_id: ANNUNCIO });
+    chiamate = [];
+    await invia({ tipo: "cantina", consenso: true });
+    expect(corpo().contesto).toEqual({ tipo: "cantina", consenso: true });
+  });
+
+  it("vino: economia viaggia come booleano, mai un prezzo", async () => {
+    await invia({ tipo: "vino", annuncioId: ANNUNCIO, economia: true });
+    expect(corpo().contesto).toEqual({ tipo: "vino", annuncio_id: ANNUNCIO, economia: true });
+  });
+
+  it("Cantina: economia e consenso_costo sono booleani veri; il costo senza economia non parte", async () => {
+    await invia({ tipo: "cantina", consenso: true, economia: true, costo: true });
+    expect(corpo().contesto).toEqual({ tipo: "cantina", consenso: true, economia: true, consenso_costo: true });
+    chiamate = [];
+    await invia({ tipo: "cantina", consenso: true, costo: true });
+    expect(corpo().contesto).toEqual({ tipo: "cantina", consenso: true });
+  });
+
+  it("un oggetto più ricco non porta con sé niente di più (nessun prezzo, nessun costo)", async () => {
+    await invia({ tipo: "cantina", consenso: true, economia: true, costo: true, acquisition_cost_cents: 5000, prezzo: 1 } as never);
+    const c = corpo().contesto as Record<string, unknown>;
+    expect(Object.keys(c).sort()).toEqual(["consenso", "consenso_costo", "economia", "tipo"]);
+    expect(JSON.stringify(corpo())).not.toContain("5000");
+  });
+});

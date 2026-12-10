@@ -1,10 +1,11 @@
 "use client";
 
 // WI-EXECUTION-14 / C — «Descrivi il vino» nel passo Identificazione: ricerca per caratteristiche strutturate sul catalogo
-// canonico (colore, stile, luogo, annata, non millesimato, formato, denominazione, parole del nome). Non è una ricerca vettoriale e non cerca nella tua Cantina né negli annunci.
+// canonico (colore, stile, luogo, annata, non millesimato, formato, denominazione, vitigno, parole del nome). Non è una ricerca vettoriale e non cerca nella tua Cantina né negli annunci.
 //
 // L'interfaccia dice SEMPRE che cosa è stato capito e che cosa no: i vincoli usati, le equivalenze (es. «toscano» → Toscana), le
-// preferenze che il motore non applica (formato ambiguo, più annate) e i concetti non documentati (vitigno, gusto, abbinamento, prezzo…).
+// preferenze che il motore non applica (formato ambiguo, più annate) e i concetti non documentati (gusto, abbinamento, prezzo…). Il vitigno è un
+// vincolo solo se è nel dizionario del catalogo: vale sulla composizione documentata da una fonte, mai sul nome del vino.
 // I dati entrano nel wizard solo con «Usa questo vino» e come SCELTA PERSONALE (stessa porta della ricerca per nome): nessun
 // vino viene creato, modificato o fuso, nessun collegamento verificato.
 
@@ -19,10 +20,13 @@ import {
   interpretaDomanda,
   type Interpretazione,
 } from "@/lib/vendi/ricerca-vini/interprete";
+import type { IndiceVitigni } from "@/lib/vendi/ricerca-vini/vitigni";
 import type { CampiConfermati } from "@/hooks/useFotoEtichetta";
 
 type Props = {
   cerca: CercaPerCaratteristiche;
+  /** Dizionario dei vitigni del catalogo. Assente o `null` = non disponibile: nessun vitigno diventa un vincolo, e lo si dice. */
+  dizionario?: () => Promise<IndiceVitigni | null>;
   applica: (campi: CampiConfermati, candidato: CandidatoVino) => void;
 };
 
@@ -45,6 +49,7 @@ export function SintesiInterpretazione({ i }: { i: Interpretazione }) {
     ...(i.vincoli.nonMillesimato ? ["non millesimato"] : []),
     ...(i.vincoli.formatoMl !== null ? [`formato ${i.vincoli.formatoMl} ml`] : []),
     ...(i.vincoli.denominazione !== null ? [`denominazione ${i.vincoli.denominazione}`] : []),
+    ...(i.vincoli.vitigno !== null ? [`vitigno ${i.vincoli.vitigno} (come documentato da una fonte, non dal nome)`] : []),
   ];
   // Con colore, stile o luogo le parole del nome NON escludono: il database le usa per ordinare. Da sole sono obbligatorie.
   const strutturati = usati.length > 0;
@@ -83,7 +88,7 @@ export function SintesiInterpretazione({ i }: { i: Interpretazione }) {
   );
 }
 
-export function RicercaCaratteristiche({ cerca, applica }: Props) {
+export function RicercaCaratteristiche({ cerca, applica, dizionario }: Props) {
   const base = useId();
   const [testo, setTesto] = useState("");
   const [stato, setStato] = useState<Stato>({ fase: "ferma" });
@@ -107,7 +112,6 @@ export function RicercaCaratteristiche({ cerca, applica }: Props) {
 
   const avvia = async () => {
     const descrizione = testo.trim();
-    const interpretazione = interpretaDomanda(descrizione);
     const mia = ++generazione.current;
     controllo.current?.abort();
     const ctl = new AbortController();
@@ -115,6 +119,10 @@ export function RicercaCaratteristiche({ cerca, applica }: Props) {
     setCercato(descrizione);
     setApplicato(false);
     setSelezionato(null);
+    // il dizionario dei vitigni si legge una volta e si riusa; se non risponde, la richiesta prosegue senza vincolo di vitigno (dichiarato)
+    const indice = dizionario ? await dizionario().catch(() => null) : null;
+    if (mia !== generazione.current) return;
+    const interpretazione = interpretaDomanda(descrizione, indice);
     if (!interpretazione.eseguibile) {
       // Niente da chiedere al server: lo si dice, senza consumare il limite di frequenza.
       setStato({ fase: "fatta", interpretazione, risultati: [] });

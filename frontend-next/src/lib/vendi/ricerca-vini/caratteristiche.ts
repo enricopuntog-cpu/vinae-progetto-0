@@ -34,6 +34,7 @@ const ETICHETTE_CORRISPONDENZA: Record<string, string> = {
   non_millesimato: "Non millesimato",
   formato: "Formato",
   denominazione: "Denominazione",
+  vitigno: "Vitigno (nella composizione documentata)",
 };
 
 export type CercaPerCaratteristiche = (
@@ -80,9 +81,9 @@ export async function cercaPerCaratteristiche(
 ): Promise<Result<RisultatoCaratteristiche[]>> {
   if (!client || segnale?.aborted) return { ok: false, error: MESSAGGIO_RICERCA_NON_DISPONIBILE };
   if (!interpretazione.eseguibile) return { ok: true, data: [] };
-  const { colore, stile, luoghi, parole, annata, nonMillesimato, formatoMl, denominazione } = interpretazione.vincoli;
+  const { colore, stile, luoghi, parole, annata, nonMillesimato, formatoMl, denominazione, vitigno } = interpretazione.vincoli;
   try {
-    // Annata, non millesimato, formato e denominazione si inviano SOLO se la richiesta li contiene: una richiesta senza di essi ha la
+    // Annata, non millesimato, formato, denominazione e vitigno si inviano SOLO se la richiesta li contiene: una richiesta senza di essi ha la
     // stessa forma di sempre (e funziona anche contro un database non ancora aggiornato).
     const richiesta = client.rpc(FUNZIONE_RICERCA_CARATTERISTICHE, {
       p_colore: colore,
@@ -94,6 +95,8 @@ export async function cercaPerCaratteristiche(
       ...(nonMillesimato ? { p_non_millesimato: true } : {}),
       ...(formatoMl !== null ? { p_formato_ml: formatoMl } : {}),
       ...(denominazione !== null ? { p_denominazione: denominazione } : {}),
+      // Vitigno del dizionario (nome canonico): il server lo cerca nella composizione DOCUMENTATA, mai nel nome del vino.
+      ...(vitigno !== null ? { p_vitigno: vitigno } : {}),
     });
     const annullabile = richiesta as unknown as { abortSignal?: (s: AbortSignal) => typeof richiesta };
     const { data, error, status } = await (segnale && typeof annullabile.abortSignal === "function"

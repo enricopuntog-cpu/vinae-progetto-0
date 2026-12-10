@@ -5,6 +5,7 @@ import {
   consensoAttivo,
   contestoVinoDaAnnuncio,
   contestoRicercaDaCandidato,
+  mercatoAmmesso,
   richiediSommelier,
   richiestaContestoServer,
   type ContestoUi,
@@ -132,5 +133,43 @@ describe("contesto di ricerca canonica (WI-008)", () => {
       nome: "Sorì Tildìn",
       codice: "1010003",
     });
+  });
+});
+
+describe("WI-EXECUTION-19 C — interruttori del contesto economico", () => {
+  const vino: ContestoUi = { tipo: "vino", annuncioId: ANNUNCIO, etichetta: "x" };
+  const cantina: ContestoUi = { tipo: "cantina", vuota: false };
+  const ricerca: ContestoUi = { tipo: "ricerca", produttore: "Gaja", nome: "Sorì", codice: "1010003", etichetta: "x" };
+
+  it("spenti per difetto: nessuna scelta = nessun campo economico, per ogni contesto", () => {
+    expect(richiestaContestoServer(vino, false)).toEqual({ tipo: "vino", annuncioId: ANNUNCIO });
+    expect(richiestaContestoServer(cantina, true)).toEqual({ tipo: "cantina", consenso: true });
+    expect(richiestaContestoServer(cantina, true, { economia: false, costo: true })).toEqual({ tipo: "cantina", consenso: true });
+  });
+
+  it("vino: le informazioni di mercato sono una richiesta booleana; il costo non esiste", () => {
+    expect(richiestaContestoServer(vino, false, { economia: true, costo: true })).toEqual({ tipo: "vino", annuncioId: ANNUNCIO, economia: true });
+  });
+
+  it("Cantina: il costo viaggia solo con il consenso alla Cantina E le informazioni di mercato", () => {
+    expect(richiestaContestoServer(cantina, true, { economia: true, costo: false })).toEqual({ tipo: "cantina", consenso: true, economia: true });
+    expect(richiestaContestoServer(cantina, true, { economia: true, costo: true })).toEqual({ tipo: "cantina", consenso: true, economia: true, costo: true });
+    expect(richiestaContestoServer(cantina, false, { economia: true, costo: true })).toBeUndefined();
+    expect(richiestaContestoServer({ tipo: "cantina", vuota: true }, true, { economia: true, costo: true })).toBeUndefined();
+  });
+
+  it("un vino scelto dal catalogo non porta mai dati economici", () => {
+    expect(richiestaContestoServer(ricerca, false, { economia: true, costo: true })).toEqual({
+      tipo: "ricerca", produttore: "Gaja", nome: "Sorì", codice: "1010003",
+    });
+  });
+
+  it("cosa il contesto consente di chiedere", () => {
+    expect(mercatoAmmesso(null, true)).toEqual({ economia: false, costo: false });
+    expect(mercatoAmmesso(vino, false)).toEqual({ economia: true, costo: false });
+    expect(mercatoAmmesso(ricerca, true)).toEqual({ economia: false, costo: false });
+    expect(mercatoAmmesso(cantina, false)).toEqual({ economia: false, costo: false });
+    expect(mercatoAmmesso(cantina, true)).toEqual({ economia: true, costo: true });
+    expect(mercatoAmmesso({ tipo: "cantina", vuota: true }, true)).toEqual({ economia: false, costo: false });
   });
 });

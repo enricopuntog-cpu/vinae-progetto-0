@@ -469,7 +469,7 @@ describe("Sommelier generale: invariato", () => {
     await (await chiama({})).text();
     expect(chiamateProvider[0].prompt).toContain("Conversazione precedente (solo contesto, non ripetere):");
     const scambio = rpcLog.find((r) => r.name === "sommelier_scambio_registra")!;
-    expect(scambio.args).toEqual({ p_owner_id: USER_A, p_session_id: SESSIONE, p_domanda: "Cosa apro stasera?", p_risposta: "Risposta di prova." });
+    expect(scambio.args).toEqual({ p_owner_id: USER_A, p_session_id: SESSIONE, p_domanda: "Cosa apro stasera?", p_risposta: "Risposta di prova.", p_con_costo: false });
   });
 
   it("il tetto di 8000 caratteri sulla risposta resta", async () => {
@@ -1712,5 +1712,123 @@ describe("WI-EXECUTION-18 F — Sommelier economia-v1: Cantina", () => {
     expect(((await r.json()) as { code: string }).code).toBe("consenso_richiesto");
     expect(lettureCantina()).toHaveLength(0);
     expect(rpcUtente).toHaveLength(0);
+  });
+});
+
+describe("WI-EXECUTION-19 C — gateway chiuso e costo personale nella cronologia", () => {
+  const ECO_CANTINA = { tipo: "cantina", consenso: true, economia: true } as const;
+  const COSTO = { ...ECO_CANTINA, consenso_costo: true } as const;
+  const uguali = () => {
+    dati.bottle_units = [
+      bottigliaRiga(USER_A, "a-barolo", { acquisition_cost_cents: 5000 }),
+      bottigliaRiga(USER_A, "a-barolo", { acquisition_cost_cents: 5000 }),
+    ];
+    portaCantina = (voci: { slug: string; formato: string }[]) =>
+      portaAbilitata({ voci: voci.map((v) => ({ slug: v.slug, formato: v.formato.slice(0, 40), ...voceEco(venduti5()) })) });
+  };
+  const leggiStorico = () => rpcLog.find((r) => r.name === "sommelier_contesto_leggi")!.args;
+  const registra = () => rpcLog.find((r) => r.name === "sommelier_scambio_registra")?.args;
+
+  it.each(["non_configurato", "giorno_esaurito", "mese_esaurito", "interruttore_aperto", "errore"])(
+    "gateway chiuso (%s): la porta economica NON viene letta e la sua quota non si consuma (vino e Cantina)",
+    async (esito) => {
+      esitoBudget = esito;
+      uguali();
+      expect((await chiama({ contesto: VINO_ECO })).status).toBe(503);
+      expect(rpcUtente).toHaveLength(0);
+      expect((await chiama({ contesto: COSTO })).status).toBe(503);
+      expect(rpcUtente).toHaveLength(0);
+      expect(creazioniClient.filter((c) => c.chiave === "anon-test")).toHaveLength(0);
+      expect(chiamateProvider).toHaveLength(0);
+    },
+  );
+
+  it("gateway aperto: la porta economica si legge DOPO la prenotazione del budget, una volta sola", async () => {
+    uguali();
+    await (await chiama({ contesto: COSTO })).text();
+    const nomi = rpcLog.map((r) => r.name);
+    expect(nomi.filter((n) => n === "ai_budget_prenota")).toHaveLength(1);
+    expect(rpcUtente).toHaveLength(1);
+    expect(chiamateProvider[0].prompt).toContain("economia-v1");
+  });
+
+  it("senza consenso al costo la lettura dello storico lo esclude e lo scambio nuovo non è marcato", async () => {
+    uguali();
+    await (await chiama({ contesto: ECO_CANTINA })).text();
+    expect(leggiStorico().p_includi_costo).toBe(false);
+    expect(registra()?.p_con_costo).toBe(false);
+  });
+
+  it("con il consenso al costo e il blocco economico partito: lo storico lo include e lo scambio è marcato", async () => {
+    uguali();
+    await (await chiama({ contesto: COSTO })).text();
+    expect(leggiStorico().p_includi_costo).toBe(true);
+    expect(registra()?.p_con_costo).toBe(true);
+  });
+
+  it("consenso al costo ma blocco economico non partito (porta spenta): lo scambio NON è marcato, nessun costo è uscito", async () => {
+    uguali();
+    portaCantina = { abilitata: false };
+    await (await chiama({ contesto: COSTO })).text();
+    expect(chiamateProvider[0].prompt).not.toContain("5000");
+    expect(registra()?.p_con_costo).toBe(false);
+  });
+
+  it("vino di un annuncio e Sommelier generale: lo storico non include mai il costo e nulla viene marcato", async () => {
+    await (await chiama({ contesto: VINO_ECO })).text();
+    expect(leggiStorico().p_includi_costo).toBe(false);
+    expect(registra()?.p_con_costo).toBe(false);
+    rpcLog.length = 0;
+    await (await chiama({})).text();
+    expect(leggiStorico().p_includi_costo).toBe(false);
+    expect(registra()?.p_con_costo).toBe(false);
+  });
+
+  it("il browser non porta mai un costo: un valore economico nel corpo non entra nel prompt", async () => {
+    uguali();
+    await (await chiama({ contesto: { ...COSTO, acquisition_cost_cents: 777777, costo: 888888, prezzo: 999999 } })).text();
+    expect(chiamateProvider[0].prompt).not.toContain("777777");
+    expect(chiamateProvider[0].prompt).not.toContain("888888");
+    expect(chiamateProvider[0].prompt).not.toContain("999999");
+    expect(chiamateProvider[0].prompt).toContain('"centesimi":5000');
+  });
+});
+
+describe("WI-EXECUTION-19 C — prova a due stadi con l'uscita REALE della porta dei prezzi", () => {
+  // La fixture è l'uscita vera di `public.prezzi_vino_riferimenti` su uno stack Supabase effimero con osservazioni SINTETICHE
+  // (2 richieste Vinea + 3 aste, stesso vino/annata/formato), generata da `supabase/tests/wi015c_osservazioni_economiche.sql`.
+  // Qui attraversa il codice vero del server fino al fornitore SIMULATO. Le date si ricalcano su oggi (stesse distanze).
+  const ricalcata = () => {
+    const j = JSON.parse(readFileSync(new URL("./fixtures/porta-prezzi-vino.sintetico.json", import.meta.url), "utf8")) as {
+      osservazioni: { osservatoIl: string }[];
+    };
+    const piuRecente = Math.max(...j.osservazioni.map((o) => Date.parse(o.osservatoIl)));
+    const scarto = Date.now() - 4 * 86_400_000 - piuRecente;
+    for (const o of j.osservazioni) o.osservatoIl = new Date(Date.parse(o.osservatoIl) + scarto).toISOString();
+    return j;
+  };
+
+  it("DB → server → fornitore: il blocco porta sintesi etichettate e nessuna fonte, nome o identificativo", async () => {
+    portaVino = ricalcata();
+    const r = await chiama({ contesto: VINO_ECO });
+    expect(r.status).toBe(200);
+    await r.text();
+    const { prompt, system } = chiamateProvider[0];
+    expect(system).toContain("economia-v1");
+    const eco = bloccoEconomico(prompt);
+    expect(eco).toContain("economia-v1");
+    // le aste e le richieste compaiono come sintesi proprie, mai come «il valore»
+    expect(eco).toContain('"prezzoRichiesto"');
+    for (const vietato of ["Casa d'aste", "WI-015C", "vinea_interno", "40000000-0000-4000", "\"id\":\"x", "\"fonte\""]) {
+      expect(prompt).not.toContain(vietato);
+    }
+  });
+
+  it("la stessa uscita con la porta chiusa a monte (gateway) non viene mai richiesta", async () => {
+    portaVino = ricalcata();
+    esitoBudget = "interruttore_aperto";
+    expect((await chiama({ contesto: VINO_ECO })).status).toBe(503);
+    expect(rpcUtente).toHaveLength(0);
+    expect(chiamateProvider).toHaveLength(0);
   });
 });

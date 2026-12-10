@@ -49,16 +49,39 @@ export const consensoAttivo = (
  * - vino: solo l'identificativo dell'annuncio (dato pubblico);
  * - Cantina: solo con consenso attivo e Cantina non vuota, e mai altro che il consenso.
  */
+export type ScelteMercato = { economia: boolean; costo: boolean };
+export const SCELTE_MERCATO_SPENTE: ScelteMercato = { economia: false, costo: false };
+
+/**
+ * WI-EXECUTION-19 C — i due interruttori del contesto economico, entrambi spenti per difetto:
+ * - «informazioni di mercato» (`economia`): per il vino di un annuncio e per la Cantina CON consenso; mai per un vino scelto dal catalogo;
+ * - «il mio costo di acquisto» (`costo`): SOLO per la Cantina, con il consenso alla Cantina E con le informazioni di mercato accese.
+ * Il browser dice cosa vuole; il server rilegge, decide e non si fida di nessun valore.
+ */
+export const mercatoAmmesso = (contesto: ContestoUi | null, consensoCantina: boolean): { economia: boolean; costo: boolean } => ({
+  economia: contesto?.tipo === "vino" || (contesto?.tipo === "cantina" && !contesto.vuota && consensoCantina),
+  costo: contesto?.tipo === "cantina" && !contesto.vuota && consensoCantina,
+});
+
 export const richiestaContestoServer = (
   contesto: ContestoUi | null,
   consensoCantina: boolean,
+  scelte: ScelteMercato = SCELTE_MERCATO_SPENTE,
 ): RichiestaContestoSommelier | undefined => {
   if (!contesto) return undefined;
-  if (contesto.tipo === "vino") return { tipo: "vino", annuncioId: contesto.annuncioId };
+  if (contesto.tipo === "vino") {
+    return scelte.economia === true
+      ? { tipo: "vino", annuncioId: contesto.annuncioId, economia: true }
+      : { tipo: "vino", annuncioId: contesto.annuncioId };
+  }
   if (contesto.tipo === "ricerca") {
     return { tipo: "ricerca", produttore: contesto.produttore, nome: contesto.nome, codice: contesto.codice };
   }
-  return consensoCantina && !contesto.vuota ? { tipo: "cantina", consenso: true } : undefined;
+  if (!consensoCantina || contesto.vuota) return undefined;
+  if (scelte.economia !== true) return { tipo: "cantina", consenso: true };
+  return scelte.costo === true
+    ? { tipo: "cantina", consenso: true, economia: true, costo: true }
+    : { tipo: "cantina", consenso: true, economia: true };
 };
 
 /** Pulsante «Chiedi al Sommelier» solo per annunci reali: un id dimostrativo non ha un vino da leggere. */

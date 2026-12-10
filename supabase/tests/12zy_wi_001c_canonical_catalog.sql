@@ -106,7 +106,8 @@ begin
     --   canonico, rivendicazioni proposte) e A.2: +6 (sostegno di fonte di una proposta, annata e formato documentati, variante sostenuta da fonte,
     --   conferma indipendente del curatore, registrazione del sostegno); il riesame cambia firma (4 argomenti, cursore) senza cambiare numero
     -- WI-EXECUTION-18 B: +5 definer interne senza EXECUTE (validazione e lettura della composizione dei vitigni, riscontro per la ricerca, vitalità della rivendicazione)
-    and (select count(*) from pg_proc p where p.pronamespace = 'catalog'::regnamespace and p.prosecdef) = 53
+    -- WI-EXECUTION-19 A: +5 definer interne senza EXECUTE (dichiarazione corrente della variante, arricchimento dopo la decisione, firma, equivalenza e conflitto delle composizioni)
+    and (select count(*) from pg_proc p where p.pronamespace = 'catalog'::regnamespace and p.prosecdef) = 58
     and (select count(*) from catalog.surface_audit() where kind = 'internal' and fn in
           ('catalog.contribution_submissions_removed()', 'catalog.minimize_decided_submissions(text)') and ok) = 2
     and (select count(*) from catalog.surface_audit() where kind = 'curator_door') = 27

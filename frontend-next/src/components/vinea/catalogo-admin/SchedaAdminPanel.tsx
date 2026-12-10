@@ -121,6 +121,11 @@ function Scheda({ servizi, scheda, ricarica }: { servizi: ServiziCatalogoAdmin; 
             <li key={a.id}>
               {a.attributo}: {testoValore(a.valore)} — <strong>{a.stato}</strong> · {a.fonte}
               {a.evidenza ? ` (${a.evidenza})` : ""}
+              {typeof a.conflitto_con === "number" ? (
+                <span className="block text-destructive" data-testid="attributo-conflitto">
+                  Incompatibile con la composizione già accettata (n. {a.conflitto_con}): per sostituirla serve una decisione esplicita «Sostituisci l&apos;attuale».
+                </span>
+              ) : null}
             </li>
           ))}
         </ul>

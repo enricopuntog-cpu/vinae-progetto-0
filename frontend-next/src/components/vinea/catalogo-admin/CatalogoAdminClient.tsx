@@ -269,6 +269,17 @@ function CodeDaDecidere({ servizi, apri }: { servizi: ServiziCatalogoAdmin; apri
                       <Button type="button" size="sm" variant="outline" onClick={() => void decidi("attributo_decidi", { id: a.id, decisione: "rejected" })}>
                         Rifiuta
                       </Button>
+                      {a.valore_attuale !== null && a.valore_attuale !== undefined ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          data-testid="attributo-sostituisci"
+                          onClick={() => void decidi("attributo_decidi", { id: a.id, decisione: "accepted_replacing" })}
+                        >
+                          Sostituisci l&apos;attuale
+                        </Button>
+                      ) : null}
                       {a.vino_id ? (
                         <Button type="button" size="sm" variant="ghost" onClick={() => apri(a.vino_id as string)}>
                           Apri il vino

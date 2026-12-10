@@ -5,6 +5,7 @@
 
 import Link from "next/link";
 import { ChiediAlSommelier } from "@/components/vinea/ChiediAlSommelier";
+import { ComposizioneVitigniElenco } from "@/components/vinea/ComposizioneVitigni";
 import { DatiDocumentatiElenco } from "@/components/vinea/DatiDocumentati";
 import { formatEUR } from "@/lib/format";
 import { contestoRicercaDaCandidato } from "@/lib/phase10/sommelier-contesto-ui";
@@ -34,7 +35,7 @@ export function SchedaVinoCatalogo({ scheda, codiceRichiesto }: { scheda: Scheda
     ...campi.filter((c) => !c.valore).map((c) => c.etichetta),
     ...(scheda.annate.length ? [] : ["Annata"]),
     "Formato",
-    ...(documentati.has("grapes") ? [] : ["Vitigni"]),
+    ...(documentati.has("grapes") || scheda.composizioni.length > 0 ? [] : ["Vitigni"]),
     "Prezzo",
     "Fotografie",
     "Note e recensioni",
@@ -81,6 +82,7 @@ export function SchedaVinoCatalogo({ scheda, codiceRichiesto }: { scheda: Scheda
         </p>
       ) : null}
 
+      <ComposizioneVitigniElenco composizioni={scheda.composizioni} />
       <DatiDocumentatiElenco dati={scheda.datiDocumentati} />
 
       <section className="text-xs text-muted-foreground" data-testid="scheda-catalogo-mancanti">

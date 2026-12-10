@@ -93,11 +93,20 @@ export const mapStorico = (righe: RigaStorico[] | null): SommelierMessaggio[] =>
 
 /** Copia campo per campo: un oggetto più ricco non porta con sé niente di più. */
 const contestoPerServer = (c: RichiestaContestoSommelier) => {
-  if (c.tipo === "vino") return { tipo: "vino" as const, annuncio_id: c.annuncioId };
+  // Solo booleani veri e solo quando acceso: senza, il corpo è identico a quello di prima.
+  if (c.tipo === "vino") {
+    return { tipo: "vino" as const, annuncio_id: c.annuncioId, ...(c.economia === true ? { economia: true as const } : {}) };
+  }
   if (c.tipo === "ricerca") {
     return { tipo: "ricerca" as const, produttore: c.produttore, nome: c.nome, codice: c.codice };
   }
-  return { tipo: "cantina" as const, consenso: true as const };
+  const economia = c.economia === true;
+  return {
+    tipo: "cantina" as const,
+    consenso: true as const,
+    ...(economia ? { economia: true as const } : {}),
+    ...(economia && c.costo === true ? { consenso_costo: true as const } : {}),
+  };
 };
 
 const urlFunzione = (nome: string): string | null => {

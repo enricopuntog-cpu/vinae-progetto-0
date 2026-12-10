@@ -186,7 +186,8 @@ export const PROMPT_ISTRUZIONI_RICERCA =
   "Solo un candidato con identificato true identifica il vino; con più candidati, omonimi o esiti diversi da «esatta» elencali e chiedi all'utente quale intende, senza sceglierne uno. " +
   "Con origine fonte_documentata cita l'attribuzione riportata quando usi quei dati; catalogo_vinea_curato è una scheda verificata da un curatore Vinea, senza codice LWIN. " +
   "Il catalogo non fornisce annata, formato, vitigni, prezzo né valutazioni: se sono fra le lacune dillo e non inventarli. " +
-  "Se è presente una scheda documentata, vale solo per il candidato identificato: cita la fonte di ogni suo dato; ciò che aggiungi tu è un suggerimento, non un dato documentato.";
+  "Se è presente una scheda documentata, vale solo per il candidato identificato: cita la fonte di ogni suo dato; ciò che aggiungi tu è un suggerimento, non un dato documentato. " +
+  "Se la scheda contiene una composizione dei vitigni, è documentata dalla fonte indicata (per l'annata o per il vino in generale): riportala con la fonte, senza completarla né estenderla ad altre annate; senza composizione i vitigni restano una lacuna.";
 
 const LIVELLO_ESITO: Record<string, string> = {
   identificativo: "esatta",
@@ -233,11 +234,16 @@ export function candidatiDaRigheCanoniche(righe: unknown): CandidatoRicercaIn[] 
 // Dal database arrivano annate note e rivendicazioni ACCETTATE con la loro fonte (`vini_canonici_scheda_servizio`,
 // stessa visibilità della ricerca). Qui restano pochi campi chiusi, ripuliti e limitati: mai l'intero catalogo.
 
-export const LIMITI_SCHEDA = { annateMax: 12, datiMax: 10, valoreMax: 160, caratteriMax: 2000 } as const;
+export const LIMITI_SCHEDA = { annateMax: 12, datiMax: 10, valoreMax: 160, caratteriMax: 2000, composizioniMax: 6, vitigniPerComposizioneMax: 8 } as const;
+
+/** Composizione dei vitigni DOCUMENTATA da una fonte (WI-EXECUTION-19 B): per l'annata o per il vino, con la fonte; mai dedotta. */
+export type ComposizioneSommelier = { livello: "vino" | "annata"; annata?: number; composizione: string; fonte: string };
 
 export type SchedaDocumentata = {
   annate_note: (number | string)[];
   dati_documentati: { attributo: string; valore: string; fonte: string; annata?: number }[];
+  /** Presente solo se il server ha consegnato almeno una composizione documentata. */
+  vitigni?: ComposizioneSommelier[];
 };
 
 const ATTRIBUTI = new Set([
@@ -285,7 +291,34 @@ export function costruisciSchedaDocumentata(grezza: unknown): SchedaDocumentata 
     })
     .filter((d): d is NonNullable<typeof d> => d !== null)
     .slice(0, LIMITI_SCHEDA.datiMax);
-  return annate.length === 0 && dati.length === 0 ? null : { annate_note: annate, dati_documentati: dati };
+  const vitigni = costruisciComposizioni(grezza.vitigni);
+  return annate.length === 0 && dati.length === 0 && vitigni.length === 0
+    ? null
+    : { annate_note: annate, dati_documentati: dati, ...(vitigni.length > 0 ? { vitigni } : {}) };
+}
+
+/** Composizioni documentate: solo con fonte e livello noto; la percentuale solo se la fonte la dichiara. Forme inattese si scartano. */
+function costruisciComposizioni(grezzo: unknown): ComposizioneSommelier[] {
+  if (!Array.isArray(grezzo)) return [];
+  const risultato: ComposizioneSommelier[] = [];
+  for (const voce of grezzo.filter(oggetto).slice(0, LIMITI_SCHEDA.composizioniMax)) {
+    const livello = voce.livello === "annata" ? "annata" : voce.livello === "vino" ? "vino" : null;
+    const fonte = pulisci(voce.fonte, 80);
+    const anno = annataOnull(voce.anno);
+    if (!livello || !fonte || !Array.isArray(voce.vitigni) || (livello === "annata" && anno === null)) continue;
+    const nomi = voce.vitigni
+      .filter(oggetto)
+      .slice(0, LIMITI_SCHEDA.vitigniPerComposizioneMax)
+      .map((v) => {
+        const nome = pulisci(v.vitigno, 60) || pulisci(v.dichiarato, 60);
+        const p = v.percentuale;
+        return nome ? `${nome}${typeof p === "number" && Number.isFinite(p) && p > 0 && p <= 100 ? ` ${p}%` : ""}` : "";
+      })
+      .filter(Boolean);
+    if (nomi.length === 0) continue;
+    risultato.push({ livello, ...(livello === "annata" && anno !== null ? { annata: anno } : {}), composizione: pulisci(nomi.join(", "), LIMITI_SCHEDA.valoreMax), fonte });
+  }
+  return risultato;
 }
 
 /** JSON su una riga entro il tetto: si tolgono dati dal fondo; stringa vuota se non c'è nulla. */
@@ -295,6 +328,13 @@ export function serializzaSchedaDocumentata(scheda: SchedaDocumentata | null): s
   let testo = JSON.stringify(corrente);
   while (testo.length > LIMITI_SCHEDA.caratteriMax && corrente.dati_documentati.length > 0) {
     corrente = { ...corrente, dati_documentati: corrente.dati_documentati.slice(0, -1) };
+    testo = JSON.stringify(corrente);
+  }
+  // ancora troppo lunga: si tolgono le composizioni dal fondo (i dati documentati restano)
+  while (testo.length > LIMITI_SCHEDA.caratteriMax && corrente.vitigni && corrente.vitigni.length > 0) {
+    const vitigni = corrente.vitigni.slice(0, -1);
+    const { vitigni: _tolti, ...resto } = corrente;
+    corrente = vitigni.length > 0 ? { ...resto, vitigni } : resto;
     testo = JSON.stringify(corrente);
   }
   return testo;
