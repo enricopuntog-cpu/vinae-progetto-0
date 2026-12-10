@@ -430,6 +430,14 @@ wi019_runtime="$(E2E_DB_URL="$E2E_DB_URL" bash "$TESTS/wi019_runtime.sh")" \
   || { printf '%s\n' "$wi019_runtime" | tail -n 40; die "wi019 runtime del worker: fallito."; }
 printf '%s\n' "$wi019_runtime"
 summary "- $(printf '%s\n' "$wi019_runtime" | grep 'wi019 runtime del worker:' | tail -n 1)"
+# WI-EXECUTION-18 / Fase C (wi018c): il ciclo operativo del Company Brain con processi veri, dalla proposta dell'agente all'approvazione dell'admin,
+# all'applicazione con la porta del catalogo, alla riconciliazione e alla chiusura, fino alle anomalie persistenti del Data Quality; con la
+# credenziale vera dell'agente nulla di non autorizzato passa. Parte da brain e catalogo vuoti e pulisce. La riconciliazione ha anche la sua griglia.
+run_grid "wi018c riconciliazione dell'esecuzione (WI-EXECUTION-18)" wi018c_riconciliazione.sql 3
+wi018c_ciclo="$(E2E_DB_URL="$E2E_DB_URL" bash "$TESTS/wi018c_ciclo_operativo.sh")" \
+  || { printf '%s\n' "$wi018c_ciclo" | tail -n 40; die "wi018c ciclo operativo: fallito."; }
+printf '%s\n' "$wi018c_ciclo"
+summary "- $(printf '%s\n' "$wi018c_ciclo" | grep 'wi018c ciclo operativo del Company Brain:' | tail -n 1)"
 # WI-016 (wi016): infrastruttura AI — consenso persistente, percorso completo fino ai consumer, quarantena, orchestrazione
 # senza cicli, sospensioni, porta AI, ricerca, autenticità, mercato, Sentinel e Control Center. La prova di concorrenza usa
 # sessioni parallele vere, i worker Wine Research e Authenticity con login propri e l'osservatore indipendente.

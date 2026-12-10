@@ -188,3 +188,41 @@ I casi 14–20 non sono stati eseguiti contro il codice precedente (nessun RED m
 7. La chiave `vitigni` arriva a scheda e contesto del Sommelier; il vino collegato legge solo `dati_documentati` (dove la composizione compare nel valore grezzo).
 8. Nessuna misura delle prestazioni della ricerca per solo vitigno a 200.000 vini: farla prima di accendere la proiezione (come WI-014b).
 9. La scheda frontend non mostra ancora la chiave `vitigni` (la lacuna «Vitigni» resta visibile): lavoro di interfaccia fuori da questa fase.
+
+## Fase C — Company Brain operativo sul banco
+
+Migration additiva `20261223100000_wi_execution_18_c_riconciliazione.sql` (ledger atteso 195); griglia `supabase/tests/wi018c_riconciliazione.sql` (17 casi), prova
+end-to-end con processi veri `supabase/tests/wi018c_ciclo_operativo.sh` (24 controlli) e `wi018c_negativi.mjs`, tutte registrate in `12g_ci_run.sh`. Dati di prova sintetici;
+**nessun agente, worker, scheduler o notifica acceso in Production, nessun dato reale**. Nessuna tabella, nessun trigger, nessun privilegio nuovo; l'impronta LWIN
+`64e038526a78f44070a54498fd0ff607` resta invariata.
+
+**Il ciclo, provato dall'inizio alla fine** (`wi018c_ciclo_operativo.sh`, PostgreSQL e processi veri, login dell'agente con privilegi minimi):
+
+1. un agente nasce **spento** e non prende nulla finché non viene acceso (42501);
+2. il Catalog Manager (deterministico, nessuna AI) accoda e analizza la proposta al catalogo e la consegna **in approvazione** con evidenze e una proposta strutturata, senza eseguire nulla: proposta ancora aperta, zero vini, zero produttori;
+3. con la **credenziale vera dell'agente** dieci tentativi non autorizzati (approvare e confermare il proprio lavoro, aggiornare o cancellare task ed evidenze, riconciliare, applicare la proposta con la porta del curatore, scrivere nel catalogo, toccare le anomalie, disabilitare un agente) sono tutti negati con `42501`; dopo i tentativi nulla è cambiato;
+4. un admin di prova **approva**; l'approvazione da sola non applica nulla al catalogo;
+5. la **conferma prematura è rifiutata** (`55000`): la proposta non risulta ancora decisa nel catalogo (difetto corretto qui, sotto);
+6. il curatore applica la decisione con la porta del dominio (`catalogo_admin_proposta_decidi`): identità creata nel catalogo;
+7. la conferma dopo l'applicazione chiude il task (`completato`) e registra l'esito di **riconciliazione** (`conforme`) nel bus degli eventi: decisione, conferma e riconciliazione sono tre eventi tracciabili;
+8. il **Data Quality successivo** vede il produttore appena creato senza paese: anomalia `P3` aperta e task `qualita.scansione` accodato; il worker lo analizza con una credenziale che non vede il catalogo;
+9. una seconda scansione **non duplica**: l'anomalia persiste (occorrenze 2), un solo record, nessun task nuovo; l'admin la prende in carico (resta in carico alla scansione successiva) e può ignorarla solo con un motivo e per un tempo limitato;
+10. nessun dato reale, nessuna proiezione accesa, impronta della promozione invariata; i residui della prova sono zero (verificati dallo script).
+
+**Difetto corretto (RED sul banco prima, GREEN dopo).** La conferma «eseguito» di un task di proposta al catalogo era una dichiarazione dell'admin: nessuno verificava che il catalogo
+riflettesse la decisione. Ora `brain.task_reconcile` (interna, nessun `EXECUTE` per i ruoli applicativi) confronta la proposta dell'agente con lo stato della proposta nel catalogo e
+`azienda_admin_task_decidi` rifiuta `conferma_eseguito` con `55000` se la proposta è ancora aperta **e l'agente proponeva una modifica del catalogo** (`collega`, `crea`). Esiti: `conforme`, `difforme` (il curatore ha deciso altro, o collegato un altro vino: l'agente propone, non decide;
+la conferma passa e l'esito resta in evidenza), `non_eseguito` (blocca), `non_applicabile` (altro tipo di task, proposta ritirata o inesistente, azione sconosciuta o assente, oppure azione che chiede solo di guardare o attendere — conflitto, verifiche, quarantena, attesa — con la proposta ancora aperta). Mai `conforme` per default. Nell'esito e negli eventi entra solo un'azione di una lista chiusa (`altra` per il resto): il testo libero dell'agente non viene copiato nel registro. Sulla vecchia porta i casi 1–5 e 7 della griglia diventano rossi; sulla nuova 17/17.
+
+**SIGTERM su Linux.** La prova esiste già nel gate reale (`wi019_runtime.sh`, registrata in `12g_ci_run.sh`, gira su runner Linux): SIGTERM durante l'I/O con uscita pulita entro la grazia e
+annullamento della query, restituzione del lease, SIGTERM con I/O che si sblocca nella grazia, `docker stop` sulla stessa immagine con limiti di risorse (memoria, CPU, PID, filesystem di sola lettura).
+Su Windows quei casi sono saltati, in CI no. La Fase C non li duplica: aggiunge la prova del ciclo dopo l'approvazione.
+
+**Revisione indipendente** (`vinea-code-reviewer`, `vinea-security-auditor`): nessun critico. Corretti nella stessa release: vicolo cieco delle azioni che non chiedono una modifica (ora confermabili), default `conforme` su azione sconosciuta o nulla, proposta inesistente con esito proprio, confronto del vino in forma canonica, testo libero dell'agente non copiato negli eventi, `brain_worker` e `anon` aggiunti al controllo della migration, sei casi di griglia aggiunti (collega A/collegato B, crea/curatore collega, senza riferimento, attendi con proposta aperta, `annulla` su task bloccato, azione di 4000 caratteri) e l'azione proposta asserita nel ciclo end-to-end. Residuo accettato: finestra TOCTOU fra riconciliazione e transizione senza lock sulla proposta (al più un `55000` spurio, riprovabile; le transizioni di una proposta sono monotone).
+
+**Limiti.**
+1. La riconciliazione confronta lo stato della proposta, non l'intero contenuto: per «collega» verifica che sia collegata a *quel* vino; per «crea» che l'identità sia stata creata, non che i campi coincidano con quelli suggeriti.
+2. I task diversi da `catalogo.proposta` non hanno riconciliazione (`non_applicabile`): la scansione di qualità si chiude con la decisione dell'admin, la cura della causa dell'anomalia è un'altra azione.
+3. La chiusura di un'anomalia per rimozione della causa (produttore con paese) non è nel ciclo: non esiste una porta amministrativa del produttore, quindi la prova si ferma a «persistente, in carico, ignorata con motivo».
+4. Il worker usa regole deterministiche; nessun modello AI, nessuna chiamata di rete.
+5. Nessun ospite reale: il ciclo gira sul banco locale e nella CI, non su Railway (fase E).
