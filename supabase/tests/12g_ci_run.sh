@@ -445,6 +445,13 @@ wi018d_oss="$(E2E_DB_URL="$E2E_DB_URL" bash "$TESTS/wi018d_osservazione.sh")" \
   || { printf '%s\n' "$wi018d_oss" | tail -n 60; die "wi018d osservazione coordinata: fallita."; }
 printf '%s\n' "$wi018d_oss"
 summary "- $(printf '%s\n' "$wi018d_oss" | grep 'wi018d osservazione coordinata:' | tail -n 1)"
+# WI-EXECUTION-18 / Fase E (wi018e): il candidato del primo worker ospitato (Data Quality) come lo avvierebbe un ospite: immagine Linux costruita da zero,
+# sole variabili d'ambiente e comando di default (nessun flag di sicurezza, come su Railway), verifica dell'ambiente senza prendere lavoro, giro da cron,
+# sovrapposizione, limiti, scala dello spegnimento. Il SIGTERM resta in wi019_runtime.sh. Richiede Docker (in CI c'è).
+wi018e_cand="$(E2E_DB_URL="$E2E_DB_URL" bash "$TESTS/wi018e_candidato_ospitato.sh")" \
+  || { printf '%s\n' "$wi018e_cand" | tail -n 60; die "wi018e candidato del worker ospitato: fallito."; }
+printf '%s\n' "$wi018e_cand"
+summary "- $(printf '%s\n' "$wi018e_cand" | grep 'wi018e candidato del worker ospitato:' | tail -n 1)"
 # WI-016 (wi016): infrastruttura AI — consenso persistente, percorso completo fino ai consumer, quarantena, orchestrazione
 # senza cicli, sospensioni, porta AI, ricerca, autenticità, mercato, Sentinel e Control Center. La prova di concorrenza usa
 # sessioni parallele vere, i worker Wine Research e Authenticity con login propri e l'osservatore indipendente.

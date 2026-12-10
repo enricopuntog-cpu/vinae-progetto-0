@@ -530,3 +530,10 @@ diversamente da quanto l'agente suggerisce, e l'esito resta in evidenza. Dettagl
 Matrice di chi vede quale arresto (scheduler, Sentinel, worker, osservatore), con il caso **non coperto** — scheduler e osservatore fermi insieme — e la politica di
 escalation provata con un canale simulato: [`wine-intelligence/WI_EXECUTION_18_OPERATIONAL_READINESS.md`](wine-intelligence/WI_EXECUTION_18_OPERATIONAL_READINESS.md) (Fase D). Prova:
 `supabase/tests/wi018d_osservazione.sh` (45 controlli, processi veri). L'osservatore stampa `agenti_accesi`: un verde non dichiara operativo alcun agente.
+
+## 14. WI-EXECUTION-18 E: candidato del primo worker ospitato
+
+Il piano di §3.2 non cambia. Aggiunti `tools/company-brain/verifica-ambiente.mjs` (verifica dell'ambiente prima dell'interruttore: login, TLS, limite di due connessioni, nessun accesso ai domini,
+annullamento da una seconda sessione; sole risposte vero/falso) e la prova `supabase/tests/wi018e_candidato_ospitato.sh` (27 controlli: immagine Linux avviata come la avvierebbe Railway, giro da cron,
+sovrapposizione, limiti, scala dello spegnimento). Requisiti, evidenza, non provato e decisioni riservate al founder:
+[`wine-intelligence/WI_EXECUTION_18_OPERATIONAL_READINESS.md`](wine-intelligence/WI_EXECUTION_18_OPERATIONAL_READINESS.md) (Fase E). Nessun servizio, variabile, login o cron creato.

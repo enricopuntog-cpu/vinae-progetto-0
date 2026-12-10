@@ -268,3 +268,46 @@ Mutazione dell'osservatore (worker muto non più riportato): 3 controlli su 45 d
 - Il banco non ha `pg_cron`: l'attore `pg_cron:*` è simulato con la stessa funzione; il giro reale da `pg_cron` si osserva solo in Production (passo del founder).
 - Le P0 e P1 della prova sono segnalazioni di fixture (nessun controllo di Sentinel nasce P0).
 - Nessuna notifica reale, nessun fornitore, nessun segreto.
+
+## Fase E — candidato del primo worker ospitato (Data Quality)
+
+Il piano è quello del 5 dicembre (`docs/COMPANY_BRAIN.md` §3.2: un servizio Railway per agente, cron ogni 15 minuti, comando di default, login minimo): **non
+riprogettato**. La prova di SIGTERM e `docker stop` esiste già in `wi019_runtime.sh` (CI: 19/19) e non è riscritta. Mancavano due cose, ora presenti:
+
+1. **`tools/company-brain/verifica-ambiente.mjs`** (nell'immagine): verifica l'ambiente **prima** dell'interruttore, senza prendere lavoro, senza scrivere e senza leggere dati.
+   Risponde solo vero/falso (nessun nome, host o valore): TLS verificato fuori da loopback, login senza attributi elevati e non membro di ruoli amministrativi, limite di due
+   connessioni, membro di `brain_worker`, timeout di ruolo, nessun accesso al catalogo né alle tabelle del brain (42501), e **annullamento effettivo di una query da una seconda
+   sessione dello stesso login** — la strada che ferma un lavoro all'arresto dell'ospite, mai provata attraverso il pooler in modalità sessione. Esce 0 pronto, 1 non pronto,
+   2 non configurato o rifiutato (proprietario, `service_role`, porta 6543, senza CA).
+2. **`supabase/tests/wi018e_candidato_ospitato.sh`** (27 controlli, registrato in `12g_ci_run.sh`, Docker in CI): l'immagine costruita da zero su Linux e avviata **come la avvierebbe
+   Railway** — sole variabili d'ambiente, comando di default, nessun flag di sicurezza — contro un PostgreSQL di prova. RED: con il controllo del login ristretto reso sempre vero
+   la prova diventa rossa (26/27).
+
+### Requisiti del mandato → evidenza
+
+| Requisito | Evidenza (banco/CI) |
+|---|---|
+| Build Linux | immagine `oven/bun:1.3.14-alpine` costruita in prova: `Linux`, utente `bun` non root, Bun 1.3.14 |
+| Privilegio minimo | verifica dell'ambiente (login ristretto, `brain_worker`, nessun ruolo amministrativo, 42501 su catalogo, task e scritture del brain); un login CREATEROLE o con limite ≠ 2 risulta «non pronto» |
+| Isolamento | contenuto dell'immagine chiuso (nessun `.env`, certificato, chiave, SQL, log, JSON); nessuna variabile applicativa nell'immagine; segreti solo come variabili d'ambiente dell'ospite |
+| Limiti di risorse | giro riuscito anche con `--read-only --memory 256m --cpus 0.5 --pids-limit 128 --cap-drop ALL --no-new-privileges`, senza OOM; **senza** i flag (Railway) funziona lo stesso |
+| TLS | fuori da loopback: senza CA, con `sslmode` diverso da `verify-full` o sul pooler 6543 il contenitore rifiuta **prima** di connettersi (uscita 2); catena e nome verificati provati il 4/12 contro `aws-0-eu-west-1.pooler.supabase.com:5432` (sola negoziazione) |
+| Arresto | SIGTERM/`docker stop` durante l'I/O e nella grazia: `wi019_runtime.sh` (non riscritto); un giro termina da solo, entro secondi, con 0 |
+| Rollback e spegnimento | scala provata sul solo Data Quality: sospensione dal Control Center → `brain.disable_agent` → `nologin`; a ogni gradino il giro dopo è rifiutato (42501 / connessione) e il task resta in coda; la sospensione si toglie e si riprende. Rollback del codice = ridistribuire l'immagine precedente (nessuna migration collegata) |
+| Osservazione | Fase D: osservatore e Sentinel vedono il worker mai partito o fermo; il verde non lo dichiara operativo |
+| Compatibilità con il cron | un giro: sole variabili, comando di default, 0 e poi esce; coda vuota → 0 senza fare nulla; **due giri sovrapposti** → il task è preso una volta sola, nessun doppione |
+| Spento di default | senza interruttore uscita 2 «disattivato»; con interruttore ma agente spento nel database uscita 1 con 42501 e task intatto |
+
+Il giro dura secondi, quindi il cron ogni 15 minuti sta sotto le soglie del battito (30 minuti l'osservatore, 60 Sentinel).
+
+### Non provato (ambiente reale)
+Un servizio Railway reale; il login sul database ospitato e il limite di due connessioni attraverso il pooler (lo prova `verifica-ambiente.mjs` il giorno dell'attivazione); la CA del
+progetto in `VINEA_DB_CA_PEM` sul servizio; le metriche reali di CPU/memoria; l'assenza di `--read-only`, `cap-drop`, `no-new-privileges`, `pids-limit` su Railway (accettazione da scrivere, §3.2).
+
+### Decisioni riservate al founder per l'attivazione successiva (elenco, nulla è richiesto ora)
+1. Autorizzare il servizio Railway e il costo (stima ≈ 1 $/mese, dentro il credito Hobby; non è una fattura) e **accettare per iscritto** l'isolamento minore di Railway.
+2. Creare il login del Data Quality (`agente/registra.sql`, password con `\password`) e inserire lui `VINEA_AGENT_DATABASE_URL` (Session Pooler 5432, `sslmode=verify-full`) e `VINEA_DB_CA_PEM`;
+   cron 15 minuti, draining ≥ 10 s, watch paths come in §3.2.
+3. Eseguire una volta `verifica-ambiente.mjs` sul servizio e leggere «pronto»; solo dopo accendere l'agente nel database, fare il primo giro supervisionato `--max 1` e, per **ultima**, `VINEA_WORKER_ENABLED=true`.
+4. Scegliere il controllo di assenza esterno e il canale di avviso (lacuna della Fase D) **prima** di dichiarare il worker «sorvegliato».
+5. Decidere quando riprendere DATA READY: il Data Quality su un catalogo vuoto non produce nulla di utile, e il lavoro `qualita_catalogo` dello scheduler si accende solo dopo l'ambiente.
