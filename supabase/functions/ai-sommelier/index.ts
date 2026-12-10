@@ -250,7 +250,9 @@ const colonneBottiglia = (conCosto: boolean): string =>
   conCosto ? COLONNE_BOTTIGLIA.replace("override_preferenza,", "override_preferenza, acquisition_cost_cents,") : COLONNE_BOTTIGLIA;
 
 type Letto =
-  | { ok: true; blocco: string; istruzioni?: string; economia?: string }
+  // `economia` è PIGRA: la lettura costa una quota della porta dei prezzi, quindi parte solo quando il gateway AI ha concesso la
+  // prenotazione (WI-EXECUTION-19 C). Un gateway chiuso non la consuma.
+  | { ok: true; blocco: string; istruzioni?: string; economia?: () => Promise<string | undefined> }
   // `vuoto`: nessun contesto utilizzabile (catalogo spento/vuoto/in errore): si prosegue come il Sommelier generale.
   | { ok: true; vuoto: true }
   | { ok: false; status: number; corpo: Record<string, unknown> };
@@ -359,7 +361,7 @@ Dati documentati dal catalogo per questo vino (collegamento verificato):
 ${testoDati}`;
       }
     }
-    return { ok: true, blocco, economia: richiesta.economia ? await economiaVino(utente(), riga.slug, riga.formato, adesso) : undefined };
+    return { ok: true, blocco, economia: richiesta.economia ? () => economiaVino(utente(), riga.slug, riga.formato, adesso) : undefined };
   }
 
   // Cantina: il proprietario è `userId` e basta.
@@ -383,7 +385,7 @@ ${testoDati}`;
   const letturaLimitata = typeof count === "number" && count > righe.length;
   const { contesto, viniInclusi, soggettiInclusi } = costruisciContestoCantinaConVini(righe, messaggio, { annoCorrente, letturaLimitata });
   const arricchita = await cantinaDalCatalogo(supabase, contesto, viniInclusi);
-  const economia = richiesta.economia ? await economiaCantina(utente(), soggettiInclusi, richiesta.costo, adesso) : undefined;
+  const economia = richiesta.economia ? () => economiaCantina(utente(), soggettiInclusi, richiesta.costo, adesso) : undefined;
   return { ...(arricchita ?? { ok: true as const, blocco: serializzaContesto(contesto).testo }), economia };
 };
 
@@ -526,7 +528,14 @@ const rispondi = async ({ cors, supabase, userId, sessionId, messaggio, richiest
   // righe, cioè una conversazione senza memoria che sembra funzionare.
   const { data: contestoGrezzo, error: contestoError } = await supabase.rpc(
     "sommelier_contesto_leggi",
-    { p_owner_id: userId, p_session_id: sessionId, p_limite: CONTESTO_MESSAGGI },
+    {
+      p_owner_id: userId,
+      p_session_id: sessionId,
+      p_limite: CONTESTO_MESSAGGI,
+      // WI-EXECUTION-19 C: gli scambi nati con il costo personale nel contesto tornano al modello SOLO se il consenso al costo vale
+      // anche per questa richiesta. La cronologia visibile all'utente non cambia.
+      p_includi_costo: richiestaContesto?.tipo === "cantina" && richiestaContesto.economia && richiestaContesto.costo,
+    },
   );
   if (contestoError) {
     console.error("[ai-sommelier] lettura contesto fallita", { code: contestoError.code });
@@ -539,6 +548,7 @@ const rispondi = async ({ cors, supabase, userId, sessionId, messaggio, richiest
 
   let system = SYSTEM;
   let prompt = costruisciPrompt(contesto, messaggio);
+  let dopoPrenotazione: (() => Promise<{ system: string; prompt: string } | null>) | undefined;
   if (richiestaContesto) {
     // Lettura autorizzata PRIMA del fornitore: se fallisce non parte nessuna chiamata.
     let letto: Letto;
@@ -566,19 +576,24 @@ const rispondi = async ({ cors, supabase, userId, sessionId, messaggio, richiest
       if (letto.economia) {
         // WI-EXECUTION-18 F: il blocco economico è un'aggiunta. Se farebbe superare il tetto di ingresso del gateway, si lascia
         // fuori e il Sommelier risponde come prima: non deve mai peggiorare una risposta che prima passava.
-        const systemEco = system + PROMPT_ISTRUZIONI_ECONOMIA;
-        const promptEco = costruisciPromptConContesto(
-          `${letto.blocco}
+        // WI-EXECUTION-19 C: la lettura dei riferimenti (che consuma la quota della porta dei prezzi) avviene SOLO dopo che il
+        // gateway ha concesso la prenotazione: con budget, interruttore o kill switch chiusi non parte e non consuma nulla.
+        const leggiEconomia = letto.economia;
+        const systemBase = system;
+        const bloccoBase = letto.blocco;
+        dopoPrenotazione = async () => {
+          const economia = await leggiEconomia();
+          if (!economia) return null;
+          return {
+            system: systemBase + PROMPT_ISTRUZIONI_ECONOMIA,
+            prompt: costruisciPromptConContesto(
+              `${bloccoBase}
 Riferimenti economici (economia-v1, calcolati dal server):
-${letto.economia}`,
-          conversazione,
-        );
-        if (systemEco.length + promptEco.length <= ingresso.maxInputCaratteri) {
-          system = systemEco;
-          prompt = promptEco;
-        } else {
-          console.error("[ai-sommelier] riferimenti economici omessi: oltre il tetto di ingresso");
-        }
+${economia}`,
+              conversazione,
+            ),
+          };
+        };
       }
     }
   }
@@ -599,8 +614,11 @@ ${letto.economia}`,
     nonDisponibile: "Il Sommelier non è al momento disponibile.",
     segnaleClient,
     chiama: (provider, call) => provider.streamText(call),
+    dopoPrenotazione,
   });
   if (!chiamata.ok) return chiamata.risposta;
+  // il costo personale può essere nel blocco solo se il consenso c'era E il blocco economico è davvero partito
+  const conCosto = chiamata.arricchito && richiestaContesto?.tipo === "cantina" && richiestaContesto.economia && richiestaContesto.costo;
   const { richiestaId } = chiamata;
   const sorgente = chiamata.valore;
 
@@ -668,6 +686,8 @@ ${letto.economia}`,
           p_session_id: sessionId,
           p_domanda: messaggio,
           p_risposta: risposta,
+          // lo scambio nato con il costo non torna al modello se il consenso poi viene tolto (la cronologia visibile resta)
+          p_con_costo: conCosto,
         });
         if (error) {
           // Il testo è già arrivato all'utente: qui non si può più cambiare la

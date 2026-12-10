@@ -2564,10 +2564,12 @@ export type SommelierEsito = {
  * - `cantina`: `consenso` è letteralmente `true`, per quella richiesta soltanto.
  */
 export type RichiestaContestoSommelier =
-  | { tipo: "vino"; annuncioId: string }
+  /** WI-EXECUTION-19 C: `economia` chiede al SERVER i riferimenti di mercato; il browser non porta mai un prezzo né un costo. */
+  | { tipo: "vino"; annuncioId: string; economia?: boolean }
   /** WI-008: un vino del catalogo canonico scelto esplicitamente. Il server verifica il codice e rilegge i dati. */
   | { tipo: "ricerca"; produttore: string; nome: string; codice: string }
-  | { tipo: "cantina"; consenso: true };
+  /** `costo` (consenso al costo d'acquisto personale) ha senso solo con `economia`: lo impone `richiestaContestoServer`. */
+  | { tipo: "cantina"; consenso: true; economia?: boolean; costo?: boolean };
 
 export interface AiService {
   /** Abbinamento cibo-vino. Il catalogo lo risolve il server (7.8). */

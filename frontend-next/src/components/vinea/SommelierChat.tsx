@@ -14,7 +14,10 @@ import {
   ascoltaRichiesteSommelier,
   concediConsenso,
   consensoAttivo,
+  mercatoAmmesso,
   richiestaContestoServer,
+  SCELTE_MERCATO_SPENTE,
+  type ScelteMercato,
   type Consenso,
   type ContestoUi,
 } from "@/lib/phase10/sommelier-contesto-ui";
@@ -96,6 +99,8 @@ export default function SommelierChat({
   // sessione: logout, cambio account o nuova conversazione lo rendono inerte.
   const [contesto, setContesto] = useState<ContestoUi | null>(contestoIniziale);
   const [consenso, setConsenso] = useState<Consenso | null>(null);
+  // WI-EXECUTION-19 C: i due interruttori del contesto economico. Spenti per difetto, solo in memoria, mai in localStorage.
+  const [mercato, setMercato] = useState<ScelteMercato>(SCELTE_MERCATO_SPENTE);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -125,6 +130,24 @@ export default function SommelierChat({
     setInCorso(false);
   }, []);
   const consensoCantina = consensoAttivo(consenso, utenteCorrente, sessionId);
+  // Ciò che il contesto attuale consente di chiedere, e ciò che viene davvero chiesto: un interruttore rimasto acceso da un
+  // contesto o da un consenso che non c'è più non conta, e non si riaccende da solo quando il consenso torna.
+  const mercatoConsentito = mercatoAmmesso(contesto, consensoCantina);
+  const mercatoEffettivo: ScelteMercato = {
+    economia: mercato.economia && mercatoConsentito.economia,
+    costo: mercato.economia && mercato.costo && mercatoConsentito.costo,
+  };
+  useEffect(() => {
+    setMercato((m) => {
+      const economia = m.economia && mercatoConsentito.economia;
+      const costo = economia && m.costo && mercatoConsentito.costo;
+      return economia === m.economia && costo === m.costo ? m : { economia, costo };
+    });
+  }, [mercatoConsentito.economia, mercatoConsentito.costo]);
+  // un contesto nuovo o tolto riparte sempre da spento
+  useEffect(() => {
+    setMercato(SCELTE_MERCATO_SPENTE);
+  }, [contesto]);
 
   // Una richiesta dalla pagina cambia il contesto e NON porta con sé il consenso.
   useEffect(
@@ -276,7 +299,7 @@ export default function SommelierChat({
             messaggio,
             // Solo una RICHIESTA di contesto: il server rilegge e decide. Senza
             // consenso attivo la Cantina non viene chiesta affatto.
-            contesto: richiestaContestoServer(contesto, consensoCantina),
+            contesto: richiestaContestoServer(contesto, consensoCantina, mercatoEffettivo),
           },
           (delta) => {
             accumulato += delta;
@@ -295,7 +318,7 @@ export default function SommelierChat({
         }
       }
     },
-    [aiService, inCorso, sessionId, contesto, consensoCantina],
+    [aiService, inCorso, sessionId, contesto, consensoCantina, mercatoEffettivo.economia, mercatoEffettivo.costo],
   );
 
   const azzera = useCallback(async () => {
@@ -406,6 +429,10 @@ export default function SommelierChat({
           <ContestoAttivo
             contesto={contesto}
             consensoAttivo={consensoCantina}
+            mercato={mercatoEffettivo}
+            mercatoConsentito={mercatoConsentito}
+            onMercato={(economia) => setMercato({ economia, costo: economia ? mercato.costo : false })}
+            onCosto={(costo) => setMercato({ economia: mercato.economia, costo: costo && mercato.economia })}
             autenticato={utenteCorrente !== null}
             iaAttiva={AZIONI_IA_ABILITATE}
             onConsenti={() => setConsenso(concediConsenso(utenteCorrente, sessionId))}
@@ -529,6 +556,10 @@ export default function SommelierChat({
 function ContestoAttivo({
   contesto,
   consensoAttivo: consenso,
+  mercato,
+  mercatoConsentito,
+  onMercato,
+  onCosto,
   autenticato,
   iaAttiva,
   onConsenti,
@@ -537,6 +568,10 @@ function ContestoAttivo({
 }: {
   contesto: ContestoUi;
   consensoAttivo: boolean;
+  mercato: ScelteMercato;
+  mercatoConsentito: ScelteMercato;
+  onMercato: (acceso: boolean) => void;
+  onCosto: (acceso: boolean) => void;
   autenticato: boolean;
   /** Azioni AI accese: in Beta spente il consenso non ha niente da autorizzare. */
   iaAttiva: boolean;
@@ -590,8 +625,8 @@ function ContestoAttivo({
           <span>
             <span className="font-semibold">Il Sommelier vede la tua Cantina.</span> Usa vini, annate, formati,
             quantità, finestre di consumo (comprese le tue), preferenze e abbinamenti delle tue bottiglie, solo per
-            questa conversazione. Non condivide prezzi d&apos;acquisto, note, posizioni, foto né dati
-            dell&apos;account. Se il campione è parziale, te lo dirà. Le risposte restano nella cronologia finché non
+            questa conversazione. Non condivide note, posizioni, foto né dati dell&apos;account, e il costo
+            d&apos;acquisto solo se lo attivi qui sotto. Se il campione è parziale, te lo dirà. Le risposte restano nella cronologia finché non
             la cancelli; revocare ferma le letture future.
           </span>
         </p>
@@ -604,6 +639,42 @@ function ContestoAttivo({
           momento.
         </p>
       )}
+      {autenticato && iaAttiva && mercatoConsentito.economia ? (
+        <fieldset className="space-y-1.5" data-testid="sommelier-mercato" aria-label="Informazioni di mercato">
+          <label className="flex items-start gap-2">
+            <input
+              type="checkbox"
+              className="mt-0.5 h-3.5 w-3.5 accent-bordeaux"
+              checked={mercato.economia}
+              onChange={(e) => onMercato(e.target.checked)}
+              data-testid="sommelier-mercato-economia"
+            />
+            <span>
+              <span className="font-semibold">Includi informazioni di mercato</span> — il Sommelier riceve, calcolati
+              dal server, la stima da vendite concluse, i prezzi richiesti negli annunci e i riferimenti di listino e
+              d&apos;asta, ciascuno con la sua etichetta e solo come conteggi e sintesi: nessun venditore, acquirente o
+              fonte. Se un dato manca lo dirà.
+            </span>
+          </label>
+          {mercatoConsentito.costo ? (
+            <label className={`flex items-start gap-2 ${mercato.economia ? "" : "opacity-60"}`}>
+              <input
+                type="checkbox"
+                className="mt-0.5 h-3.5 w-3.5 accent-bordeaux"
+                checked={mercato.costo}
+                disabled={!mercato.economia}
+                onChange={(e) => onCosto(e.target.checked)}
+                data-testid="sommelier-mercato-costo"
+              />
+              <span>
+                <span className="font-semibold">Condividi il mio costo di acquisto</span> — solo per le bottiglie incluse,
+                e solo se è lo stesso su tutto il gruppo. Spegnendolo, dalla richiesta successiva il costo non viene più
+                inviato: le risposte già date restano nella cronologia visibile e non vengono cancellate.
+              </span>
+            </label>
+          ) : null}
+        </fieldset>
+      ) : null}
       <div className="flex flex-wrap gap-2">
         {contesto.tipo === "cantina" && autenticato && iaAttiva && !contesto.vuota ? (
           consenso ? (

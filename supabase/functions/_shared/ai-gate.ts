@@ -467,7 +467,7 @@ export const apriIngresso = async (
 };
 
 export type Governata<T> =
-  | { ok: true; valore: T; richiestaId: string; uso: () => AiUso | null; segnale: AbortSignal; termina: () => void }
+  | { ok: true; valore: T; richiestaId: string; uso: () => AiUso | null; segnale: AbortSignal; termina: () => void; arricchito: boolean }
   | { ok: false; risposta: Response };
 
 type OpzioniGovernata<T> = {
@@ -482,6 +482,13 @@ type OpzioniGovernata<T> = {
   nonDisponibile: string;
   segnaleClient: AbortSignal;
   chiama: (provider: AiProvider, call: AiCall) => Promise<T>;
+  /**
+   * WI-EXECUTION-19 C — un'aggiunta al messaggio che costa una lettura a quota (i riferimenti economici). Gira UNA volta, solo
+   * DOPO la prima prenotazione concessa: un gateway chiuso (budget, interruttore, kill switch, sospensione) non la esegue e quindi
+   * non consuma la quota della porta economica. Se restituisce testo oltre il tetto di ingresso o con dati riservati, o se fallisce,
+   * l'aggiunta si scarta e si chiama il fornitore con il messaggio di base.
+   */
+  dopoPrenotazione?: () => Promise<{ system: string; prompt: string } | null>;
 };
 
 /**
@@ -511,6 +518,10 @@ export const chiamataGovernata = async <T>(o: OpzioniGovernata<T>): Promise<Gove
   const segnale = AbortSignal.any([o.segnaleClient, scadenza.signal]);
   let trasferita = false;
   try {
+    let system = o.system;
+    let prompt = o.prompt;
+    let arricchito = false;
+    let aggiuntaTentata = false;
     const tentativi: (string | undefined)[] = Array.from({ length: o.ingresso.maxTentativi }, () => undefined);
     if (o.ingresso.modelloRiserva) tentativi.push(o.ingresso.modelloRiserva);
 
@@ -529,11 +540,27 @@ export const chiamataGovernata = async <T>(o: OpzioniGovernata<T>): Promise<Gove
       let uso: AiUso | null = null;
       let inoltrata = false;
       try {
+        if (o.dopoPrenotazione && !aggiuntaTentata) {
+          aggiuntaTentata = true;
+          try {
+            const aggiunta = await o.dopoPrenotazione();
+            if (aggiunta && aggiunta.system.length + aggiunta.prompt.length <= o.ingresso.maxInputCaratteri
+                && !rilevaDatiSensibili(aggiunta.system) && !rilevaDatiSensibili(aggiunta.prompt)) {
+              system = aggiunta.system;
+              prompt = aggiunta.prompt;
+              arricchito = true;
+            } else if (aggiunta) {
+              console.error("[ai] aggiunta al contesto omessa: oltre il tetto di ingresso o con dati riservati", { scope: o.scope });
+            }
+          } catch {
+            console.error("[ai] aggiunta al contesto non riuscita", { scope: o.scope });
+          }
+        }
         segnale.throwIfAborted();
         inoltrata = true;
         const valore = await attendiAi(o.chiama(provider, {
-          system: o.system,
-          prompt: o.prompt,
+          system,
+          prompt,
           segnale,
           requestId: requestIdOpaco(o.compito),
           onUso: (u) => {
@@ -542,7 +569,7 @@ export const chiamataGovernata = async <T>(o: OpzioniGovernata<T>): Promise<Gove
         }), segnale);
         segnale.throwIfAborted();
         trasferita = true;
-        return { ok: true, valore, richiestaId, uso: () => uso, segnale, termina };
+        return { ok: true, valore, richiestaId, uso: () => uso, segnale, termina, arricchito };
       } catch (errore) {
         // Fra prenotazione e invio c'è solo il controllo di annullamento: se la chiamata non è partita il consumo è
         // zero con certezza. Dopo l'invio un consumo non dichiarato resta ignoto e conta il massimo prenotato.

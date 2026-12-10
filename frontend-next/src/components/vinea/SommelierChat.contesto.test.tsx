@@ -259,3 +259,126 @@ describe("Sommelier della Cantina: consenso", () => {
     expect(depositi).not.toMatch(/consens|cantina/i);
   });
 });
+
+describe("Sommelier: informazioni di mercato e costo personale (WI-EXECUTION-19 C)", () => {
+  const spunta = (id: string) =>
+    act(async () => {
+      fireEvent.click(screen.getByTestId(id));
+    });
+  const acceso = (id: string) => (screen.getByTestId(id) as HTMLInputElement).checked;
+  const apriCantinaConsenso = async () => {
+    await apri();
+    await chiediDallaPagina({ tipo: "cantina", vuota: false });
+    await waitFor(() => screen.getByTestId("sommelier-consenso-concedi"));
+    await click("sommelier-consenso-concedi");
+  };
+
+  it("vino: l'interruttore c'è, nasce spento e il costo personale non esiste; acceso, la richiesta chiede solo economia", async () => {
+    await apri();
+    await chiediDallaPagina({ tipo: "vino", annuncioId: ANNUNCIO, etichetta: "x" });
+    await waitFor(() => screen.getByTestId("sommelier-mercato-economia"));
+    expect(acceso("sommelier-mercato-economia")).toBe(false);
+    expect(screen.queryByTestId("sommelier-mercato-costo")).toBeNull();
+    await scrivi("Quanto vale?");
+    expect(richieste[0].contesto).toEqual({ tipo: "vino", annuncioId: ANNUNCIO });
+    await waitFor(() => expect((screen.getByTestId("sommelier-input") as HTMLInputElement).disabled).toBe(false));
+    await spunta("sommelier-mercato-economia");
+    await scrivi("E adesso?");
+    expect(richieste[1].contesto).toEqual({ tipo: "vino", annuncioId: ANNUNCIO, economia: true });
+  });
+
+  it("catalogo (ricerca): nessun interruttore economico", async () => {
+    await apri();
+    await chiediDallaPagina({ tipo: "ricerca", produttore: "Gaja", nome: "Sorì Tildìn", codice: "1010003", etichetta: "x" });
+    await waitFor(() => screen.getByTestId("sommelier-contesto"));
+    expect(screen.queryByTestId("sommelier-mercato")).toBeNull();
+  });
+
+  it("Cantina senza consenso: nessun interruttore; con il consenso compaiono entrambi, spenti", async () => {
+    await apri();
+    await chiediDallaPagina({ tipo: "cantina", vuota: false });
+    await waitFor(() => screen.getByTestId("sommelier-consenso-concedi"));
+    expect(screen.queryByTestId("sommelier-mercato")).toBeNull();
+    await click("sommelier-consenso-concedi");
+    await waitFor(() => screen.getByTestId("sommelier-mercato-costo"));
+    expect(acceso("sommelier-mercato-economia")).toBe(false);
+    expect(acceso("sommelier-mercato-costo")).toBe(false);
+    expect((screen.getByTestId("sommelier-mercato-costo") as HTMLInputElement).disabled).toBe(true);
+    await scrivi("Cosa apro?");
+    expect(richieste[0].contesto).toEqual({ tipo: "cantina", consenso: true });
+  });
+
+  it("il costo si abilita solo con le informazioni di mercato accese e viaggia come consenso separato", async () => {
+    await apriCantinaConsenso();
+    await spunta("sommelier-mercato-economia");
+    expect((screen.getByTestId("sommelier-mercato-costo") as HTMLInputElement).disabled).toBe(false);
+    await scrivi("Quanto valgono?");
+    expect(richieste[0].contesto).toEqual({ tipo: "cantina", consenso: true, economia: true });
+    await waitFor(() => expect((screen.getByTestId("sommelier-input") as HTMLInputElement).disabled).toBe(false));
+    await spunta("sommelier-mercato-costo");
+    await scrivi("E rispetto a quanto le ho pagate?");
+    expect(richieste[1].contesto).toEqual({ tipo: "cantina", consenso: true, economia: true, costo: true });
+  });
+
+  it("spegnere le informazioni di mercato spegne anche il costo, e riaccenderle non lo riaccende", async () => {
+    await apriCantinaConsenso();
+    await spunta("sommelier-mercato-economia");
+    await spunta("sommelier-mercato-costo");
+    expect(acceso("sommelier-mercato-costo")).toBe(true);
+    await spunta("sommelier-mercato-economia");
+    await spunta("sommelier-mercato-economia");
+    expect(acceso("sommelier-mercato-costo")).toBe(false);
+    await scrivi("domanda");
+    expect(richieste[0].contesto).toEqual({ tipo: "cantina", consenso: true, economia: true });
+  });
+
+  it("togliere il costo: dalla richiesta successiva non viaggia più, e il testo non promette cancellazioni", async () => {
+    await apriCantinaConsenso();
+    await spunta("sommelier-mercato-economia");
+    await spunta("sommelier-mercato-costo");
+    await scrivi("con costo");
+    expect((richieste[0].contesto as Record<string, unknown>).costo).toBe(true);
+    await waitFor(() => expect((screen.getByTestId("sommelier-input") as HTMLInputElement).disabled).toBe(false));
+    await spunta("sommelier-mercato-costo");
+    await scrivi("senza costo");
+    expect(richieste[1].contesto).toEqual({ tipo: "cantina", consenso: true, economia: true });
+    const testo = screen.getByTestId("sommelier-mercato").textContent ?? "";
+    expect(testo).toContain("restano nella cronologia visibile e non vengono cancellate");
+    expect(testo).not.toMatch(/cancellat[oi] (dal|dal modello|retroattiv)/i);
+  });
+
+  it("revocare il consenso alla Cantina azzera gli interruttori: ridare il consenso li trova spenti", async () => {
+    await apriCantinaConsenso();
+    await spunta("sommelier-mercato-economia");
+    await spunta("sommelier-mercato-costo");
+    await click("sommelier-consenso-revoca");
+    expect(screen.queryByTestId("sommelier-mercato")).toBeNull();
+    await click("sommelier-consenso-concedi");
+    await waitFor(() => screen.getByTestId("sommelier-mercato-costo"));
+    expect(acceso("sommelier-mercato-economia")).toBe(false);
+    expect(acceso("sommelier-mercato-costo")).toBe(false);
+    await scrivi("domanda");
+    expect(richieste[0].contesto).toEqual({ tipo: "cantina", consenso: true });
+  });
+
+  it("un contesto nuovo dalla pagina e «Torna al Sommelier generale» ripartono da spento", async () => {
+    await apri();
+    await chiediDallaPagina({ tipo: "vino", annuncioId: ANNUNCIO, etichetta: "x" });
+    await waitFor(() => screen.getByTestId("sommelier-mercato-economia"));
+    await spunta("sommelier-mercato-economia");
+    expect(acceso("sommelier-mercato-economia")).toBe(true);
+    await chiediDallaPagina({ tipo: "vino", annuncioId: ANNUNCIO, etichetta: "y" });
+    expect(acceso("sommelier-mercato-economia")).toBe(false);
+    await spunta("sommelier-mercato-economia");
+    await click("sommelier-contesto-rimuovi");
+    await chiediDallaPagina({ tipo: "vino", annuncioId: ANNUNCIO, etichetta: "z" });
+    expect(acceso("sommelier-mercato-economia")).toBe(false);
+  });
+
+  it("nulla di economico finisce in localStorage", async () => {
+    await apriCantinaConsenso();
+    await spunta("sommelier-mercato-economia");
+    await spunta("sommelier-mercato-costo");
+    expect(JSON.stringify({ ...window.localStorage })).not.toMatch(/economia|costo|mercato/i);
+  });
+});
