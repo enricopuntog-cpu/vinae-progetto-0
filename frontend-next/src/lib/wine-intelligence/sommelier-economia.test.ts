@@ -12,7 +12,7 @@ const o = (categoria: OsservazioneRiferimento["categoria"], centesimi: number, x
 });
 const tre = (cat: OsservazioneRiferimento["categoria"], base: number, x: Partial<OsservazioneRiferimento> = {}) => [0, 1, 2].map((i) => o(cat, base + i * 1000, x));
 
-describe("WI-EXECUTION-15 F — contesto economico per il Sommelier (contratto, non collegato)", () => {
+describe("WI-EXECUTION-15 F — contesto economico per il Sommelier (contratto; collegato al server in WI-EXECUTION-18 F)", () => {
   it("senza dati: tutto non disponibile e dichiarato tale; nessun numero, il costo non condiviso", () => {
     const c = costruisciContestoEconomico(valutaRiferimenti(S, [], ADESSO));
     expect(c.valoreStimato).toEqual({ stato: "non_disponibile", motivo: "dati_insufficienti", vendite: 0, minimo: 5 });

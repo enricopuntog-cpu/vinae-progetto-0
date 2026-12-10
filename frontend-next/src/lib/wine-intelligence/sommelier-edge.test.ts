@@ -79,6 +79,26 @@ const risolvi = (q: Interrogazione, singola: boolean) => {
   return { data: singola ? (righe[0] ?? null) : righe, error: null, count: q.conteggio ? tutte.length : null };
 };
 
+// WI-EXECUTION-18 F: il client con l'identità dell'utente (chiave pubblica + token) e le porte dei riferimenti economici.
+let maxInputGateway = 20000;
+const creazioniClient: { chiave: string; autorizzazione: string | undefined }[] = [];
+let rpcUtente: { name: string; args: Record<string, unknown> }[];
+let portaVino: unknown;
+let portaCantina: unknown | ((voci: { slug: string; formato: string }[]) => unknown);
+let portaEconomicaKo: boolean;
+const fakeUtente = {
+  rpc: async (name: string, args: Record<string, unknown>) => {
+    rpcUtente.push({ name, args });
+    if (portaEconomicaKo) return { data: null, error: { code: "42501", message: "SEGRETO-DI-DB" } };
+    if (name === "prezzi_vino_riferimenti") return { data: portaVino, error: null };
+    if (name === "prezzi_cantina_riferimenti") {
+      const voci = args.p_voci as { slug: string; formato: string }[];
+      return { data: typeof portaCantina === "function" ? portaCantina(voci) : portaCantina, error: null };
+    }
+    throw new Error(`RPC utente non prevista: ${name}`);
+  },
+};
+
 const fakeSupabase = {
   auth: {
     getUser: async (token: string) =>
@@ -130,7 +150,7 @@ const fakeSupabase = {
     if (name === "ai_budget_esito" || name === "ai_budget_consuntivo") return { data: null, error: null };
     if (name === "ai_porta_apri") {
       return {
-        data: { esito: "consentito", porta_id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", max_tentativi: 1, modello_riserva: null, max_input_caratteri: 20000 },
+        data: { esito: "consentito", porta_id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", max_tentativi: 1, modello_riserva: null, max_input_caratteri: maxInputGateway },
         error: null,
       };
     }
@@ -240,6 +260,7 @@ const ENV: Record<string, string> = {
   AI_ALLOWED_ORIGINS: "http://localhost:3000",
   SUPABASE_URL: "http://127.0.0.1:54321",
   SUPABASE_SERVICE_ROLE_KEY: "service-role-test",
+  SUPABASE_ANON_KEY: "anon-test",
   OPENAI_API_KEY: "sk-FINTA-per-i-test",
   AI_MODEL_CHAT: "gpt-4.1-mini-2025-04-14",
 };
@@ -255,7 +276,13 @@ beforeAll(async () => {
   const slash = (p: string) => p.replace(/\\/g, "/");
   const fn = (p: string) => slash(join(radiceRepo, "supabase/functions", p));
   const stub = join(dir, "supabase-stub.ts");
-  writeFileSync(stub, "export const createClient = () => (globalThis as any).__fakeSupabase;\n");
+  writeFileSync(
+    stub,
+    "export const createClient = (_u: string, chiave: string, o?: any) => {\n" +
+      "  (globalThis as any).__creazioni.push({ chiave, autorizzazione: o?.global?.headers?.Authorization });\n" +
+      "  return chiave === 'anon-test' ? (globalThis as any).__fakeUtente : (globalThis as any).__fakeSupabase;\n" +
+      "};\n",
+  );
   const gate = join(dir, "ai-gate.ts");
   writeFileSync(
     gate,
@@ -271,11 +298,14 @@ beforeAll(async () => {
     .replace('"../_shared/ai-gate.ts"', JSON.stringify(slash(gate)))
     .replace('"../_shared/sommelier-contesto.ts"', JSON.stringify(fn("_shared/sommelier-contesto.ts")))
     .replace('"../_shared/ai-sicurezza.ts"', JSON.stringify(fn("_shared/ai-sicurezza.ts")))
-    .replace('"../_shared/sommelier-ricerca.ts"', JSON.stringify(fn("_shared/sommelier-ricerca.ts")));
+    .replace('"../_shared/sommelier-ricerca.ts"', JSON.stringify(fn("_shared/sommelier-ricerca.ts")))
+    .replace('"../_shared/sommelier-economia-lettura.ts"', JSON.stringify(fn("_shared/sommelier-economia-lettura.ts")));
   expect(sorgente).not.toContain('"../_shared/');
   const copia = join(dir, "index.ts");
   writeFileSync(copia, sorgente);
   (globalThis as unknown as { __fakeSupabase: unknown }).__fakeSupabase = fakeSupabase;
+  (globalThis as unknown as { __fakeUtente: unknown }).__fakeUtente = fakeUtente;
+  (globalThis as unknown as { __creazioni: unknown }).__creazioni = creazioniClient;
   globale.Deno = {
     env: { get: (name: string) => ENV[name] },
     serve: (h: Handler) => {
@@ -343,6 +373,12 @@ const bottigliaRiga = (owner: string, slug: string, extra: Riga = {}, vino: Riga
 
 beforeEach(() => {
   righeLog = [];
+  maxInputGateway = 20000;
+  creazioniClient.length = 0;
+  rpcUtente = [];
+  portaVino = { abilitata: false };
+  portaCantina = { abilitata: false };
+  portaEconomicaKo = false;
   vinoCollegato = null;
   vinoCollegatoKo = false;
   viniCollegati = {};
@@ -1422,3 +1458,243 @@ it("WI-017: frammenti periodici non prorogano la scadenza complessiva", async ()
   expect(rpcLog.filter((r) => r.name === "ai_budget_consuntivo").map((r) => r.args.p_esito))
     .toEqual(["guasto_fornitore"]);
 }, 2000);
+
+// ---- WI-EXECUTION-18 F — contesto economico economia-v1 lato server ----------------------
+
+let nOss = 0;
+const ossEco = (categoria: string, centesimi: number, extra: Record<string, unknown> = {}) => ({
+  id: `o${++nOss}`, categoria, centesimi, valuta: "eur", osservatoIl: new Date(Date.now() - 30 * 86_400_000).toISOString(),
+  fonte: `Casa-SEGRETA-${nOss}`, vinoId: "wine-1", annata: 2015, nonMillesimato: false, formatoMl: 750, lottoBottiglie: 1,
+  imposteIncluse: null, commissioniAstaCents: null, spedizioneCents: null, condizione: null, condizioneBase: null, evento: null, ...extra,
+});
+const soggettoEco = { vinoId: "wine-1", annata: 2015, formatoMl: 750, valuta: "eur" };
+const venduti5 = () => [0, 1, 2, 3, 4].map((i) => ossEco("transazione_conclusa", 20000 + i * 1000));
+const richiesti3 = () => [0, 1, 2].map((i) => ossEco("richiesto_privato", 30000 + i * 1000));
+const voceEco = (osservazioni: unknown[]) => ({ soggetto: soggettoEco, collegamento: true, nonCorrispondenti: 0, osservazioni });
+const portaAbilitata = (resto: Record<string, unknown>) => ({ abilitata: true, internaAbilitata: true, esternaAbilitata: true, ...resto });
+const bloccoEconomico = (prompt: string): string => prompt.slice(prompt.indexOf("Riferimenti economici (economia-v1"), prompt.indexOf("DATI_VINEA>>>"));
+const VINO_ECO = { tipo: "vino", annuncio_id: ANNUNCIO, economia: true };
+
+describe("WI-EXECUTION-18 F — Sommelier economia-v1: scheda del vino", () => {
+  it("il server legge i riferimenti con l'identità dell'utente e li etichetta: stima, richiesto, regole; nessuna fonte", async () => {
+    portaVino = portaAbilitata(voceEco([...venduti5(), ...richiesti3()]));
+    const r = await chiama({ contesto: VINO_ECO });
+    expect(r.status).toBe(200);
+    await r.text();
+    // client con chiave pubblica e il token dell'utente; le porte sono quelle del database, mai il client di servizio
+    expect(creazioniClient.filter((c) => c.chiave === "anon-test")).toEqual([{ chiave: "anon-test", autorizzazione: "Bearer token-a" }]);
+    expect(rpcUtente).toEqual([{ name: "prezzi_vino_riferimenti", args: { p_wine_slug: "annuncio-vino", p_formato: "0,75 L" } }]);
+    expect(rpcLog.some((x) => x.name.startsWith("prezzi_"))).toBe(false);
+    const { system, prompt } = chiamateProvider[0];
+    expect(system).toContain("economia-v1");
+    const eco = bloccoEconomico(prompt);
+    const c = JSON.parse(eco.slice(eco.indexOf("{"), eco.lastIndexOf("}") + 1));
+    expect(c.versione).toBe("economia-v1");
+    expect(c.valoreStimato).toMatchObject({ stato: "disponibile", medianaCents: 22000, vendite: 5 });
+    expect(c.prezzoRichiesto).toMatchObject({ stato: "disponibile", mediana: 31000 });
+    expect(c.prezzoRiferimento.listino).toEqual({ stato: "non_disponibile" });
+    expect(c.costoPersonale).toEqual({ stato: "non_condiviso" });
+    expect(c.regole.length).toBeGreaterThan(0);
+    expect(eco.length).toBeLessThanOrEqual(1700);
+    expect(prompt).not.toContain("Casa-SEGRETA");
+    expect(prompt).not.toContain("wine-1");
+    expect(fetchEstranei).toHaveLength(0);
+  });
+
+  it("il prezzo richiesto non diventa mai il valore: senza vendite concluse la stima è non disponibile", async () => {
+    portaVino = portaAbilitata(voceEco(richiesti3()));
+    await (await chiama({ contesto: VINO_ECO })).text();
+    const eco = bloccoEconomico(chiamateProvider[0].prompt);
+    const c = JSON.parse(eco.slice(eco.indexOf("{"), eco.lastIndexOf("}") + 1));
+    expect(c.valoreStimato.stato).toBe("non_disponibile");
+    expect(c.prezzoRichiesto).toMatchObject({ stato: "disponibile", mediana: 31000 });
+  });
+
+  it("senza la richiesta esplicita: nessun client utente, nessuna porta, prompt senza economia", async () => {
+    portaVino = portaAbilitata(voceEco(venduti5()));
+    await (await chiama({ contesto: { tipo: "vino", annuncio_id: ANNUNCIO } })).text();
+    expect(creazioniClient.filter((c) => c.chiave === "anon-test")).toHaveLength(0);
+    expect(rpcUtente).toHaveLength(0);
+    expect(chiamateProvider[0].prompt).not.toContain("economia-v1");
+    expect(chiamateProvider[0].system).not.toContain("economia-v1");
+  });
+
+  it("valori economici portati dal client sono ignorati: l'unico dato è quello letto dal server", async () => {
+    portaVino = portaAbilitata(voceEco(venduti5()));
+    await (await chiama({
+      contesto: { ...VINO_ECO, valore: 99999, prezzo: 88888, costo: 77777, valoreStimato: { medianaCents: 66666 }, economico: { medianaCents: 55555 } },
+      economico: { medianaCents: 44444 },
+      prezzo: 33333,
+    })).text();
+    const { prompt } = chiamateProvider[0];
+    for (const x of ["99999", "88888", "77777", "66666", "55555", "44444", "33333"]) expect(prompt).not.toContain(x);
+    expect(prompt).toContain('"medianaCents":22000');
+  });
+
+  it("tipi sbagliati o combinazioni senza senso: 400 prima di qualunque lettura", async () => {
+    const casi = [
+      { tipo: "vino", annuncio_id: ANNUNCIO, economia: "true" },
+      { tipo: "vino", annuncio_id: ANNUNCIO, economia: 1 },
+      { tipo: "vino", annuncio_id: ANNUNCIO, economia: true, consenso_costo: true },
+      { tipo: "cantina", consenso: true, economia: "true" },
+      { tipo: "cantina", consenso: true, consenso_costo: true },
+      { tipo: "cantina", consenso: true, economia: true, consenso_costo: "true" },
+      { tipo: "ricerca", nome: "Barolo", economia: true },
+    ];
+    for (const contesto of casi) {
+      const r = await chiama({ contesto });
+      expect(r.status).toBe(400);
+      expect(await r.json()).toEqual({ error: "Contesto non valido." });
+    }
+    expect(interrogazioni.filter((q) => q.tabella !== "profiles")).toHaveLength(0);
+    expect(rpcUtente).toHaveLength(0);
+    expect(chiamateProvider).toHaveLength(0);
+  });
+
+  it("porta spenta (interruttore o kill switch): il Sommelier risponde come prima, senza istruzioni economiche", async () => {
+    portaVino = { abilitata: false };
+    const r = await chiama({ contesto: VINO_ECO });
+    expect(r.status).toBe(200);
+    await r.text();
+    expect(rpcUtente).toHaveLength(1);
+    expect(chiamateProvider[0].prompt).not.toContain("economia-v1");
+    expect(chiamateProvider[0].system).not.toContain("economia-v1");
+    expect(chiamateProvider[0].prompt).toContain("DATI_VINEA");
+  });
+
+  it("porta in errore: nessun dettaglio del database in log né in risposta, la risposta arriva senza economia", async () => {
+    portaEconomicaKo = true;
+    const r = await chiama({ contesto: VINO_ECO });
+    expect(r.status).toBe(200);
+    expect(await r.text()).not.toContain("SEGRETO-DI-DB");
+    expect(righeLog.join("\n")).not.toContain("SEGRETO-DI-DB");
+    expect(chiamateProvider).toHaveLength(1);
+    expect(chiamateProvider[0].prompt).not.toContain("economia-v1");
+  });
+
+  it("configurazione incompleta (nessuna chiave pubblica): niente economia, nessun errore all'utente", async () => {
+    const prima = ENV.SUPABASE_ANON_KEY;
+    delete ENV.SUPABASE_ANON_KEY;
+    try {
+      portaVino = portaAbilitata(voceEco(venduti5()));
+      const r = await chiama({ contesto: VINO_ECO });
+      expect(r.status).toBe(200);
+      await r.text();
+      expect(rpcUtente).toHaveLength(0);
+      expect(chiamateProvider[0].prompt).not.toContain("economia-v1");
+    } finally {
+      ENV.SUPABASE_ANON_KEY = prima;
+    }
+  });
+
+  it("dati anomali dalla porta (campo in più): la riga si scarta intera, nessun numero inventato", async () => {
+    portaVino = portaAbilitata(voceEco([...venduti5().map((o) => ({ ...o, extra: "x" }))]));
+    await (await chiama({ contesto: VINO_ECO })).text();
+    const eco = bloccoEconomico(chiamateProvider[0].prompt);
+    const c = JSON.parse(eco.slice(eco.indexOf("{"), eco.lastIndexOf("}") + 1));
+    expect(c.valoreStimato.stato).toBe("non_disponibile");
+  });
+
+  it("il blocco economico è un'aggiunta: se supera il tetto di ingresso si omette e il resto passa come prima", async () => {
+    portaVino = portaAbilitata(voceEco(venduti5()));
+    await (await chiama({ contesto: VINO_ECO })).text();
+    const conEco = chiamateProvider[0].system.length + chiamateProvider[0].prompt.length;
+    chiamateProvider = [];
+    maxInputGateway = conEco - 1;
+    const r = await chiama({ contesto: VINO_ECO });
+    expect(r.status).toBe(200);
+    await r.text();
+    expect(chiamateProvider[0].prompt).not.toContain("economia-v1");
+    expect(chiamateProvider[0].system).not.toContain("economia-v1");
+  });
+
+  it("flag AI spento o limite orario: nessun client creato né porta letta", async () => {
+    ENV.AI_ENABLED = "false";
+    expect((await chiama({ contesto: VINO_ECO })).status).toBe(503);
+    ENV.AI_ENABLED = "true";
+    rateLimitKo = true;
+    expect((await chiama({ contesto: VINO_ECO })).status).toBe(429);
+    expect(creazioniClient.filter((c) => c.chiave === "anon-test")).toHaveLength(0);
+    expect(rpcUtente).toHaveLength(0);
+  });
+});
+
+describe("WI-EXECUTION-18 F — Sommelier economia-v1: Cantina", () => {
+  const voceDi = (osservazioni: unknown[]) => voceEco(osservazioni);
+
+  it("senza consenso al costo: la colonna non si legge e il costo non esiste nel prompt; una sola richiesta per i gruppi inclusi", async () => {
+    portaCantina = (voci: { slug: string; formato: string }[]) => portaAbilitata({ voci: voci.map((_, i) => voceDi(i === 0 ? venduti5() : [])) });
+    const r = await chiama({ contesto: { tipo: "cantina", consenso: true, economia: true } });
+    expect(r.status).toBe(200);
+    await r.text();
+    expect(lettureCantina()[0].select).not.toContain("acquisition_cost");
+    expect(lettureCantina()[0].filtri).toContainEqual(["eq", "owner_id", USER_A]);
+    expect(rpcUtente).toHaveLength(1);
+    const voci = rpcUtente[0].args.p_voci as { slug: string; formato: string }[];
+    expect(voci.map((v) => v.slug).sort()).toEqual(["a-barolo", "a-vermentino"]);
+    const { prompt, system } = chiamateProvider[0];
+    expect(system).toContain("economia-v1");
+    const eco = bloccoEconomico(prompt);
+    expect(eco).toContain('"gruppo":1');
+    expect(eco).toContain('"stato":"nessun_dato"');
+    expect(prompt).not.toContain("987654");
+    expect(prompt).not.toContain("Casa-SEGRETA");
+    expect(prompt).not.toContain("b-segreto");
+    expect(eco.length).toBeLessThanOrEqual(4300);
+  });
+
+  it("con il consenso al costo: la colonna si legge, il costo uniforme entra SOLO nel blocco economico; un gruppo con costi diversi resta non condiviso", async () => {
+    dati.bottle_units = [
+      bottigliaRiga(USER_A, "a-barolo", { acquisition_cost_cents: 5000 }),
+      bottigliaRiga(USER_A, "a-barolo", { acquisition_cost_cents: 5000 }),
+      bottigliaRiga(USER_A, "a-vermentino", { acquisition_cost_cents: 1200 }, { produttore: "Cantina Mare", nome: "Vermentino A" }),
+      bottigliaRiga(USER_A, "a-vermentino", { acquisition_cost_cents: 1500 }, { produttore: "Cantina Mare", nome: "Vermentino A" }),
+      bottigliaRiga(USER_B, "b-segreto", { acquisition_cost_cents: 424242 }, { produttore: "Produttore-SOLO-DI-B" }),
+    ];
+    portaCantina = (voci: { slug: string; formato: string }[]) => portaAbilitata({ voci: voci.map(() => voceDi(venduti5())) });
+    await (await chiama({ contesto: { tipo: "cantina", consenso: true, economia: true, consenso_costo: true } })).text();
+    expect(lettureCantina()[0].select).toContain("acquisition_cost_cents");
+    const { prompt } = chiamateProvider[0];
+    const eco = bloccoEconomico(prompt);
+    expect(eco).toContain('"costoPersonale":{"stato":"consentito","valuta":"eur","centesimi":5000}');
+    expect(eco).toContain('"costoPersonale":{"stato":"non_condiviso"}');
+    expect(prompt.split("5000").length - 1).toBe(1);
+    for (const x of ["1200", "1500", "424242"]) expect(prompt).not.toContain(x);
+    // il resto del contesto della Cantina non porta alcun costo
+    expect(prompt.slice(0, prompt.indexOf("Riferimenti economici"))).not.toContain("5000");
+  });
+
+  it("al più 4 gruppi con riferimenti, e la risposta della porta che non torna per numero di voci non produce economia", async () => {
+    dati.bottle_units = ["v1", "v2", "v3", "v4", "v5", "v6"].map((s, i) =>
+      bottigliaRiga(USER_A, s, {}, { produttore: `Produttore ${i}`, nome: `Nome ${i}` }));
+    portaCantina = (voci: { slug: string; formato: string }[]) => portaAbilitata({ voci: voci.map(() => voceDi(venduti5())) });
+    await (await chiama({ contesto: { tipo: "cantina", consenso: true, economia: true } })).text();
+    expect((rpcUtente[0].args.p_voci as unknown[]).length).toBe(4);
+    const eco = bloccoEconomico(chiamateProvider[0].prompt);
+    expect(eco.split('"gruppo":').length - 1).toBeLessThanOrEqual(4);
+    expect(eco.length).toBeLessThanOrEqual(4300);
+
+    chiamateProvider = [];
+    rpcUtente = [];
+    portaCantina = portaAbilitata({ voci: [voceDi(venduti5())] });
+    await (await chiama({ contesto: { tipo: "cantina", consenso: true, economia: true } })).text();
+    expect(chiamateProvider[0].prompt).not.toContain("economia-v1");
+  });
+
+  it("senza richiesta economica la Cantina resta identica a prima: nessuna porta di prezzo", async () => {
+    portaCantina = portaAbilitata({ voci: [] });
+    await (await chiama({ contesto: { tipo: "cantina", consenso: true } })).text();
+    expect(rpcUtente).toHaveLength(0);
+    expect(creazioniClient.filter((c) => c.chiave === "anon-test")).toHaveLength(0);
+    expect(lettureCantina()[0].select).not.toContain("acquisition_cost");
+    expect(chiamateProvider[0].prompt).not.toContain("economia-v1");
+  });
+
+  it("consenso alla Cantina mancante con economia richiesta: 400 consenso_richiesto, nessuna lettura", async () => {
+    const r = await chiama({ contesto: { tipo: "cantina", economia: true } });
+    expect(r.status).toBe(400);
+    expect(((await r.json()) as { code: string }).code).toBe("consenso_richiesto");
+    expect(lettureCantina()).toHaveLength(0);
+    expect(rpcUtente).toHaveLength(0);
+  });
+});

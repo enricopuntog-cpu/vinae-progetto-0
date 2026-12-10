@@ -92,6 +92,7 @@ const ENV: Record<string, string | undefined> = {
   AI_ALLOWED_ORIGINS: "http://localhost:3000",
   SUPABASE_URL: API,
   SUPABASE_SERVICE_ROLE_KEY: SERVICE,
+  SUPABASE_ANON_KEY: ANON,
   AI_MODEL_CHAT: "gpt-4.1-mini-2025-04-14",
   OPENAI_API_KEY: "sk-FINTA-per-la-prova",
 };
@@ -277,6 +278,61 @@ await prova("errore reale del database: risposta generica senza dettagli e nessu
   const testo = await r.text();
   assert.ok(!/postgres|pgrst|relation|column|SQL|SEGRETO|bottle_units/i.test(testo), `dettagli interni nella risposta: ${testo.slice(0, 120)}`);
   assert.equal(chiamateProvider.length, 0);
+});
+
+// WI-EXECUTION-18 F — riferimenti economici con la porta VERA e il token VERO dell'utente. Lo script della prova accende l'interruttore
+// dei riferimenti SOLO nello stack effimero e lo rispegne in uscita. La porta è concessa a `authenticated` e non a `service_role`: se la
+// function usasse il client di servizio, la porta rifiuterebbe e l'economia non comparirebbe mai.
+const bloccoEco = (prompt: string): string => prompt.slice(prompt.indexOf("Riferimenti economici (economia-v1"), prompt.indexOf("DATI_VINEA>>>"));
+const rpcEco = () => richiesteRest.filter((u) => u.includes("/rest/v1/rpc/prezzi_"));
+
+await prova("economia-v1 sulla Cantina: la porta vera risponde al token di A, i gruppi senza storico sono dichiarati «nessun_dato», nessun costo", async () => {
+  azzera();
+  const r = await chiama({ contesto: { tipo: "cantina", consenso: true, economia: true, valore: 99999, prezzo: 88888 } });
+  assert.equal(r.status, 200, await r.clone().text());
+  await r.text();
+  assert.equal(rpcEco().length, 1, "una sola richiesta alla porta dei riferimenti");
+  assert.ok(rpcEco()[0].includes("prezzi_cantina_riferimenti"));
+  const { prompt, system } = chiamateProvider[0];
+  assert.ok(system.includes("economia-v1"), "istruzioni economiche assenti");
+  const eco = bloccoEco(prompt);
+  assert.ok(eco.includes('"gruppo":1') && eco.includes('"gruppo":2'), eco.slice(0, 300));
+  assert.ok(eco.includes('"stato":"nessun_dato"'));
+  assert.ok(!/5100|99999|88888/.test(prompt), "un costo o un valore del client nel prompt");
+  assert.ok(!lettureCantina()[0].includes("acquisition_cost"), "colonna del costo letta senza consenso");
+  assert.ok(!prompt.includes(VINO_B));
+});
+
+await prova("economia-v1 con il consenso al costo: il costo uniforme del gruppo entra solo nel blocco economico", async () => {
+  azzera();
+  const r = await chiama({ contesto: { tipo: "cantina", consenso: true, economia: true, consenso_costo: true } });
+  assert.equal(r.status, 200, await r.clone().text());
+  await r.text();
+  assert.ok(lettureCantina()[0].includes("acquisition_cost_cents"), "colonna del costo non letta con il consenso");
+  const { prompt } = chiamateProvider[0];
+  const eco = bloccoEco(prompt);
+  assert.ok(eco.includes('"centesimi":5100'), eco.slice(0, 400));
+  assert.equal(prompt.split("5100").length - 1, 1, "il costo compare fuori dal blocco economico o più volte");
+  assert.ok(!prompt.slice(0, prompt.indexOf("Riferimenti economici")).includes("5100"));
+});
+
+await prova("senza la richiesta economica la porta dei prezzi non viene chiamata e il prompt non cambia", async () => {
+  azzera();
+  const r = await chiama({ contesto: { tipo: "cantina", consenso: true } });
+  await r.text();
+  assert.equal(rpcEco().length, 0);
+  assert.ok(!chiamateProvider[0].prompt.includes("economia-v1") && !chiamateProvider[0].system.includes("economia-v1"));
+});
+
+await prova("B con la propria richiesta economica non vede costi né vini di A", async () => {
+  azzera();
+  const r = await chiama({ contesto: { tipo: "cantina", consenso: true, economia: true, consenso_costo: true } }, B.token, "wi004-stack-sessione-b");
+  assert.equal(r.status, 200, await r.clone().text());
+  await r.text();
+  const { prompt } = chiamateProvider[0];
+  assert.ok(prompt.includes(VINO_B));
+  assert.ok(!prompt.includes("5100"));
+  for (const nome of VINO_A) assert.ok(!prompt.includes(nome));
 });
 
 await prova("nessuna richiesta fuori dallo stack locale e nessun host commerciale oltre al fornitore finto", () => {
