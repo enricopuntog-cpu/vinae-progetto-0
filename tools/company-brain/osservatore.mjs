@@ -52,13 +52,16 @@ try {
   const sql = new Bun.SQL({ ...connessione.opzioni, max: 1, connectionTimeout: 15 });
   const [riga] = await sql`select brain.heartbeat_minimo()::text as h`;
   await sql.end();
-  const giudizio = valutaHeartbeat(JSON.parse(riga.h));
+  const lettura = JSON.parse(riga.h);
+  const giudizio = valutaHeartbeat(lettura);
   const consegna = await battito(giudizio.verde);
   const presenza = await presenzaSeVerde(giudizio.verde);
   clearTimeout(scadenza);
   esci(giudizio.verde ? 0 : 1, {
     esito: giudizio.verde ? "verde" : "rosso",
     motivi: giudizio.motivi,
+    // Verde = la catena di osservazione è viva, NON «gli agenti lavorano»: il numero di agenti accesi lo dice a parte.
+    agenti_accesi: Number.isInteger(lettura?.agenti_accesi) ? lettura.agenti_accesi : null,
     battito: consegna,
     presenza,
   });

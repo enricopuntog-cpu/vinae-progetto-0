@@ -524,3 +524,9 @@ diversamente da quanto l'agente suggerisce, e l'esito resta in evidenza. Dettagl
 |---|---|
 | `supabase/tests/wi018c_riconciliazione.sql` | esiti della riconciliazione, blocco della conferma prematura, difforme, conflitto, ritirata, ACL, impronta |
 | `supabase/tests/wi018c_ciclo_operativo.sh` | ciclo completo con processi veri: analisi, approvazione, applicazione, riconciliazione, chiusura, Data Quality successivo, anomalie persistenti, dieci tentativi non autorizzati negati |
+
+## 13. WI-EXECUTION-18 D: osservazione coordinata
+
+Matrice di chi vede quale arresto (scheduler, Sentinel, worker, osservatore), con il caso **non coperto** — scheduler e osservatore fermi insieme — e la politica di
+escalation provata con un canale simulato: [`wine-intelligence/WI_EXECUTION_18_OPERATIONAL_READINESS.md`](wine-intelligence/WI_EXECUTION_18_OPERATIONAL_READINESS.md) (Fase D). Prova:
+`supabase/tests/wi018d_osservazione.sh` (45 controlli, processi veri). L'osservatore stampa `agenti_accesi`: un verde non dichiara operativo alcun agente.

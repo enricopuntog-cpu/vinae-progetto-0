@@ -226,3 +226,45 @@ Su Windows quei casi sono saltati, in CI no. La Fase C non li duplica: aggiunge 
 3. La chiusura di un'anomalia per rimozione della causa (produttore con paese) non è nel ciclo: non esiste una porta amministrativa del produttore, quindi la prova si ferma a «persistente, in carico, ignorata con motivo».
 4. Il worker usa regole deterministiche; nessun modello AI, nessuna chiamata di rete.
 5. Nessun ospite reale: il ciclo gira sul banco locale e nella CI, non su Railway (fase E).
+
+## Fase D — osservazione coordinata: chi si accorge di cosa
+
+Nessun componente nuovo: scheduler, Sentinel, heartbeat, osservatore indipendente, anomalie, politica di notifica e Founder Control Center
+esistono da WI-013…WI-019. La Fase D li fa girare **insieme, con processi veri e PostgreSQL**, e misura chi vede quale arresto
+(`supabase/tests/wi018d_osservazione.sh`, 45 controlli, registrato in `12g_ci_run.sh`; parte da brain vuoto e lavori spenti, ripristina scheduler,
+fonte e ruoli, verifica i residui). Una sola modifica al codice: l'osservatore stampa anche `agenti_accesi`, perché un verde significa
+«la catena di osservazione è viva», non «gli agenti lavorano».
+
+### Matrice dei fermi (misurata)
+
+| Che cosa non parte o si ferma | Chi lo vede | Come | Chi NON può vederlo |
+|---|---|---|---|
+| Scheduler mai partito | osservatore (`scheduler_mai_eseguito`), Control Center (`mai_eseguito`) | un tick a mano **non** conta come pianificato (solo l'attore `pg_cron*`) | Sentinel (dipende dallo scheduler) |
+| Scheduler fermo dopo l'avvio | osservatore (`scheduler_in_ritardo`), Control Center (`in_ritardo`) | letture passive del battito | Sentinel: senza giri non gira e non apre alcuna anomalia (provato) |
+| Sentinel mai eseguita / ferma, scheduler vivo | osservatore (`sentinel_mai_eseguita`, `sentinel_in_ritardo`), Control Center | conta solo l'ultima esecuzione **completa** | Sentinel stessa |
+| Worker acceso e mai partito | osservatore (`worker_senza_battito`), Sentinel (P2 `agente_senza_battito`), Control Center | `last_poll_at` assente = muto, anche a coda vuota | — (due controlli indipendenti) |
+| Worker fermo dopo l'avvio | osservatore (30 min), Sentinel (60 min) | l'anomalia si chiude da sola alla ripresa | — |
+| Osservatore mai partito o fermo | Sentinel (P2 `sorgente_monitor_ferma`, a fonte accesa, anche senza alcun battito mai ricevuto) | doppio dell'intervallo atteso | l'osservatore stesso |
+| **Scheduler e osservatore fermi insieme** | **nessuno, in modo attivo** | solo il Control Center, se qualcuno lo apre | tutti: **lacuna dichiarata**, richiede un controllo di assenza su un fornitore esterno (VPM-022C-OBS-01; scelta del founder) |
+
+Il battito di un worker non è lavoro: per il Control Center un agente acceso senza prese resta `acceso_senza_attivita` e `agenti.operativi = 0`.
+«Operativo» richiede una presa nelle ultime 24 ore; un verde dell'osservatore non lo dichiara. Un'anomalia sparita si chiude alla Sentinel
+successiva, una che ritorna si riapre.
+
+### Anomalie, escalation e notifiche simulate
+
+`notifiche.mjs --prova` (processo vero, login `brain_notify`): P0 subito, P1 una notifica, P2 in riepilogo, P3 nessuna; non registra nulla, e senza
+`--prova` esce con 2 (canale non scelto non è un verde). `wi018d_canale_simulato.mjs` usa piano e consegna veri con un canale **locale** (nessuna
+rete, rifiuta host non loopback): un canale che non conferma non produce recapiti (si ritenta), uno che conferma registra solo `simulato`; subito
+dopo non c'è nulla da ripetere; dopo 30 minuti senza presa in carico il P0 sale in escalation (P1 e P2 no); la presa in carico dal Control Center
+(`azienda_admin_anomalia_aggiorna`) la ferma. I login dell'osservatore e del notificatore non leggono tabelle del brain e l'osservatore non può
+registrare recapiti (42501).
+
+### RED
+Mutazione dell'osservatore (worker muto non più riportato): 3 controlli su 45 diventano rossi (42/45); ripristinato, 45/45.
+
+### Limiti e classificazione
+- **Prerequisito di attivazione:** un controllo di assenza esterno che copra il fermo simultaneo di scheduler e osservatore (e il canale di avviso: nessun canale è scelto). Senza di esso un'accensione reale resta «collaudata sul banco, non sorvegliata».
+- Il banco non ha `pg_cron`: l'attore `pg_cron:*` è simulato con la stessa funzione; il giro reale da `pg_cron` si osserva solo in Production (passo del founder).
+- Le P0 e P1 della prova sono segnalazioni di fixture (nessun controllo di Sentinel nasce P0).
+- Nessuna notifica reale, nessun fornitore, nessun segreto.
