@@ -100,7 +100,9 @@ export default function SommelierChat({
   const [contesto, setContesto] = useState<ContestoUi | null>(contestoIniziale);
   const [consenso, setConsenso] = useState<Consenso | null>(null);
   // WI-EXECUTION-19 C: i due interruttori del contesto economico. Spenti per difetto, solo in memoria, mai in localStorage.
-  const [mercato, setMercato] = useState<ScelteMercato>(SCELTE_MERCATO_SPENTE);
+  // Le scelte sono LEGATE al contesto per cui sono state fatte (`per`): un contesto diverso le rende inerti subito, nello stesso render, senza aspettare un effetto.
+  const [mercatoStato, setMercatoStato] = useState<{ per: ContestoUi | null; economia: boolean; costo: boolean }>({ per: contestoIniziale, ...SCELTE_MERCATO_SPENTE });
+  const mercato: ScelteMercato = mercatoStato.per === contesto ? mercatoStato : SCELTE_MERCATO_SPENTE;
   const scrollerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -133,21 +135,16 @@ export default function SommelierChat({
   // Ciò che il contesto attuale consente di chiedere, e ciò che viene davvero chiesto: un interruttore rimasto acceso da un
   // contesto o da un consenso che non c'è più non conta, e non si riaccende da solo quando il consenso torna.
   const mercatoConsentito = mercatoAmmesso(contesto, consensoCantina);
-  const mercatoEffettivo: ScelteMercato = {
-    economia: mercato.economia && mercatoConsentito.economia,
-    costo: mercato.economia && mercato.costo && mercatoConsentito.costo,
-  };
+  const economiaEffettiva = mercato.economia && mercatoConsentito.economia;
+  const costoEffettivo = mercato.economia && mercato.costo && mercatoConsentito.costo;
+  const mercatoEffettivo: ScelteMercato = { economia: economiaEffettiva, costo: costoEffettivo };
   useEffect(() => {
-    setMercato((m) => {
+    setMercatoStato((m) => {
       const economia = m.economia && mercatoConsentito.economia;
       const costo = economia && m.costo && mercatoConsentito.costo;
-      return economia === m.economia && costo === m.costo ? m : { economia, costo };
+      return economia === m.economia && costo === m.costo ? m : { per: m.per, economia, costo };
     });
   }, [mercatoConsentito.economia, mercatoConsentito.costo]);
-  // un contesto nuovo o tolto riparte sempre da spento
-  useEffect(() => {
-    setMercato(SCELTE_MERCATO_SPENTE);
-  }, [contesto]);
 
   // Una richiesta dalla pagina cambia il contesto e NON porta con sé il consenso.
   useEffect(
@@ -165,6 +162,7 @@ export default function SommelierChat({
   useEffect(() => {
     if (!aperto) {
       setConsenso(null);
+      setMercatoStato({ per: null, ...SCELTE_MERCATO_SPENTE });
       invalidaRisposta();
     }
   }, [aperto, invalidaRisposta]);
@@ -299,7 +297,7 @@ export default function SommelierChat({
             messaggio,
             // Solo una RICHIESTA di contesto: il server rilegge e decide. Senza
             // consenso attivo la Cantina non viene chiesta affatto.
-            contesto: richiestaContestoServer(contesto, consensoCantina, mercatoEffettivo),
+            contesto: richiestaContestoServer(contesto, consensoCantina, { economia: economiaEffettiva, costo: costoEffettivo }),
           },
           (delta) => {
             accumulato += delta;
@@ -318,7 +316,7 @@ export default function SommelierChat({
         }
       }
     },
-    [aiService, inCorso, sessionId, contesto, consensoCantina, mercatoEffettivo.economia, mercatoEffettivo.costo],
+    [aiService, inCorso, sessionId, contesto, consensoCantina, economiaEffettiva, costoEffettivo],
   );
 
   const azzera = useCallback(async () => {
@@ -431,8 +429,18 @@ export default function SommelierChat({
             consensoAttivo={consensoCantina}
             mercato={mercatoEffettivo}
             mercatoConsentito={mercatoConsentito}
-            onMercato={(economia) => setMercato({ economia, costo: economia ? mercato.costo : false })}
-            onCosto={(costo) => setMercato({ economia: mercato.economia, costo: costo && mercato.economia })}
+            onMercato={(economia) =>
+              setMercatoStato((m) => {
+                const att = m.per === contesto ? m : { per: contesto, ...SCELTE_MERCATO_SPENTE };
+                return { per: contesto, economia, costo: economia ? att.costo : false };
+              })
+            }
+            onCosto={(costo) =>
+              setMercatoStato((m) => {
+                const att = m.per === contesto ? m : { per: contesto, ...SCELTE_MERCATO_SPENTE };
+                return { per: contesto, economia: att.economia, costo: costo && att.economia };
+              })
+            }
             autenticato={utenteCorrente !== null}
             iaAttiva={AZIONI_IA_ABILITATE}
             onConsenti={() => setConsenso(concediConsenso(utenteCorrente, sessionId))}
@@ -593,8 +601,9 @@ function ContestoAttivo({
       {contesto.tipo === "vino" ? (
         <p>
           <span className="font-semibold">Stai chiedendo di: {contesto.etichetta || "questo vino"}.</span>{" "}
-          Il Sommelier usa la scheda Vinea di questo vino, senza prezzo né dati del venditore, e distingue ciò che è
-          registrato da ciò che è dichiarato o stimato.
+          {mercato.economia
+            ? "Il Sommelier usa la scheda Vinea di questo vino e le informazioni di mercato (prezzi richiesti dagli annunci e riferimenti), senza dati del venditore, e distingue ciò che è registrato da ciò che è dichiarato o stimato."
+            : "Il Sommelier usa la scheda Vinea di questo vino, senza prezzo né dati del venditore, e distingue ciò che è registrato da ciò che è dichiarato o stimato."}
         </p>
       ) : contesto.tipo === "ricerca" ? (
         <p>

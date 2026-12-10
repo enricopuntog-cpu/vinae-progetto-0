@@ -2,6 +2,7 @@ import { afterAll, afterEach, describe, expect, it } from "bun:test";
 import type { CandidatoVino } from "@/lib/vendi/foto-etichetta/candidati";
 import type { CercaPerCaratteristiche, RisultatoCaratteristiche } from "@/lib/vendi/ricerca-vini/caratteristiche";
 import type { Interpretazione } from "@/lib/vendi/ricerca-vini/interprete";
+import { indiceDaDizionario } from "@/lib/vendi/ricerca-vini/vitigni";
 import { apriDom, chiudiDom } from "@/test/dom";
 
 /**
@@ -168,7 +169,6 @@ describe("annata, formato, denominazione mostrati e inviati (WI-EXECUTION-17 E)"
 });
 
 describe("RicercaCaratteristiche: vitigno del dizionario (WI-EXECUTION-19 B)", () => {
-  const { indiceDaDizionario } = require("@/lib/vendi/ricerca-vini/vitigni") as typeof import("@/lib/vendi/ricerca-vini/vitigni");
   const indice = indiceDaDizionario([
     { nome: "Nebbiolo", chiavi: ["nebbiolo", "spanna"] },
     { nome: "Syrah", chiavi: ["shiraz", "syrah"] },

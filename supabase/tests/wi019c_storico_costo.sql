@@ -124,6 +124,20 @@ select pg_temp.rec(10, 'un valore nullo vale falso, in scrittura e in lettura (n
   and (select count(*) from public.sommelier_contesto_leggi('19c00000-0000-4000-8000-0000000000a1', 'sess-c-uno', 12, null)) = 4,
   '');
 
+-- 12. ritenzione: una riga nata con il costo e già scaduta si toglie alla scrittura successiva dello STESSO proprietario; le scadute senza costo e quelle di altri restano
+insert into public.sommelier_messaggi (owner_id, session_id, ruolo, contenuto, expires_at, con_costo) values
+  ('19c00000-0000-4000-8000-0000000000a1', 'sess-c-vecchia', 'utente', 'vecchia con costo', now() - interval '1 day', true),
+  ('19c00000-0000-4000-8000-0000000000a1', 'sess-c-vecchia', 'sommelier', 'vecchia risposta con costo', now() - interval '1 day', true),
+  ('19c00000-0000-4000-8000-0000000000a1', 'sess-c-vecchia2', 'utente', 'vecchia senza costo', now() - interval '1 day', false),
+  ('19c00000-0000-4000-8000-0000000000b2', 'sess-c-vecchia', 'utente', 'vecchia di B con costo', now() - interval '1 day', true);
+select public.sommelier_scambio_registra('19c00000-0000-4000-8000-0000000000a1', 'sess-c-nuova', 'Dr', 'Rr', false);
+select pg_temp.rec(12, 'le righe scadute nate con il costo si tolgono alla scrittura dello stesso proprietario; le scadute senza costo e quelle di un altro proprietario restano',
+  (select count(*) from public.sommelier_messaggi where owner_id = '19c00000-0000-4000-8000-0000000000a1' and con_costo and expires_at <= now()) = 0
+  and (select count(*) from public.sommelier_messaggi where owner_id = '19c00000-0000-4000-8000-0000000000a1' and session_id = 'sess-c-vecchia2') = 1
+  and (select count(*) from public.sommelier_messaggi where owner_id = '19c00000-0000-4000-8000-0000000000b2' and session_id = 'sess-c-vecchia') = 1
+  and (select count(*) from public.sommelier_messaggi where owner_id = '19c00000-0000-4000-8000-0000000000a1' and con_costo and expires_at > now()) > 0,
+  '');
+
 -- 11. impronta della promozione LWIN invariata
 select pg_temp.rec(11, 'l''impronta della promozione LWIN è invariata',
   catalog.promotion_logic_fingerprint('lwin-conservative-v1') = '64e038526a78f44070a54498fd0ff607',

@@ -56,6 +56,11 @@ begin
     raise exception 'Accesso non consentito.' using errcode = '42501';
   end if;
 
+  -- Ritenzione: le righe nate con il costo personale e già scadute non servono più a nessuno (la vista non le mostra) e contengono un dato finanziario personale:
+  -- si tolgono qui, ogni volta che lo stesso proprietario scrive. Solo le righe `con_costo` scadute di QUESTO proprietario; le altre restano come da decisione dell'11 agosto
+  -- (nessuna cancellazione fisica nel v0). Una conversazione abbandonata senza altre scritture non viene toccata: residuo dichiarato.
+  delete from public.sommelier_messaggi m where m.owner_id = p_owner_id and m.con_costo and m.expires_at <= now();
+
   insert into public.sommelier_messaggi (owner_id, session_id, ruolo, contenuto, expires_at, con_costo)
   values
     (p_owner_id, p_session_id, 'utente',    v_domanda,  v_scadenza, coalesce(p_con_costo, false)),
