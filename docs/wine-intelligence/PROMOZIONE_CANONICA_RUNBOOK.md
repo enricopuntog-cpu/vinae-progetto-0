@@ -14,7 +14,7 @@ File eseguibili: `tools/wine-catalog/promozione/` (`00`–`05`). Nessun nuovo mo
 | Elemento | Valore (Production, 26/11/2026, dopo `db0a455`) |
 |---|---|
 | Regola | `lwin-conservative-v1` |
-| Impronta corrente (28 funzioni + trigger) | `b87e7b516952bcd5cbda30f4779cc7c2` |
+| Impronta corrente (33 funzioni + trigger) | `64e038526a78f44070a54498fd0ff607` (valore storico `b87e7b51…` del 26/11: non approvare, vedi §4.1) |
 | Digest della vista dei candidati | `b352be426a3a32762fb7fa5140b7ee88` |
 | Fonte | `LIVEX-LWIN7`, CC BY 4.0, `authorized` |
 | Versione completa | run `1335acaa-72db-45fa-bba0-2dfdca7e545a`, 25/11/2026 20:53 UTC |
@@ -155,6 +155,10 @@ Una volta sola: installare il client `psql`; scaricare il certificato CA del pro
 Restore sintetico (`ripristino.sh`, CI) e restore dell'archivio Production sono prove diverse: la seconda, in un
 progetto isolato, resta una decisione di costo.
 
+## 4.4 Rivalidazione indipendente a ledger 199 (11/12/2026)
+
+Sessione indipendente (Opus, sola lettura; non ha partecipato a WI-DATA-01) sullo SHA `154c8cb` (albero identico a `5a7ed24`, testa della PR #378 su cui gira il run `48693563510`): **PASS** per codice, procedura 00–05 e prove CI (concorrenza 112/0, banco 159.614 vini in 39 lotti, ripristino sintetico con +100 vini dopo il restore). **Non** supera F-06, F-08b, F-08c né DATA READY. Il dettaglio per punto e i rilievi non bloccanti sono in `WI_DATA_02_ARRICCHIMENTO_E_RIVALIDAZIONE.md` §1; in particolare: `catalog.assign_official_lwin` può togliere un candidato dopo che `CANDIDATI_ATTESI` è stato fissato, e l'ultimo lotto si ferma con «creati X, attesi Y» (fail-closed): in quel caso si rilegge `00_stato.sql`, si ricalcola `CANDIDATI_ATTESI` con `promotion_simulation` e si riprende dallo stesso numero dopo `04`.
+
 ## 5. Esecuzione
 
 ### 5.1 Percorso amministrativo (vincolante, F-06)
@@ -249,7 +253,7 @@ Non c'è una finestra da richiudere a mano; `05` si esegue comunque.
 asserzioni: due esecuzioni dello stesso numero, client chiuso o ucciso, backend terminato, errore SQL, scadenze,
 client fermo prima del `COMMIT`, risposta persa, chiamate dirette, interruttore lasciato acceso, lock di import e di
 fusione, isolamento di sessione, soglie 1.000 e 5.000. Sulla procedura di `fa88ba8` (run 45831117460): **64 verdi,
-38 rosse**; su quella corretta (run 45832544122): **101 verdi, 0 rosse**.
+38 rosse**; su quella corretta (run 45832544122): **101 verdi, 0 rosse**; sul candidato a ledger 199 (run `48693563510`, 11/12/2026): **112 verdi, 0 rosse**.
 
 ### 5.7 Dopo il popolamento: pannelli amministrativi (misure del 5/12/2026)
 
