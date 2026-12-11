@@ -5,6 +5,11 @@
 # i tempi sono solo riportati: un runner di CI non è il compute di Production.
 #
 #   E2E_DB_URL=postgresql://…@127.0.0.1:PORT/postgres bash tools/wine-catalog/bench/promozione/banco.sh
+#
+# Variante «file reale» (solo locale, mai in CI): con LWIN_FILE=<LWINdatabase.xlsx già autorizzato, SHA-256 verificato dal
+# caricatore> la sorgente è il file vero caricato dal caricatore vero (lwin-load.mjs) invece della fixture sintetica; le cifre
+# storiche (159.614, 27.410, 4.206…) diventano un CONFRONTO che riporta le divergenze invece di fermare la corsa, e la ricerca
+# si misura con campioni reali (ricerca_catalogo_reale.sql). Senza LWIN_FILE il comportamento è quello di sempre.
 set -euo pipefail
 
 cd "$(dirname "$0")/../../../.."
@@ -25,7 +30,13 @@ sql() { q -c "$1"; }
 ora_ms() { date +%s%3N; }
 nota() { printf '%s\n' "$*" | tee -a "$RAPPORTO"; }
 fallisci() { echo "::error title=Banco promozione::$*" >&2; exit 1; }
-atteso() { [ "$2" = "$3" ] || fallisci "$1: ottenuto «$2», atteso «$3»"; echo "  ok  $1 = $2"; }
+LWIN_FILE="${LWIN_FILE:-}"
+DIVERGENZE="$LAVORO/divergenze.txt"; : > "$DIVERGENZE"
+if [ -n "$LWIN_FILE" ]; then
+  atteso() { if [ "$2" = "$3" ]; then echo "  ok  $1 = $2"; else echo "  DIVERGE $1: ottenuto «$2», storico «$3»" | tee -a "$DIVERGENZE"; fi; }
+else
+  atteso() { [ "$2" = "$3" ] || fallisci "$1: ottenuto «$2», atteso «$3»"; echo "  ok  $1 = $2"; }
+fi
 cronometra() { local t0; t0=$(ora_ms); sql "$1" > /dev/null; echo $(( $(ora_ms) - t0 )); }
 
 # Copia di un file della procedura con i segnaposto sostituiti; rifiuta segnaposto rimasti.
@@ -47,6 +58,7 @@ nota "## Banco della promozione canonica (sintetico, runner di CI)"
 nota ""
 nota "PostgreSQL $(sql 'show server_version'), shared_buffers $(sql 'show shared_buffers'), work_mem $(sql 'show work_mem')."
 
+if [ -z "$LWIN_FILE" ]; then
 echo "== A. Ricerca canonica a 200.000 vini sintetici (script WI-007 esistente, funzione attuale)"
 nota ""
 nota "### Ricerca a 200.000 vini (wi007_ricerca_canonica_prestazioni.sql)"
@@ -57,6 +69,13 @@ atteso "catalogo vuoto dopo il rollback" "$(sql 'select count(*) from catalog.wi
 
 echo "== B. Fixture di fonte con le RPC del caricatore"
 t0=$(ora_ms); q -f "$BANCO/fixture.sql" > /dev/null; nota "Fixture e import sintetico: $(( ($(ora_ms) - t0) / 1000 )) s."
+else
+echo "== B. Import del file LWIN REALE (SHA-256 verificato dal caricatore) con il caricatore vero"
+t0=$(ora_ms)
+CATALOG_DATABASE_URL="$E2E_DB_URL" bun tools/wine-catalog/lwin-load.mjs --input "$LWIN_FILE" --report "$LAVORO/report_load.json" > "$LAVORO/load.log" 2>&1 \
+  || { tail -n 5 "$LAVORO/load.log" >&2; fallisci "caricamento del file LWIN reale fallito"; }
+nota "Import del file LWIN reale: $(( ($(ora_ms) - t0) / 1000 )) s."
+fi
 atteso "record sorgente" "$(sql 'select count(*) from catalog.source_records')" 212894
 
 echo "== C. Simulazione ufficiale"
@@ -157,7 +176,7 @@ atteso "alias Combined" "$(sql "select count(*) from catalog.entity_aliases wher
 atteso "eccezioni" "$(sql 'select count(*) from catalog.promotion_exceptions')" 0
 SIM="$(sql "select catalog.promotion_simulation('LIVEX-LWIN7','lwin-conservative-v1',1)")"
 atteso "idonei rimasti" "$(campo "$SIM" .summary.eligible)" 0
-atteso "già promossi" "$(campo "$SIM" .summary.already_promoted)" 159614
+atteso "già promossi" "$(campo "$SIM" .summary.already_promoted)" "$CANDIDATI"
 nota ""
 nota "Coppie «possibile duplicato» aperte per il curatore: vini $(sql 'select count(*) from catalog.duplicate_candidates where wine_a is not null'), produttori $(sql 'select count(*) from catalog.duplicate_candidates where producer_a is not null')."
 nota "Dimensioni finali (byte, indici inclusi): wines $(sql "select pg_total_relation_size('catalog.wines')"), producers $(sql "select pg_total_relation_size('catalog.producers')"), entity_aliases $(sql "select pg_total_relation_size('catalog.entity_aliases')"), duplicate_candidates $(sql "select pg_total_relation_size('catalog.duplicate_candidates')"), canonical_events $(sql "select pg_total_relation_size('catalog.canonical_events')")."
@@ -178,9 +197,9 @@ atteso "registro coerente con i vini" "$(campo "$STATO" .registro.vini)" "$(camp
 echo "== I. Ricerca sul catalogo PROMOSSO dalla procedura (proiezione accesa solo nel banco)"
 sql "analyze" > /dev/null
 nota ""
-nota "### Ricerca sul catalogo sintetico promosso (159.614 vini)"
+nota "### Ricerca sul catalogo promosso (159.614 vini; campioni $([ -n "$LWIN_FILE" ] && echo reali || echo sintetici))"
 nota '```'
-q -f "$BANCO/ricerca.sql" | tee -a "$RAPPORTO"
+if [ -n "$LWIN_FILE" ]; then q -f "$BANCO/ricerca_catalogo_reale.sql" | tee -a "$RAPPORTO"; else q -f "$BANCO/ricerca.sql" | tee -a "$RAPPORTO"; fi
 nota '```'
 atteso "proiezione dopo le misure" "$(sql 'select enabled from catalog.public_projection_settings')" f
 
@@ -201,4 +220,7 @@ nota ""
 nota "Lettura del lotto a catalogo pieno, mediana di 3: heap ${H0} byte → ${M0} ms; dopo VACUUM FULL heap ${H1} byte → ${M1} ms."
 
 [ -n "${GITHUB_STEP_SUMMARY:-}" ] && cat "$RAPPORTO" >> "$GITHUB_STEP_SUMMARY"
+if [ -n "$LWIN_FILE" ]; then
+  echo "Divergenze dalle cifre storiche: $(wc -l < "$DIVERGENZE" | tr -d " ")"; cat "$DIVERGENZE"
+fi
 echo "BANCO PROMOZIONE: OK"
