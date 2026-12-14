@@ -7,6 +7,8 @@ import { prepare } from './pipeline.mjs';
 import { parseElidPages, ELID_PARSER_VERSION } from './adapters/elid.mjs';
 import { parseBclCsv, listingMonthFromName, BCL_PARSER_VERSION } from './adapters/bcl.mjs';
 import { ELID_SOURCE_CODE, BCL_SOURCE_CODE } from './profiles.mjs';
+import { parsePartnerCsv, PARTNER_PARSER_VERSION } from './adapters/partner-csv.mjs';
+import { decodeText } from './partner.mjs';
 
 export const ELID_PAGES_FILE = 'catalog-pages.jsonl';
 
@@ -26,6 +28,13 @@ export function loadSnapshot(dir) {
     const parsed = parseBclCsv(text, { ...ctx, listingMonth: listingMonthFromName(file.name) });
     if (manifest.parser_version !== BCL_PARSER_VERSION) parsed.stats.parser_version_changed_since_snapshot = manifest.parser_version;
     return { manifest, parsed, prepared: prepare(manifest.source_code, parsed), listingMonth: listingMonthFromName(file.name) };
+  }
+  if (manifest.source_kind === 'partner_file') {
+    const file = manifest.files.length === 1 ? manifest.files[0] : manifest.files.find((f) => f.name === 'partner-rows.csv');
+    const text = decodeText(readFileSync(join(dir, file.name)), manifest.encoding);
+    const parsed = parsePartnerCsv(text, { ...ctx, profile: manifest.partner, delimiter: manifest.delimiter });
+    if (!String(manifest.parser_version).startsWith(`${PARTNER_PARSER_VERSION}:`)) parsed.stats.parser_version_changed_since_snapshot = manifest.parser_version;
+    return { manifest, parsed, prepared: prepare(manifest.source_code, parsed) };
   }
   throw new Error('snapshot: fonte non gestita');
 }

@@ -1,12 +1,15 @@
 #!/usr/bin/env node
-// WI-EXECUTION-16/17 — acquisizione da fonti autorizzate (ELID, BC Liquor), un solo comando. Involucro sottile: la logica sta in
+// WI-EXECUTION-16/17, WI-DATA-03 — acquisizione da fonti autorizzate (file dei produttori, ELID, BC Liquor), un solo comando. Involucro sottile: la logica sta in
 // `acquisition/cli.mjs` (dipendenze iniettabili, provata senza rete e senza database).
 //
+//   node tools/wine-catalog/acquire.mjs fetch partner --file <file del produttore .csv|.xlsx> --profile <profilo.json> --root <cartella privata>
+//        [--catalog-date AAAA-MM-GG] [--complete] [--delimiter virgola|puntoevirgola] [--encoding utf-8|windows-1252]
 //   node tools/wine-catalog/acquire.mjs fetch elid --root <cartella privata> [--max 100] [--page 100] [--q <testo>] [--country-prefix IT] [--extend <snapshot>]
 //   node tools/wine-catalog/acquire.mjs fetch bcl  --root <cartella privata> --url <file ufficiale .csv>
 //   node tools/wine-catalog/acquire.mjs inspect <cartella snapshot>                                   (dry-run: nessuna scrittura)
 //   node tools/wine-catalog/acquire.mjs measure <cartella snapshot> --lwin <file LWIN locale> [--out <file privato>]   (sola lettura)
-//   VINEA_STAGING_DB_URL=<locale> bun tools/wine-catalog/acquire.mjs stage <cartella snapshot> [--allow-mass-removal]  (solo banco isolato)
+//   VINEA_STAGING_DB_URL=<locale> bun tools/wine-catalog/acquire.mjs stage <cartella snapshot> [--allow-mass-removal] [--takeover]  (solo banco isolato)
+//        [--confirm-over <id consegna corrente> --reason "<motivo>"]   (file produttore: applicare una consegna di ordine non dimostrabile)
 //
 // `fetch` scrive SOLO sul disco privato (fuori dal repository). `inspect` e `measure` non scrivono database. `stage` scrive lo
 // staging di un database LOCALE e ISOLATO (URL solo da ambiente; la guardia verifica anche che non ci siano utenti reali).

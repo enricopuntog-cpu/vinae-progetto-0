@@ -52,6 +52,16 @@ export function bclCoverage({ parsedAll }) {
 }
 
 /**
+ * File di un produttore (WI-DATA-03): parziale per difetto. «Completo» solo se chi consegna lo DICHIARA e nessuna riga è stata
+ * scartata: una riga persa farebbe ritirare un record che il produttore ha invece inviato.
+ */
+export function partnerCoverage({ declaredComplete, rows, rejected }) {
+  if (declaredComplete !== true) return { coverage: { ...PARTIAL }, declined: null };
+  const declined = rows === 0 ? 'nessuna_riga' : rejected > 0 ? 'righe_scartate' : null;
+  return { coverage: declined ? { ...PARTIAL } : { mode: 'complete', scope: null, proof: 'producer_declared_all_rows_accepted' }, declined };
+}
+
+/**
  * Copertura di un manifest: quella dichiarata se valida; per i manifest STORICI (senza blocco) la si ricava dai campi che già
  * avevano (`origin`, `stop`), mai in modo più generoso di prima; fonte sconosciuta = parziale.
  */
