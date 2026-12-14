@@ -153,6 +153,12 @@ function parseRow(body, shared) {
   return cells;
 }
 
+/** Quanti fogli di lavoro contiene il pacchetto (WI-DATA-03: chi legge un solo foglio deve saperlo). */
+export async function countXlsxSheets(path) {
+  const { entries } = await readCentralDirectory(path);
+  return [...entries.keys()].filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).length;
+}
+
 /** Emette { rowNumber, cells: string[] } per ogni riga del primo foglio. */
 export async function* readXlsxRows(path) {
   const { entries } = await readCentralDirectory(path);

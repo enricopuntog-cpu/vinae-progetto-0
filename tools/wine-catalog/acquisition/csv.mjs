@@ -1,4 +1,5 @@
 // WI-EXECUTION-16 — lettore CSV (RFC 4180) con limiti chiusi, per fonti non fidate.
+// WI-DATA-03: il separatore è la virgola (difetto, invariato per le fonti esistenti) oppure il punto e virgola, scelto dal chiamante.
 //
 // Niente `eval`, niente interpretazione di formule o di intestazioni: ogni cella è TESTO. Le righe con un numero di celle
 // diverso dall'intestazione sono scartate con un codice (mai riparate a occhio). I limiti rendono il lavoro prevedibile
@@ -10,7 +11,8 @@ export const CSV_LIMITS = Object.freeze({ max_bytes: 100 * 1024 * 1024, max_rows
  * Generatore di righe: `{ line, cells }` (line = numero della riga logica di partenza, da 1). Il testo è già decodificato
  * (UTF-8, BOM rimosso). Lancia `Error('csv_<codice>')` per i superamenti dei limiti e per le virgolette non chiuse.
  */
-export function* parseCsv(text, limits = CSV_LIMITS) {
+export function* parseCsv(text, limits = CSV_LIMITS, { delimiter = ',' } = {}) {
+  if (delimiter !== ',' && delimiter !== ';') throw new Error('csv_bad_delimiter');
   if (typeof text !== 'string') throw new Error('csv_not_text');
   if (text.length > limits.max_bytes) throw new Error('csv_too_large');
   let i = text.charCodeAt(0) === 0xfeff ? 1 : 0;
@@ -55,7 +57,7 @@ export function* parseCsv(text, limits = CSV_LIMITS) {
       i += 1;
       continue;
     }
-    if (c === ',') {
+    if (c === delimiter) {
       any = true;
       pushCell();
       i += 1;

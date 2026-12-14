@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-// WI-EXECUTION-16/17 — acquisizione da fonti autorizzate (ELID, BC Liquor), un solo comando. Involucro sottile: la logica sta in
+// WI-EXECUTION-16/17, WI-DATA-03 — acquisizione da fonti autorizzate (file dei produttori, ELID, BC Liquor), un solo comando. Involucro sottile: la logica sta in
 // `acquisition/cli.mjs` (dipendenze iniettabili, provata senza rete e senza database).
 //
+//   node tools/wine-catalog/acquire.mjs fetch partner --file <file del produttore .csv|.xlsx> --profile <profilo.json> --root <cartella privata>
+//        [--complete] [--delimiter virgola|puntoevirgola] [--encoding utf-8|windows-1252]
 //   node tools/wine-catalog/acquire.mjs fetch elid --root <cartella privata> [--max 100] [--page 100] [--q <testo>] [--country-prefix IT] [--extend <snapshot>]
 //   node tools/wine-catalog/acquire.mjs fetch bcl  --root <cartella privata> --url <file ufficiale .csv>
 //   node tools/wine-catalog/acquire.mjs inspect <cartella snapshot>                                   (dry-run: nessuna scrittura)

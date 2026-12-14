@@ -46,6 +46,12 @@ function zip(entries) {
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
 const col = (i) => String.fromCharCode(65 + i);
 
+/** Pacchetto xlsx con due fogli (contenuto irrilevante). */
+export function makeTwoSheetXlsx() {
+  const sheet = '<worksheet><sheetData/></worksheet>';
+  return zip([['xl/worksheets/sheet1.xml', sheet], ['xl/worksheets/sheet2.xml', sheet]]);
+}
+
 /** Pacchetto xlsx il cui foglio contiene esattamente `sheetXml` (anche malformato). */
 export function makeRawSheetXlsx(sheetXml) {
   return zip([['xl/worksheets/sheet1.xml', sheetXml]]);

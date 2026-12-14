@@ -12,6 +12,7 @@
 // La sola acquisizione di un file non autorizza la promozione.
 import { validateRecord, contentHashOf, canonicalJson } from './contract.mjs';
 import { PROFILES } from './profiles.mjs';
+import { PARTNER_CODE } from './adapters/partner-csv.mjs';
 import { acquisitionIdentity, summaryCoverage, validCoverage, coverageForManifest } from './coverage.mjs';
 
 export const IMPORTER_VERSION = 'WI-EXEC-16';
@@ -55,7 +56,7 @@ export function toStagingRow(record, raw) {
  * Restituisce righe di staging pronte, conteggi per categoria e gli scarti (codici, mai contenuti).
  */
 export function prepare(sourceCode, parsed) {
-  if (!PROFILES[sourceCode]) throw new Error('fonte sconosciuta');
+  if (!PROFILES[sourceCode] && !PARTNER_CODE.test(sourceCode)) throw new Error('fonte sconosciuta');
   const rows = [];
   const invalid = [];
   const eligibility = {};

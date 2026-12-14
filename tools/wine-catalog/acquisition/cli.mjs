@@ -9,11 +9,13 @@ import { acquireCatalog, ELID_PARSER_VERSION, AcquisitionStop } from './adapters
 import { fetchBclCsv, parseBclCsv, listingMonthFromName, BCL_PARSER_VERSION } from './adapters/bcl.mjs';
 import { ELID_PROFILE, BCL_PROFILE, ELID_SOURCE_CODE, BCL_SOURCE_CODE } from './profiles.mjs';
 import { loadSnapshot, ELID_PAGES_FILE } from './sources.mjs';
-import { stageToDatabase } from './pipeline.mjs';
 import { buildLwinIndex } from './lwin-index.mjs';
 import { measureElid, measureBcl } from './measure.mjs';
 import { recognizeCommercialProduct, commercialBenchmark } from './commercial.mjs';
-import { elidCoverage, bclCoverage, coverageForManifest } from './coverage.mjs';
+import { elidCoverage, bclCoverage, partnerCoverage, coverageForManifest } from './coverage.mjs';
+import { parsePartnerCsv } from './adapters/partner-csv.mjs';
+import { prepare, stageToDatabase } from './pipeline.mjs';
+import { loadPartnerProfile, readDelivery, releaseExpired, assertPartnerSourceAuthorized } from './partner.mjs';
 import { readLedger, recordRequest, withLock } from './ledger.mjs';
 import { stagingUrlFromEnv, assertIsolatedBench } from './staging-guard.mjs';
 
@@ -105,8 +107,50 @@ export async function runCli(argv, deps) {
     out(0, { esito: 'acquisito', creato: snap.created, snapshot: snap.dir, snapshot_sha256: snap.manifest.snapshot_sha256, acquisition_id: snap.manifest.acquisition_id, copertura: coverage.mode, parser: loaded.parsed.stats, mese_listino: loaded.listingMonth ?? null });
   }
 
+  // WI-DATA-03: il file consegnato da un produttore entra nello stesso percorso (snapshot → inspect → stage). Parziale per difetto.
+  async function fetchPartner() {
+    if (!arg('file') || !arg('profile') || !arg('root')) out(2, { esito: 'rifiutato', motivo: 'servono --file, --profile e --root' });
+    const root = assertPrivateRoot(arg('root'));
+    let profile;
+    let delivery;
+    try {
+      profile = loadPartnerProfile(arg('profile'), { now: deps.now() });
+      delivery = await readDelivery(arg('file'), { profile, delimiter: arg('delimiter'), encoding: arg('encoding', 'utf-8') });
+    } catch (e) {
+      if (e instanceof AcquisitionStop) out(2, { esito: 'rifiutato', motivo: e.reason, ...e.detail });
+      throw e;
+    }
+    const retrievedAt = new Date(deps.now()).toISOString();
+    const parsed = parsePartnerCsv(delivery.text, { profile, retrievedAt, snapshotSha256: '0'.repeat(64), delimiter: delivery.delimiter });
+    const invalid = prepare(profile.code, parsed).invalid.length;
+    const { coverage, declined } = partnerCoverage({ declaredComplete: has('complete'), rows: parsed.stats.accepted, rejected: parsed.stats.rejected + invalid });
+    const snap = createSnapshot({
+      rootDir: root, files: delivery.files, retrievedAt, parserVersion: delivery.parserVersion, coverage,
+      profile: { code: profile.code, name: profile.name, license: profile.license, license_url: profile.license_url, attribution: profile.attribution, verified_on: profile.release.signed_on },
+      extra: {
+        source_kind: 'partner_file', partner: profile, delimiter: parsed.stats.delimiter, encoding: delivery.encoding,
+        release: { document_sha256: profile.release.sha256, signed_on: profile.release.signed_on, approved_by: profile.release.approved_by,
+          approved_on: profile.release.approved_on, expires_on: profile.release.expires_on },
+      },
+    });
+    const loaded = loadSnapshot(snap.dir);
+    const s = loaded.parsed.stats;
+    // una riga con codice a barre è prova di PRODOTTO: il generatore di proposte non ne fa un vino. Va detto subito, non scoperto dopo.
+    const commercial = loaded.prepared.eligibility.commercial_product ?? 0;
+    out(0, {
+      esito: 'acquisito', creato: snap.created, snapshot: snap.dir, snapshot_sha256: snap.manifest.snapshot_sha256, acquisition_id: snap.manifest.acquisition_id,
+      copertura: coverage.mode, ...(declined ? { completezza_non_accettata: declined } : {}), parser: s, idoneita: loaded.prepared.eligibility,
+      ...(commercial ? { avvisi: [{ codice: 'righe_con_codice_a_barre_senza_proposta', righe: commercial }] } : {}),
+      riconciliazione: { righe: s.data_rows, accettate: s.accepted, scartate: s.rejected, duplicate_identiche: s.identical_duplicates,
+        scartate_in_validazione: loaded.prepared.invalid.length, quadra: s.data_rows === s.accepted + s.rejected + s.identical_duplicates },
+      scarti: loaded.parsed.rejected.slice(0, 50).map((x) => ({ riga: x.line, codice: x.code })),
+      rilievi: loaded.prepared.issues,
+    });
+  }
+
   try {
-    if (command === 'fetch' && target === 'elid') await fetchElid();
+    if (command === 'fetch' && target === 'partner') await fetchPartner();
+    else if (command === 'fetch' && target === 'elid') await fetchElid();
     else if (command === 'fetch' && target === 'bcl') await fetchBcl();
     else if (command === 'inspect' && target) {
       const loaded = loadSnapshot(target);
@@ -119,8 +163,9 @@ export async function runCli(argv, deps) {
       const idx = await (deps.buildLwinIndex ?? buildLwinIndex)(lwin);
       // si misurano i SOLI record che la validazione accetta (quelli che lo staging riceverebbe): i rifiutati sono contati a parte
       const recs = loaded.prepared.rows.map((r) => r.payload);
-      const report = loaded.manifest.source_code === ELID_SOURCE_CODE ? measureElid(recs, idx) : measureBcl(recs, loaded.parsed.economic ?? [], idx);
-      if (loaded.manifest.source_code !== ELID_SOURCE_CODE) {
+      const identityOnly = loaded.manifest.source_code === ELID_SOURCE_CODE || loaded.manifest.source_kind === 'partner_file';
+      const report = identityOnly ? measureElid(recs, idx) : measureBcl(recs, loaded.parsed.economic ?? [], idx);
+      if (!identityOnly) {
         // WI-EXECUTION-17 D: riconoscimento dei prodotti commerciali contro le identità note (solo candidati: nessuna identità nasce da un nome commerciale)
         const classes = {};
         for (const r of recs) { const c = recognizeCommercialProduct(r, idx).cls; classes[c] = (classes[c] ?? 0) + 1; }
@@ -149,17 +194,20 @@ export async function runCli(argv, deps) {
         out(2, { esito: 'rifiutato', motivo: String(e?.message ?? e).replace(/\s+/g, ' ').slice(0, 160) });
       }
       const loaded = loadSnapshot(target);
+      const partner = loaded.manifest.source_kind === 'partner_file' ? loaded.manifest.partner : null;
+      if (partner && releaseExpired(partner.release, deps.now())) out(2, { esito: 'rifiutato', motivo: 'liberatoria scaduta: nessuna scrittura' });
       // il database raggiunto deve essere un banco isolato, non solo un indirizzo loopback
       const admin = await deps.connectAdmin(url);
       try {
         await assertIsolatedBench(admin);
+        if (partner) await assertPartnerSourceAuthorized(admin, partner);
       } catch (e) {
         out(2, { esito: 'rifiutato', motivo: String(e?.message ?? e).replace(/\s+/g, ' ').slice(0, 160) });
       } finally {
         await admin.close();
       }
       const sourceCode = loaded.manifest.source_code;
-      const parserVersion = sourceCode === ELID_SOURCE_CODE ? ELID_PARSER_VERSION : sourceCode === BCL_SOURCE_CODE ? BCL_PARSER_VERSION : null;
+      const parserVersion = partner ? loaded.manifest.parser_version : sourceCode === ELID_SOURCE_CODE ? ELID_PARSER_VERSION : sourceCode === BCL_SOURCE_CODE ? BCL_PARSER_VERSION : null;
       const coverage = coverageForManifest(loaded.manifest);
       const db = await deps.connectLocal(url, { role: 'catalog_loader' });
       try {
@@ -169,7 +217,7 @@ export async function runCli(argv, deps) {
       } finally {
         await db.close();
       }
-    } else out(2, { esito: 'rifiutato', motivo: 'comando non riconosciuto (fetch elid|bcl, inspect, measure, benchmark, stage)' });
+    } else out(2, { esito: 'rifiutato', motivo: 'comando non riconosciuto (fetch partner|elid|bcl, inspect, measure, benchmark, stage)' });
   } catch (e) {
     if (e instanceof Exit) return { code: e.code, body: e.body };
     if (e instanceof AcquisitionStop) return { code: 1, body: { esito: 'fermata', motivo: e.reason, ...e.detail } };

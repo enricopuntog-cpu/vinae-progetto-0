@@ -4,14 +4,18 @@ import assert from 'node:assert/strict';
 import { parsePartnerCsv, parseGrapes, assertPartnerProfile, PARTNER_CSV_COLUMNS } from '../acquisition/adapters/partner-csv.mjs';
 import { validateRecord } from '../acquisition/contract.mjs';
 
-const PROFILE = { code: 'PARTNER-SINT', license: 'Licenza di contenuto di prova (sintetica)', attribution: 'Dati forniti dal produttore di prova', rights_signed_on: '2026-12-11' };
+const PROFILE = {
+  code: 'PARTNER-SINT', name: 'Produttore di prova', license: 'Licenza di contenuto di prova (sintetica)', attribution: 'Dati forniti dal produttore di prova',
+  producer_names: ['Produttore Prova', 'Produttore'], authorized_columns: [...PARTNER_CSV_COLUMNS],
+  release: { document: 'liberatoria.pdf', sha256: 'b'.repeat(64), signed_on: '2026-12-11', approved_by: 'approvatore di prova', approved_on: '2026-12-11' },
+};
 const CTX = { profile: PROFILE, retrievedAt: '2026-12-11T10:00:00.000Z', snapshotSha256: 'a'.repeat(64) };
 const HEAD = PARTNER_CSV_COLUMNS.join(',');
 const row = (o) => PARTNER_CSV_COLUMNS.map((c) => o[c] ?? '').join(',');
 
 test('profilo senza licenza, attribuzione o data della liberatoria: nessun record', () => {
   assert.throws(() => parsePartnerCsv(`${HEAD}\n`, { ...CTX, profile: { ...PROFILE, license: '' } }), /partner_profile_incomplete/);
-  assert.throws(() => parsePartnerCsv(`${HEAD}\n`, { ...CTX, profile: { ...PROFILE, rights_signed_on: 'ieri' } }), /partner_profile_incomplete/);
+  assert.throws(() => parsePartnerCsv(`${HEAD}\n`, { ...CTX, profile: { ...PROFILE, release: { ...PROFILE.release, signed_on: 'ieri' } } }), /partner_profile_incomplete/);
   assert.throws(() => assertPartnerProfile(null), /partner_profile_incomplete/);
 });
 
