@@ -250,6 +250,7 @@ function fakeDb({source = { authorization_status: 'authorized', license: LICENSE
     async query(text, params = []) {
       calls.push({ text, params });
       if (text.includes('auth.users')) return { rows: [{ real_users: realUsers }] };
+      if (text.includes("counts -> 'partner_delivery'")) return { rows: [] }; // nessuna consegna già applicata
       if (text.includes('from catalog.sources')) return { rows: source ? [source] : [] };
       if (text.includes('begin_import_run')) return { rows: [{ r: { mode: 'import', run_id: '00000000-0000-4000-8000-000000000001', attempt_no: 1 } }] };
       if (text.includes('stage_source_records')) return { rows: [{ r: { received: JSON.parse(params[1]).length } }] };

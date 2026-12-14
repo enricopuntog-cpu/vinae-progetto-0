@@ -83,10 +83,10 @@ async function xlsxAsCsv(path) {
 
 /**
  * Legge il file consegnato: `{ files, text, delimiter, encoding, parserVersion }`. `files` sono i byte che entrano nello
- * snapshot (l'originale com'è arrivato; per un XLSX anche le righe lette). Il modo di leggere entra nella versione del
- * parser: stesso file con un altro profilo o un'altra opzione = un'altra acquisizione.
+ * snapshot (l'originale com'è arrivato; per un XLSX anche le righe lette). Il modo di leggere e la data del catalogo entrano
+ * nella versione del parser: stesso file con un altro profilo, un'altra opzione o un'altra data = un'altra acquisizione.
  */
-export async function readDelivery(path, { profile, delimiter = null, encoding = 'utf-8' }) {
+export async function readDelivery(path, { profile, delimiter = null, encoding = 'utf-8', catalogDate = null }) {
   const bytes = privateFile(path, 'partner_file');
   if (delimiter !== null && !Object.hasOwn(DELIMITERS, delimiter)) throw new AcquisitionStop('unknown_delimiter');
   const xlsx = bytes.length > 4 && bytes.readUInt32LE(0) === 0x04034b50;
@@ -105,7 +105,7 @@ export async function readDelivery(path, { profile, delimiter = null, encoding =
     text = decodeText(bytes, encoding);
     files = [{ name: 'partner-file.csv', bytes }];
   }
-  const config = sha256(canonicalJson({ profile, delimiter: forced, encoding: xlsx ? null : encoding })).slice(0, 16);
+  const config = sha256(canonicalJson({ profile, delimiter: forced, encoding: xlsx ? null : encoding, catalog_date: catalogDate })).slice(0, 16);
   return { files, text, delimiter: forced, encoding: xlsx ? 'utf-8' : encoding, parserVersion: `${PARTNER_PARSER_VERSION}:${config}` };
 }
 

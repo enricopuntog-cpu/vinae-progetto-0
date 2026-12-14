@@ -17,6 +17,7 @@ import { parsePartnerCsv } from './adapters/partner-csv.mjs';
 import { prepare, stageToDatabase } from './pipeline.mjs';
 import { loadPartnerProfile, readDelivery, releaseExpired, assertPartnerSourceAuthorized } from './partner.mjs';
 import { readLedger, recordRequest, withLock } from './ledger.mjs';
+import { checkDeliveryOrder, DeliveryRefused, validCatalogDate } from './delivery-order.mjs';
 import { stagingUrlFromEnv, assertIsolatedBench } from './staging-guard.mjs';
 
 class Exit extends Error {
@@ -111,11 +112,14 @@ export async function runCli(argv, deps) {
   async function fetchPartner() {
     if (!arg('file') || !arg('profile') || !arg('root')) out(2, { esito: 'rifiutato', motivo: 'servono --file, --profile e --root' });
     const root = assertPrivateRoot(arg('root'));
+    // la data che il produttore dà al catalogo: è l'ordine delle consegne (l'ora dell'acquisizione locale non lo prova)
+    const catalogDate = has('catalog-date') ? arg('catalog-date') : null;
+    if (has('catalog-date') && !validCatalogDate(catalogDate, deps.now())) out(2, { esito: 'rifiutato', motivo: 'bad_catalog_date' });
     let profile;
     let delivery;
     try {
       profile = loadPartnerProfile(arg('profile'), { now: deps.now() });
-      delivery = await readDelivery(arg('file'), { profile, delimiter: arg('delimiter'), encoding: arg('encoding', 'utf-8') });
+      delivery = await readDelivery(arg('file'), { profile, delimiter: arg('delimiter'), encoding: arg('encoding', 'utf-8'), catalogDate });
     } catch (e) {
       if (e instanceof AcquisitionStop) out(2, { esito: 'rifiutato', motivo: e.reason, ...e.detail });
       throw e;
@@ -128,7 +132,7 @@ export async function runCli(argv, deps) {
       rootDir: root, files: delivery.files, retrievedAt, parserVersion: delivery.parserVersion, coverage,
       profile: { code: profile.code, name: profile.name, license: profile.license, license_url: profile.license_url, attribution: profile.attribution, verified_on: profile.release.signed_on },
       extra: {
-        source_kind: 'partner_file', partner: profile, delimiter: parsed.stats.delimiter, encoding: delivery.encoding,
+        source_kind: 'partner_file', partner: profile, delimiter: parsed.stats.delimiter, encoding: delivery.encoding, partner_delivery: { catalog_date: catalogDate },
         release: { document_sha256: profile.release.sha256, signed_on: profile.release.signed_on, approved_by: profile.release.approved_by,
           approved_on: profile.release.approved_on, expires_on: profile.release.expires_on },
       },
@@ -139,7 +143,7 @@ export async function runCli(argv, deps) {
     const commercial = loaded.prepared.eligibility.commercial_product ?? 0;
     out(0, {
       esito: 'acquisito', creato: snap.created, snapshot: snap.dir, snapshot_sha256: snap.manifest.snapshot_sha256, acquisition_id: snap.manifest.acquisition_id,
-      copertura: coverage.mode, ...(declined ? { completezza_non_accettata: declined } : {}), parser: s, idoneita: loaded.prepared.eligibility,
+      copertura: coverage.mode, ...(declined ? { completezza_non_accettata: declined } : {}), data_catalogo: catalogDate, parser: s, idoneita: loaded.prepared.eligibility,
       ...(commercial ? { avvisi: [{ codice: 'righe_con_codice_a_barre_senza_proposta', righe: commercial }] } : {}),
       riconciliazione: { righe: s.data_rows, accettate: s.accepted, scartate: s.rejected, duplicate_identiche: s.identical_duplicates,
         scartate_in_validazione: loaded.prepared.invalid.length, quadra: s.data_rows === s.accepted + s.rejected + s.identical_duplicates },
@@ -211,9 +215,14 @@ export async function runCli(argv, deps) {
       const coverage = coverageForManifest(loaded.manifest);
       const db = await deps.connectLocal(url, { role: 'catalog_loader' });
       try {
+        const guard = partner ? (conn) => checkDeliveryOrder(conn, { sourceCode, catalogDate: loaded.manifest.partner_delivery?.catalog_date ?? null,
+          rows: loaded.prepared.rows, confirmOver: has('confirm-over') ? arg('confirm-over') : null, reason: arg('reason') }) : null;
         const res = await stageToDatabase(db, { sourceCode, snapshot: { dir: target, manifest: loaded.manifest }, coverage, parserVersion, rows: loaded.prepared.rows,
-          expectedRows: loaded.prepared.rows.length, allowMassRemoval: has('allow-mass-removal') });
+          expectedRows: loaded.prepared.rows.length, allowMassRemoval: has('allow-mass-removal'), takeover: has('takeover'), guard });
         out(0, { esito: 'staging', copertura: coverage.mode, ...res });
+      } catch (e) {
+        if (e instanceof DeliveryRefused) out(2, { esito: 'rifiutato', motivo: 'ordine_consegne', ...e.detail });
+        throw e;
       } finally {
         await db.close();
       }

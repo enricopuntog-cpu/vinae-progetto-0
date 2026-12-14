@@ -89,7 +89,7 @@ const asJson = (v) => (typeof v === 'string' ? JSON.parse(v) : v);
  * Identità dello staging = identità dell'acquisizione (byte + ambito + modalità + versione del parser), non i soli byte: lo
  * stesso file riletto con un parser o un filtro diversi non viene saltato come «già corrente».
  */
-export async function stageToDatabase(db, { sourceCode, snapshot, rows, coverage, documentedRemovals = [], parserVersion = null, expectedRows = null, batchSize = DEFAULT_BATCH, takeover = false, allowMassRemoval = false, force = false, onProgress = () => {} }) {
+export async function stageToDatabase(db, { sourceCode, snapshot, rows, coverage, documentedRemovals = [], parserVersion = null, expectedRows = null, batchSize = DEFAULT_BATCH, takeover = false, allowMassRemoval = false, force = false, onProgress = () => {}, guard = null }) {
   if (!coverage) throw new Error('copertura dello snapshot non dichiarata: nessuna scrittura');
   if ((coverage.mode === 'complete' || coverage.mode === 'complete_scope') && !coverage.proof) throw new Error('copertura completa senza prova: nessuna scrittura');
   if (!validCoverage(coverage)) throw new Error('copertura dello snapshot non valida: nessuna scrittura');
@@ -107,6 +107,8 @@ export async function stageToDatabase(db, { sourceCode, snapshot, rows, coverage
   const runId = begin.run_id;
   const totals = { received: 0, new: 0, updated: 0, unchanged: 0, reappeared: 0 };
   try {
+    // controllo del chiamante a fonte già riservata (un solo tentativo per fonte): se rifiuta, il tentativo si chiude come fallito
+    const extra = guard ? await guard(db) : {};
     for (let i = 0; i < rows.length; i += batchSize) {
       const batch = rows.slice(i, i + batchSize).map(({ eligibility: _e, ...row }) => row);
       const r = await db.query('select catalog.stage_source_records($1::uuid, ($2::text)::jsonb) as r', [runId, JSON.stringify(batch)]);
@@ -114,12 +116,12 @@ export async function stageToDatabase(db, { sourceCode, snapshot, rows, coverage
       for (const k of Object.keys(totals)) totals[k] += Number(got[k] ?? 0);
       await onProgress({ written: totals.received });
     }
-    const summary = { importer_version: IMPORTER_VERSION, data_rows: expectedRows ?? rows.length, ...(allowMassRemoval && absence ? { allow_mass_removal: true } : {}), ...cover, staged: totals };
+    const summary = { importer_version: IMPORTER_VERSION, data_rows: expectedRows ?? rows.length, ...(allowMassRemoval && absence ? { allow_mass_removal: true } : {}), ...cover, staged: totals, ...extra };
     const fin = await db.query('select catalog.finish_import_run($1::uuid, $2::bigint, ($3::text)::jsonb) as r', [runId, rows.length, JSON.stringify(summary)]);
     return { mode: 'stage', run_id: runId, attempt_no: begin.attempt_no, distinct_external_ids: rows.length, staged: totals, result: asJson(fin.rows[0].r) };
   } catch (e) {
     try {
-      await db.query('select catalog.fail_import_run($1::uuid, $2)', [runId, `staging interrotto (${String(e?.errno ?? e?.code ?? 'errore').slice(0, 5)})`]);
+      await db.query('select catalog.fail_import_run($1::uuid, $2)', [runId, e?.ledger ?? `staging interrotto (${String(e?.errno ?? e?.code ?? 'errore').slice(0, 5)})`]);
     } catch {
       /* il tentativo resta running: lo riprende il takeover */
     }

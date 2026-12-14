@@ -223,7 +223,8 @@ export function parsePartnerCsv(text, ctx) {
     const a = parseAlcohol(cell('alcohol_pct'));
     if (g.code) issues.push({ code: g.code, field: 'grapes' });
     if (a.code) issues.push({ code: a.code, field: 'alcohol_pct' });
-    if (unreadableYear && !nv && (g.grapes || a.alcohol !== null)) {
+    // con «non millesimato» vale solo una sigla (NV): un'annata con cifre illeggibili resta un'annata che non sappiamo leggere
+    if (unreadableYear && (!nv || /\d/.test(yearRaw)) && (g.grapes || a.alcohol !== null)) {
       // il dato è di un'annata che non sappiamo leggere: non diventa del vino, né di un'altra annata
       issues.push({ code: 'vintage_data_excluded', field: 'vintage_year' });
     } else {
@@ -245,10 +246,19 @@ export function parsePartnerCsv(text, ctx) {
     const key = JSON.stringify([rec.producer, rec.wine, rec.geography, rec.classification, rec.vintage, rec.format, rec.grapes ?? null, rec.attributes ?? null, rec.barcodes]);
     const prev = seen.get(ref);
     if (prev !== undefined) {
-      if (prev === key) identicalDuplicates += 1; else { divergentDuplicates += 1; rejected.push({ line, code: 'divergent_duplicate' }); }
+      if (prev.key === key) identicalDuplicates += 1;
+      else {
+        divergentDuplicates += 1;
+        rejected.push({ line, code: 'divergent_duplicate' });
+        // lo stesso codice dice due cose: né la gradazione né i vitigni della prima riga sono certi
+        delete prev.record.attributes;
+        delete prev.record.grapes;
+        delete prev.record.grapes_scope;
+        if (!prev.issues.some((i) => i.code === 'divergent_duplicate_data_excluded')) prev.issues.push({ code: 'divergent_duplicate_data_excluded', field: 'record_ref' });
+      }
       continue;
     }
-    seen.set(ref, key);
+    seen.set(ref, { key, record: rec, issues });
     const raw = Object.fromEntries(PARTNER_CSV_COLUMNS.filter((c) => idx[c] >= 0).map((c) => [c, sanitizeRawValue(cell(c))]));
     records.push({ record: rec, issues, raw });
   }
