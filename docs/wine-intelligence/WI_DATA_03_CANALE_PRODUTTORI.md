@@ -42,7 +42,7 @@ Facoltative: `lwin7`, `country`, `region`, `sub_region`, `appellation`, `colour`
 
 Intestazioni diverse (anche italiane) si riconducono al contratto con `column_map` nel profilo.
 
-## 4. Autorizzazione (tre porte indipendenti)
+## 4. Autorizzazione (quattro porte indipendenti)
 
 1. **Profilo completo**: `code` (`PARTNER-…`), `name`, `license`, `attribution`, `producer_names`, `authorized_columns`,
    `release { document, sha256, signed_on, approved_by, approved_on, expires_on }`. Le colonne fuori perimetro non si leggono; un
@@ -55,6 +55,18 @@ Intestazioni diverse (anche italiane) si riconducono al contratto con `column_ma
 ```sql
 insert into catalog.sources (code, name, authorization_status, trust_tier, license, attribution_text)
 values ('PARTNER-XXX', '…', 'authorized', 3, '<licenza del profilo>', '<attribuzione del profilo>');
+```
+
+4. **Autorizzazione tecnica dell'import** (WI-PARTNER-RELEASE-01): distinta da quella legale. Senza di essa il database non apre né chiude
+   alcun tentativo sulla fonte, nemmeno con la fonte `authorized`. La emette il curatore con motivo ed esecutore, per al massimo 90 giorni;
+   l'ultimo evento decide; la revoca (tecnica, o legale della fonte) la spegne subito:
+
+```powershell
+bun tools/wine-catalog/acquire.mjs import-authorize PARTNER-XXX --until 2026-12-31T00:00:00Z --reason "<motivo>" --actor "<chi decide>"
+```
+
+```powershell
+bun tools/wine-catalog/acquire.mjs import-revoke PARTNER-XXX --reason "<motivo>" --actor "<chi decide>"
 ```
 
 Profilo, liberatoria e file del produttore stanno **fuori dal repository** (il comando li rifiuta se sono dentro).
@@ -103,18 +115,17 @@ Vitigni e gradazione nascono come proposte e si accettano una a una.
 
 ### Gradazione
 
-Il generatore non crea rivendicazioni di gradazione. Sul **solo banco locale** servono due file, in quest'ordine. Il primo
-(`partner-sostegno-gradazione.sql`, una volta per banco) corregge la lettura: una gradazione nata da un record di fonte si mostra
-solo finché quel record la dichiara ancora. Il secondo (`partner-gradazione.sql`) propone, e **si rifiuta di girare senza il primo**.
-Entrambi rifiutano un database con utenti reali.
+Il generatore non crea rivendicazioni di gradazione. La **lettura** corretta (una gradazione nata da un record di fonte si mostra solo
+finché quel record la dichiara ancora) è ora nel database, nella migration `20261225100000_wi_partner_release_01_a_sostegno_gradazione.sql`:
+scheda del vino, dati documentati del vino collegato, pannello amministrativo (`catalogo_admin_vino`, nuovo campo `corrente`),
+`catalogo_admin_code` e contesto di Wine Research (`catalog.research_context`) usano la stessa condizione. Il valore non più sostenuto
+resta nello storico, non è corrente. Il sostegno di un'altra fonte indipendente e autorizzata resta valido; formati o record discordi
+non sostengono nessun valore. Un record sostiene un vino solo se è quello che il curatore ha deciso (identità dell'identificativo di fonte,
+con il nome della proposta se c'è): il solo nome uguale non basta. Il controllo usa gli indici già presenti
+(`external_identifiers_source_record_active_key`, `source_records_source_id_external_id_key`, `external_identifiers_wine_idx`).
 
-```powershell
-docker cp tools/wine-catalog/partner-sostegno-gradazione.sql <contenitore-db>:/tmp/s.sql
-```
-
-```powershell
-docker exec <contenitore-db> psql -U postgres -d postgres -f /tmp/s.sql
-```
+Sul banco resta un solo file, `partner-gradazione.sql` (ruolo curatore, `-v codice=… -v attore=…`): propone i valori nuovi ed elenca quelli
+non più sostenuti; **si rifiuta di girare** se la migration non è installata. Rifiuta un database con utenti reali.
 
 ```powershell
 docker cp tools/wine-catalog/partner-gradazione.sql <contenitore-db>:/tmp/g.sql
@@ -156,8 +167,13 @@ Il file va rieseguito dopo ogni aggiornamento: propone i valori nuovi ed elenca 
 
 ### Ordine delle consegne
 
-Lo staging confronta la consegna con le consegne già applicate della stessa fonte, lette dal database (`import_runs.counts`, chiave
-`partner_delivery`): non usa la data di acquisizione locale. Si ferma quando l'ordine non è dimostrabile:
+La decisione è del **database**, nella porta di chiusura `catalog.partner_import_finish` (unica via di chiusura per le fonti `PARTNER-…`;
+`finish_import_run` resta per le altre fonti). La porta ricalcola dallo staging di quel tentativo l'impronta di contenuto e i produttori
+(non si fida del riepilogo del chiamante), li confronta con le consegne già applicate della stessa fonte (`import_runs.counts`, chiave
+`partner_delivery`, scritta solo dalla porta) e rifiuta con codice `VD001` e un dettaglio in JSON quando l'ordine non è dimostrabile.
+Un trigger sulle tabelle di fonte e sui tentativi impedisce a chi non passa dalla porta (il ruolo caricatore) di scrivere record o di
+chiudere un tentativo Partner a mano. Concorrenza: lock della fonte, poi riga del tentativo, poi lock di dominio per l'identità del
+produttore tra fonti diverse (prova con sessioni vere: `supabase/tests/wi021b_concorrenza.sh`).
 
 | `cause` | Significato |
 |---|---|
@@ -167,30 +183,31 @@ Lo staging confronta la consegna con le consegne già applicate della stessa fon
 | `contenuto_gia_superato` | stesse righe di una consegna già sostituita |
 | `record_tornano_a_valori_precedenti` | almeno un record tornerebbe a un contenuto che aveva già lasciato (anche con data nuova) |
 | `record_ritirati_che_ricompaiono` | un record ritirato ricompare identico: può essere un file vecchio ritoccato |
+| `produttore_nuovo_nella_fonte` | un produttore che la fonte non aveva mai consegnato |
+| `identita_produttore_ambigua` | **non derogabile**: lo stesso produttore sta già sotto un'altra fonte Partner |
 
-**Ripristino intenzionale.** È diverso da un'importazione: si ripete lo `stage` indicando la consegna che si sta scavalcando (la dà
-il rifiuto, in `consegna_corrente.id`) e il motivo. Decisione e motivo restano registrati sull'import. Lo stesso comando, dopo
-un'altra consegna, non vale più.
+**Ripristino intenzionale.** È una decisione del curatore, separata dall'import ordinario (che rifiuta `--confirm-over` e `--reason`).
+Il comando `restore` emette, col ruolo curatore, una decisione **legata alla consegna corrente** (`--confirm-over`, la dà il rifiuto in
+`consegna_corrente.id`) **e al contenuto della consegna da applicare** (impronta), con motivo ed esecutore; vale 12 ore, **una volta sola**,
+e non scrive nessun record. Poi si ripete lo `stage` dello stesso snapshot, senza opzioni: la porta consuma la decisione e registra
+sull'import consegna scavalcata, motivo ed esecutore. Una decisione per un'altra consegna, per altro contenuto, scaduta o già usata non vale.
+L'identità del produttore non è derogabile.
 
 ```powershell
-bun tools/wine-catalog/acquire.mjs stage <snapshot> --confirm-over <id-consegna-corrente> --reason "<motivo>"
+bun tools/wine-catalog/acquire.mjs restore <snapshot> --confirm-over <id-consegna-corrente> --reason "<motivo>" --actor "<chi decide>"
 ```
 
-Limiti: il controllo vive nel comando `stage`, non in una funzione del database (scrivere con SQL diretto lo aggira: è riservato al
-banco locale); la data dichiarata è quella che l'operatore riporta, non è firmata; per togliere singoli vini serve un file completo
-che non li contiene; una composizione senza annata («non millesimato») vale per il vino.
+Limiti dichiarati:
 
-Altri limiti dichiarati (rilievi della revisione indipendente, non bloccanti):
-
+- la data del catalogo è quella che l'operatore riporta, non è firmata; per togliere singoli vini serve un file completo che non li
+  contiene; una composizione senza annata («non millesimato») vale per il vino;
+- la protezione vale per un accesso che raggiunge soltanto il ruolo caricatore (login dedicato, verificato dal percorso cloud);
+  il proprietario delle funzioni e i ruoli amministrativi di Supabase non sono vincolati dal trigger (sono fuori dal perimetro del caricatore);
 - le difese per impronta non vedono un file vecchio se nel frattempo cambiano le impronte (colonne autorizzate, `column_map`, testo
   della licenza, versione del normalizzatore): resta solo la data dichiarata;
-- la conferma è legata alla consegna corrente, non allo snapshot, e vale per tutti i motivi insieme;
-- il manifest dello snapshot è protetto solo dalla propria impronta: l'autorizzazione vera è la fonte nel database;
 - `--complete` vale per tutta la fonte anche se il profilo elenca più produttori;
-- due codici `PARTNER-` per lo stesso produttore spezzano la storia delle consegne e sembrano due fonti indipendenti.
 - una riga con «non millesimato» e un'annata con cifre illeggibili entra come non millesimata, senza gradazione né vitigni;
-- un record col nome canonico del vino conta come suo anche senza una decisione del curatore;
-- un vino ritirato che il produttore reinserisce identico richiede `--confirm-over`, anche in un catalogo più recente.
+- un record col nome canonico del vino conta come suo anche senza una decisione del curatore.
 
 ## 7. Attribuzione mostrata (solo `frontend-next`)
 
@@ -225,24 +242,39 @@ Limiti osservati (pannello non modificato):
 - una gradazione che la fonte non dichiara più compare ancora come `accepted` / «attuale» per l'amministratore, anche se non è più
   leggibile nella scheda del vino.
 
-## 9. Gate di rilascio
+## 9. Gate di rilascio e percorso verso Production (WI-PARTNER-RELEASE-01)
 
-Prima che un dato di un produttore possa raggiungere Production servono, con un mandato proprio:
+Il candidato è su un ramo dedicato, **non distribuito**. Contiene due migration additive (`20261225100000` sostegno della gradazione,
+`20261225110000` protezione delle consegne), le griglie `wi021a`/`wi021b` (registrate nel gate DB) e lo script di concorrenza.
+Un merge su `main` le distribuirebbe da solo (l'integrazione Supabase applica le migration al merge): per questo **non si fonde**
+senza l'autorizzazione separata del founder e senza una finestra concordata. Ledger atteso dopo la distribuzione: 199 + 2 = 201.
 
-1. una **migration con marca temporale nuova** che porti il contenuto di `partner-sostegno-gradazione.sql` (funzioni e condizione
-   nella porta `private.vino_canonico_documentazione`), con griglia e gate DB; nella stessa vanno coperti i lettori interni che
-   oggi mostrano ancora il valore superato (`catalog.research_context` → `accettata`, `valore_attuale` del pannello) e un indice
-   per il controllo di sostegno (oggi scorre i record della fonte a ogni lettura della scheda);
-2. la decisione sul percorso verso Production (oggi non esiste) e la relativa autorizzazione.
+**Percorso cloud (`acquire.mjs stage-cloud`) — esiste, ma è spento.** Distinto da `stage` (che resta solo banco locale e isolato, con le
+sue guardie intatte). Riusa le condizioni del caricatore LWIN (`lib/cloud-target.mjs`, `CLOUD_IMPORT_RUNBOOK.md`): `CATALOG_CLOUD_IMPORT=enabled`,
+URL solo da `CATALOG_DATABASE_URL`, `--target-ref` uguale al ref dell'URL, host Supabase ammesso, TLS `verify-full`; per Production in più
+`--allow-production` e `CATALOG_PRODUCTION_APPROVAL=approved:<ref>:<riferimento>`, che **nessun agente imposta**. In più: solo file di un
+produttore, nessuna conferma di ripristino, non oltre 20.000 record (non c'è il controllo del WAL del caricatore LWIN), sessione e privilegi del
+login verificati prima di aprire un tentativo (login dedicato che raggiunge solo `catalog_loader`, nessuna tabella canonica), e poi la stessa porta
+del database. Nessuna pubblicazione e nessuna promozione: il file entra in staging e nei record di fonte; proposte, curatela e pubblicazione
+restano passaggi separati e umani. Provato solo con connessione simulata.
 
-Fino ad allora la funzione è bloccata nel perimetro locale: nessuna fonte Partner è registrata in Production.
+Restano, per aprire davvero il percorso, decisioni che non sono tecniche (servono prima di una finestra):
+
+1. autorizzazione scritta del founder alla distribuzione delle due migration (finestra, verifica del ledger 199 → 201, fingerprint LWIN invariato);
+2. per ogni produttore: liberatoria firmata, fonte registrata da una persona (`insert` della §4, porta 3), autorizzazione tecnica con scadenza (porta 4);
+3. un login dedicato `catalog_loader` per il percorso cloud, creato e inserito dal founder (nessun agente lo crea né lo legge), e l'approvazione
+   di Production con un riferimento scritto;
+4. il piano di ritorno: revoca tecnica (`import-revoke`) e, per i dati già in staging, ritiro per assenza con un file completo.
+
+Fino ad allora: nessuna fonte Partner è registrata in Production e nessun dato di un produttore la raggiunge.
 
 ## 10. Verifiche
 
-- `node --test tools/wine-catalog/test/*.test.mjs`: 334 test, 324 superati, 0 falliti, 10 saltati.
-- `bun tools/wine-catalog/test/pg-partner.mjs` sul banco locale reale (199 migration, dati sintetici, banco appena azzerato):
-  33/33. Il difetto della gradazione è stato riprodotto prima di applicare la correzione.
-- Revisione indipendente in sola lettura (Opus, effort alto): favorevole con condizioni; le quattro condizioni sono corrette con
-  prove rosse e verdi. La prova crea fonti e vini e non li toglie: banco usa e getta.
-- Nessun file sotto `supabase/` cambia: procedura di promozione LWIN e Production invariate. In `lib/xlsx-stream.mjs` c'è la sola
-  aggiunta di `countXlsxSheets`.
+- Banco locale azzerato con `supabase db reset` (201 migration in ordine): griglie `wi021a` 27/27 e `wi021b` 27/27; `12zs` e `12zy` aggiornate agli
+  elenchi chiusi (66 funzioni definer, 30 porte del curatore); `wi017a/b/c`, `wi018a/a2/b`, `wi019a`, `wi012e`, `wi015c`, `wi020`, `12zz` invariate e verdi.
+  Impronta della promozione LWIN `64e038526a78f44070a54498fd0ff607` e impronta delle viste `b352be426a3a32762fb7fa5140b7ee88` invariate.
+- RED/GREEN: prima della migration A 20/27 (7 casi rossi); prima della B un caricatore chiudeva con `finish_import_run` una consegna nuova e una
+  vecchia già superata, in silenzio; senza il lock di dominio due consegne con lo stesso produttore venivano entrambe applicate
+  (`wi021b_concorrenza.sh`: 6/9 senza lock, 9/9 con).
+- `node --test tools/wine-catalog/test/*.test.mjs` e `bun tools/wine-catalog/test/pg-partner.mjs` sul banco reale (dati sintetici): conteggi in `CHANGES.log`.
+- Production non toccata: nessuna scrittura, nessuna connessione; ledger 199 verificato in sola lettura.
