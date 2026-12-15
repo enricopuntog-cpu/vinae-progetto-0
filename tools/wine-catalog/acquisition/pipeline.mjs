@@ -7,13 +7,15 @@
 // Quattro modalità che non si confondono:
 //   dry-run     nessuna scrittura da nessuna parte (né database né disco): parse, validazione e conteggi;
 //   snapshot    scrive solo il disco privato (copia immutabile + manifest);
-//   stage       scrive lo staging del database LOCALE (`begin_import_run` → `stage_source_records` → `finish_import_run`);
+//   stage       scrive lo staging del database LOCALE (`begin_import_run` → `stage_source_records` → `finish_import_run`; per le
+//               fonti Partner la chiusura è la porta `partner_import_finish`, che applica nel database l'ordine delle consegne);
 //   promozione/pubblicazione  NON stanno qui: restano alle porte del curatore, alle regole approvate e alla proiezione spenta.
 // La sola acquisizione di un file non autorizza la promozione.
 import { validateRecord, contentHashOf, canonicalJson } from './contract.mjs';
 import { PROFILES } from './profiles.mjs';
 import { PARTNER_CODE } from './adapters/partner-csv.mjs';
 import { acquisitionIdentity, summaryCoverage, validCoverage, coverageForManifest } from './coverage.mjs';
+import { deliveryRefusalFrom } from './delivery-order.mjs';
 
 export const IMPORTER_VERSION = 'WI-EXEC-16';
 export const DEFAULT_BATCH = 500;
@@ -88,8 +90,13 @@ const asJson = (v) => (typeof v === 'string' ? JSON.parse(v) : v);
  * nulla. Il consenso al ritiro di massa (> 20 %) ha senso, e viaggia, solo con copertura completa.
  * Identità dello staging = identità dell'acquisizione (byte + ambito + modalità + versione del parser), non i soli byte: lo
  * stesso file riletto con un parser o un filtro diversi non viene saltato come «già corrente».
+ *
+ * PARTNER (WI-PARTNER-RELEASE-01): con `partner: { catalogDate }` la chiusura passa dalla porta `catalog.partner_import_finish`, l'unico
+ * modo di rendere `succeeded` un tentativo di una fonte Partner. L'ordine delle consegne lo decide il database sullo staging; un
+ * rifiuto (VD001) chiude il tentativo `failed` e si rilancia come `DeliveryRefused`. La data del catalogo viaggia nel riepilogo
+ * solo come dichiarazione dell'operatore (`partner_catalog_date`): lo storico lo scrive la porta, non il chiamante.
  */
-export async function stageToDatabase(db, { sourceCode, snapshot, rows, coverage, documentedRemovals = [], parserVersion = null, expectedRows = null, batchSize = DEFAULT_BATCH, takeover = false, allowMassRemoval = false, force = false, onProgress = () => {}, guard = null }) {
+export async function stageToDatabase(db, { sourceCode, snapshot, rows, coverage, documentedRemovals = [], parserVersion = null, expectedRows = null, batchSize = DEFAULT_BATCH, takeover = false, allowMassRemoval = false, force = false, onProgress = () => {}, guard = null, partner = null }) {
   if (!coverage) throw new Error('copertura dello snapshot non dichiarata: nessuna scrittura');
   if ((coverage.mode === 'complete' || coverage.mode === 'complete_scope') && !coverage.proof) throw new Error('copertura completa senza prova: nessuna scrittura');
   if (!validCoverage(coverage)) throw new Error('copertura dello snapshot non valida: nessuna scrittura');
@@ -116,16 +123,19 @@ export async function stageToDatabase(db, { sourceCode, snapshot, rows, coverage
       for (const k of Object.keys(totals)) totals[k] += Number(got[k] ?? 0);
       await onProgress({ written: totals.received });
     }
-    const summary = { importer_version: IMPORTER_VERSION, data_rows: expectedRows ?? rows.length, ...(allowMassRemoval && absence ? { allow_mass_removal: true } : {}), ...cover, staged: totals, ...extra };
-    const fin = await db.query('select catalog.finish_import_run($1::uuid, $2::bigint, ($3::text)::jsonb) as r', [runId, rows.length, JSON.stringify(summary)]);
+    const summary = { importer_version: IMPORTER_VERSION, data_rows: expectedRows ?? rows.length, ...(allowMassRemoval && absence ? { allow_mass_removal: true } : {}), ...cover, staged: totals, ...extra,
+      ...(partner && partner.catalogDate ? { partner_catalog_date: partner.catalogDate } : {}) };
+    const door = partner ? 'catalog.partner_import_finish' : 'catalog.finish_import_run';
+    const fin = await db.query(`select ${door}($1::uuid, $2::bigint, ($3::text)::jsonb) as r`, [runId, rows.length, JSON.stringify(summary)]);
     return { mode: 'stage', run_id: runId, attempt_no: begin.attempt_no, distinct_external_ids: rows.length, staged: totals, result: asJson(fin.rows[0].r) };
   } catch (e) {
+    const refused = partner ? deliveryRefusalFrom(e) : null;
     try {
-      await db.query('select catalog.fail_import_run($1::uuid, $2)', [runId, e?.ledger ?? `staging interrotto (${String(e?.errno ?? e?.code ?? 'errore').slice(0, 5)})`]);
+      await db.query('select catalog.fail_import_run($1::uuid, $2)', [runId, (refused ?? e)?.ledger ?? `staging interrotto (${String(e?.errno ?? e?.code ?? 'errore').slice(0, 5)})`]);
     } catch {
       /* il tentativo resta running: lo riprende il takeover */
     }
-    throw e;
+    throw refused ?? e;
   }
 }
 

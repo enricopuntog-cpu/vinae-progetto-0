@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
-// WI-DATA-03 — ordine delle consegne e sostegno corrente della gradazione su un PostgreSQL LOCALE REALE, con le porte vere
+// WI-DATA-03 / WI-PARTNER-RELEASE-01 — ordine delle consegne (deciso dal DATABASE: porta `partner_import_finish`), ripristino del curatore,
+// autorizzazione tecnica e sostegno corrente della gradazione (migration 20261225100000) su un PostgreSQL LOCALE REALE, con le porte vere
 // (comando `acquire.mjs`, proposte, curatela). Solo dati SINTETICI. NON fa parte di `node --test`: si lancia a mano su un
 // banco USA E GETTA (crea fonti e vini di prova e non li toglie).
 //
@@ -15,6 +16,8 @@ import { runCli } from '../acquisition/cli.mjs';
 import { connectLocal } from '../lib/db-bun.mjs';
 import { assertIsolatedBench } from '../acquisition/staging-guard.mjs';
 import { assertLocalDatabaseUrl } from '../lib/paths.mjs';
+import { loadSnapshot } from '../acquisition/sources.mjs';
+import { deliveryContentDigest } from '../acquisition/delivery-order.mjs';
 
 const url = process.env.VINEA_STAGING_DB_URL;
 const container = process.env.VINEA_BENCH_DB_CONTAINER;
@@ -47,7 +50,7 @@ const deps = {
 
 let files = 0;
 /** Una fonte-produttore di prova: registrata `authorized`, con regola approvata; restituisce i comandi sulle sue consegne. */
-async function source(suffix) {
+async function source(suffix, { authorizeImport = true } = {}) {
   const code = `PARTNER-PG${suffix}${RUN}`;
   const producer = `Cantina Sintetica ${suffix}${RUN}`;
   const license = 'Liberatoria di prova (sintetica)';
@@ -59,6 +62,10 @@ async function source(suffix) {
   await q("insert into catalog.sources (code, name, authorization_status, trust_tier, license, attribution_text) values ($1, $2, 'authorized', 3, $3, $4)", [code, producer, license, attribution]);
   await q("select catalog.source_rule_register($1, 'v1', 'regola sintetica di prova', 'pg-partner')", [code]);
   await q("select catalog.source_rule_approve($1, 'v1', 'pg-partner')", [code]);
+  if (authorizeImport) {
+    const au = await runCli(['import-authorize', code, '--until', new Date(Date.now() + 30 * 86_400_000).toISOString(), '--reason', 'prova sintetica su banco locale', '--actor', 'pg-partner'], deps);
+    if (au.code !== 0) throw new Error(JSON.stringify(au.body));
+  }
   const src = {
     code, producer,
     id: (await q('select id from catalog.sources where code = $1', [code]))[0].id,
@@ -71,6 +78,20 @@ async function source(suffix) {
       return r.body.snapshot;
     },
     stage: (snapshot, ...extra) => runCli(['stage', snapshot, ...extra], deps),
+    /** Decisione del curatore (ruolo catalog_curator), legata alla consegna corrente e al contenuto di questo snapshot. */
+    restore: (snapshot, over, reason = 'ripristino chiesto dal produttore (prova)') => runCli(['restore', snapshot, '--confirm-over', over, '--reason', reason, '--actor', 'pg-partner'], deps),
+    /** Consegna che il database rifiuta per l'ordine: se serve, decisione del curatore e poi import ordinario. */
+    async forceDeliver(rows, opts, reason) {
+      const snap = await src.fetch(rows, opts);
+      let r = await src.stage(snap);
+      if (r.code === 2 && r.body.motivo === 'ordine_consegne') {
+        const rr = await src.restore(snap, r.body.consegna_corrente.id, reason);
+        if (rr.code !== 0) throw new Error(JSON.stringify(rr.body));
+        r = await src.stage(snap);
+      }
+      if (r.code !== 0) throw new Error(JSON.stringify(r.body));
+      return r.body;
+    },
     async deliver(rows, opts) {
       const r = await src.stage(await src.fetch(rows, opts));
       if (r.code !== 0) throw new Error(JSON.stringify(r.body));
@@ -182,15 +203,49 @@ try {
 
   r = await o.stage(a);
   const current = r.body.consegna_corrente.id;
-  const restore = ['--confirm-over', current, '--reason', 'ripristino chiesto dal produttore (prova)'];
-  r = await o.stage(a, ...restore);
+  const reason = 'ripristino chiesto dal produttore (prova)';
+  // la sola conferma sull'import ordinario non esiste più: la decisione è del curatore
+  const viaFlag = await o.stage(a, '--confirm-over', current, '--reason', reason);
+  check('O12a', 'l\'import ordinario rifiuta --confirm-over/--reason: nessun bypass dal comando di import', viaFlag.code === 2 && viaFlag.body.cause?.includes('conferma_fuori_dal_percorso_ordinario') && (await o.alcoholOf('R1')) === 15, JSON.stringify(viaFlag.body));
+  const wrong = await o.restore(a, '00000000-0000-4000-8000-00000000dead');
+  check('O12b', 'la decisione per una consegna corrente diversa è rifiutata dal database', wrong.code === 2 && /non si riferisce alla consegna corrente/.test(wrong.body.motivo), JSON.stringify(wrong.body));
+  const auth = await o.restore(a, current, reason);
+  check('O12c', 'decisione del curatore emessa (ruolo curatore): nessuno staging', auth.code === 0 && auth.body.esito === 'ripristino_autorizzato' && auth.body.scritture_staging === 0, JSON.stringify(auth.body));
+  r = await o.stage(a);
   const kept = asJson((await q("select counts -> 'partner_delivery' as d from catalog.import_runs where source_id = $1 and status = 'succeeded' order by seq desc limit 1", [o.id]))[0].d);
-  check('O12', 'ripristino intenzionale: applicato e registrato con la consegna scavalcata e il motivo',
-    r.code === 0 && (await o.alcoholOf('R1')) === 13 && kept.decision?.over_run === current && kept.decision?.reason === restore[3], JSON.stringify([r.body, kept]));
+  check('O12', 'ripristino intenzionale: applicato dalla porta e registrato con la consegna scavalcata, il motivo e chi ha deciso',
+    r.code === 0 && (await o.alcoholOf('R1')) === 13 && kept.decision?.over_run === current && kept.decision?.reason === reason && kept.decision?.authorized_by === 'pg-partner', JSON.stringify([r.body, kept]));
+  const snapRows = loadSnapshot(a).prepared.rows;
+  check('O12d', 'l\'impronta di contenuto calcolata dal CLI è quella ricalcolata dal database', kept.content_sha256 === deliveryContentDigest(snapRows), JSON.stringify(kept));
   await o.deliver([R('R1', '15,5')], { date: '2026-12-10' });
-  r = await o.stage(a, ...restore);
-  check('O13', 'lo stesso comando di ripristino, rilanciato dopo un\'altra consegna, non vale più',
-    r.code === 2 && r.body.conferma === 'non_corrisponde_alla_consegna_corrente' && (await o.alcoholOf('R1')) === 15.5, JSON.stringify(r.body));
+  r = await o.stage(a);
+  check('O13', 'dopo un\'altra consegna la decisione consumata non vale più: la consegna vecchia è di nuovo rifiutata',
+    r.code === 2 && r.body.cause?.includes('contenuto_gia_superato') && (await o.alcoholOf('R1')) === 15.5, JSON.stringify(r.body));
+  const reuse = await o.restore(a, current, reason);
+  check('O13b', 'lo stesso comando di ripristino, rilanciato dopo un\'altra consegna, non vale più', reuse.code === 2 && /non si riferisce alla consegna corrente/.test(reuse.body.motivo), JSON.stringify(reuse.body));
+
+  // il caricatore reale (ruolo catalog_loader) non ha altra strada: finish generico e scrittura diretta sono bloccati dal database
+  const ld = await connectLocal(url);
+  let started = null;
+  try {
+    started = asJson((await ld.query('select catalog.begin_import_run($1, $2, $3, $4, $5) as r', [o.code, sha(`${RUN}-bypass`), 'prova', 1, 'pg-partner'])).rows[0].r);
+    await ld.query("select catalog.stage_source_records($1::uuid, ($2::text)::jsonb)", [started.run_id, JSON.stringify([{ external_id: 'BYPASS', status: 'active', scope: 'wine', country: 'Italy', region: null, sub_region: null, reference_external_id: null, payload: { external_id: 'BYPASS', producer: { name: o.producer } }, raw: {}, content_hash: sha('bypass') }])]);
+    const direct = await ld.query("select catalog.finish_import_run($1::uuid, 1, '{\"data_rows\":1,\"coverage\":\"partial\"}'::jsonb)", [started.run_id]).then(() => 'chiusa', (e) => String(e?.errno ?? e?.code ?? e?.message));
+    const forged = await ld.query("select set_config('catalog.finishing', $1, false)", [started.run_id]).then(() => ld.query("update catalog.import_runs set status = 'succeeded', finished_at = now() where id = $1::uuid", [started.run_id])).then(() => 'chiusa', (e) => String(e?.errno ?? e?.code ?? e?.message));
+    const write = await ld.query("update catalog.source_records set content_hash = $1 where source_id = $2", [sha('forgiato'), o.id]).then(() => 'scritto', (e) => String(e?.errno ?? e?.code ?? e?.message));
+    check('P1', 'ruolo caricatore vero: finish generico, chiusura con marcatore falsificato e scrittura diretta dei record sono bloccati',
+      direct === '42501' && forged === '42501' && write === '42501' && !(await o.record('BYPASS')), JSON.stringify({ direct, forged, write }));
+  } finally {
+    if (started) await ld.query('select catalog.fail_import_run($1::uuid, $2)', [started.run_id, 'prova di bypass chiusa']).catch(() => {});
+    await ld.close();
+  }
+  const noAuth = await source('N', { authorizeImport: false });
+  const na = await noAuth.stage(await noAuth.fetch([R('R1', '13')], { date: '2026-12-01' }));
+  check('P2', 'senza autorizzazione tecnica la fonte, pur autorizzata sul piano legale, non importa nulla', na.code === 1 && /importazione tecnica non autorizzata/.test(na.body.codice) && !(await noAuth.record('R1')), JSON.stringify(na.body));
+  const rv = await runCli(['import-revoke', o.code, '--reason', 'sospensione per verifica (prova)', '--actor', 'pg-partner'], deps);
+  const blocked = await o.stage(await o.fetch([R('R1', '16')], { date: '2026-12-14' }));
+  check('P3', 'revoca dell\'autorizzazione tecnica: nessun nuovo import, il dato non cambia', rv.code === 0 && blocked.code === 1 && /importazione tecnica non autorizzata/.test(blocked.body.codice) && (await o.alcoholOf('R1')) === 15.5, JSON.stringify([rv.body, blocked.body]));
+  await runCli(['import-authorize', o.code, '--until', new Date(Date.now() + 30 * 86_400_000).toISOString(), '--reason', 'ripresa dopo la verifica (prova)', '--actor', 'pg-partner'], deps);
 
   // ------------------------------------------------------------------------------------------- gradazione e sostegno
   const g = await source('G');
@@ -200,20 +255,10 @@ try {
   await decideAll(g);
   const red = await vintage(g, 'Rosso Grado', 2021);
   const white = await vintage(g, 'Bianco Grado', 2022);
-  if (!(await installed())) {
-    const blocked = gradazione(g);
-    check('G0', 'senza la correzione locale la gradazione è bloccata', blocked.code !== 0 && /gradazione bloccata/.test(blocked.out), blocked.out.slice(-300));
-    await accept(await propose(red, g.id, 13.5, 'R1'));
-    await g.deliver([G('R1', '14'), G('R2', '14', 1500), B('12')], { date: '2026-11-02' });
-    check('G1', 'DIFETTO riprodotto: senza correzione la gradazione superata resta leggibile', (await shown(red)).join() === '13.5', String(await shown(red)));
-    const fix = psql('partner-sostegno-gradazione.sql');
-    check('G2', 'correzione locale applicata', fix.code === 0, fix.out.slice(-300));
-  } else {
-    console.log('nota: correzione già installata sul banco, il difetto non si riproduce (G0-G2 saltati)');
-    await gradazione(g);
-    await accept((await claims(red)).at(-1).id);
-    await g.deliver([G('R1', '14'), G('R2', '14', 1500), B('12')], { date: '2026-11-02' });
-  }
+  check('G0', 'il sostegno corrente della gradazione è nel database (migration 20261225100000)', await installed());
+  await gradazione(g);
+  await accept((await claims(red)).at(-1).id);
+  await g.deliver([G('R1', '14'), G('R2', '14', 1500), B('12')], { date: '2026-11-02' });
   check('G3', 'il valore non più sostenuto non è più leggibile', (await shown(red)).length === 0, String(await shown(red)));
   check('G4', 'lo storico resta: la rivendicazione è ancora registrata come accettata', (await claims(red)).some((x) => x.status === 'accepted' && Number(x.valore) === 13.5));
   let p = gradazione(g);
@@ -227,12 +272,8 @@ try {
   p = gradazione(g);
   check('G7', 'formati discordi della stessa annata: nessun valore leggibile e nessuna proposta',
     (await shown(red)).length === 0 && (await claims(red)).filter((x) => x.status === 'proposed').length === 0 && p.out.includes('R2=15'), p.out.slice(-600));
-  await g.deliver([G('R1', '14'), G('R2', '14', 1500), B('12')], { date: '2026-11-04', complete: false }).catch(async (e) => {
-    // il ritorno di R2 a un valore già dichiarato è un valore che torna: decisione esplicita, come previsto
-    const body = JSON.parse(e.message);
-    const s = await g.fetch([G('R1', '14'), G('R2', '14', 1500), B('12')], { date: '2026-11-04' });
-    await g.stage(s, '--confirm-over', body.consegna_corrente.id, '--reason', 'correzione del formato 1500 confermata dal produttore (prova)');
-  });
+  // il ritorno di R2 a un valore già dichiarato è un valore che torna: decisione esplicita del curatore, come previsto
+  await g.forceDeliver([G('R1', '14'), G('R2', '14', 1500), B('12')], { date: '2026-11-04' }, 'correzione del formato 1500 confermata dal produttore (prova)');
   check('G8', 'formati di nuovo concordi: il valore accettato torna leggibile', (await shown(red)).join() === '14', String(await shown(red)));
 
   await g.deliver([G('R1', '14', 750, 'Altro Vino'), G('R2', '14', 1500), B('12')], { date: '2026-11-05' });
@@ -284,10 +325,7 @@ try {
   await q("select catalog.source_revoke($1, 'prova', 'pg-partner')", [g.code]);
   await other.deliver([['H1', 'Bianco Grado', 2022, 750, '11']], { date: '2026-11-02' });
   const hidden = (await shown(white)).length === 0;
-  await other.deliver([['H1', 'Bianco Grado', 2022, 750, '12,5']], { date: '2026-11-03' }).catch(async (e) => {
-    const s = await other.fetch([['H1', 'Bianco Grado', 2022, 750, '12,5']], { date: '2026-11-03' });
-    await other.stage(s, '--confirm-over', JSON.parse(e.message).consegna_corrente.id, '--reason', 'valore confermato (prova)');
-  });
+  await other.forceDeliver([['H1', 'Bianco Grado', 2022, 750, '12,5']], { date: '2026-11-03' }, 'valore confermato (prova)');
   check('G18', 'anche l\'altra fonte è sostenuta solo dal proprio record', hidden && (await shown(white)).join() === '12.5', `${hidden} ${await shown(white)}`);
 
   // l'annata nata solo dalla fonte revocata perde il proprio sostegno (regola preesistente): la rivendicazione dell'altra fonte non si tocca

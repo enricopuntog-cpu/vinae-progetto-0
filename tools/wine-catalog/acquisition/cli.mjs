@@ -17,7 +17,7 @@ import { parsePartnerCsv } from './adapters/partner-csv.mjs';
 import { prepare, stageToDatabase } from './pipeline.mjs';
 import { loadPartnerProfile, readDelivery, releaseExpired, assertPartnerSourceAuthorized } from './partner.mjs';
 import { readLedger, recordRequest, withLock } from './ledger.mjs';
-import { checkDeliveryOrder, DeliveryRefused, validCatalogDate } from './delivery-order.mjs';
+import { DeliveryRefused, deliveryContentDigest, validCatalogDate } from './delivery-order.mjs';
 import { stagingUrlFromEnv, assertIsolatedBench } from './staging-guard.mjs';
 
 class Exit extends Error {
@@ -38,6 +38,28 @@ export async function runCli(argv, deps) {
     return i >= 0 ? argv[i + 1] : fallback;
   };
   const has = (name) => argv.includes(`--${name}`);
+
+  /** URL del banco: solo da ambiente (negli argomenti resterebbe visibile nell'elenco dei processi) e solo loopback. */
+  function benchUrl() {
+    if (has('db-url')) out(2, { esito: 'rifiutato', motivo: 'URL del database negli argomenti non ammesso: usare la variabile d\'ambiente VINEA_STAGING_DB_URL' });
+    try {
+      return stagingUrlFromEnv(deps.env ?? {});
+    } catch (e) {
+      return out(2, { esito: 'rifiutato', motivo: String(e?.message ?? e).replace(/\s+/g, ' ').slice(0, 160) });
+    }
+  }
+  /** Il database raggiunto deve essere un banco isolato, non solo un indirizzo loopback; per una fonte Partner anche l'autorizzazione legale. */
+  async function assertBench(url, partner) {
+    const admin = await deps.connectAdmin(url);
+    try {
+      await assertIsolatedBench(admin);
+      if (partner) await assertPartnerSourceAuthorized(admin, partner);
+    } catch (e) {
+      out(2, { esito: 'rifiutato', motivo: String(e?.message ?? e).replace(/\s+/g, ' ').slice(0, 160) });
+    } finally {
+      await admin.close();
+    }
+  }
 
   async function fetchElid() {
     const root = assertPrivateRoot(arg('root'));
@@ -189,36 +211,21 @@ export async function runCli(argv, deps) {
       const n = has('n') ? Math.min(Math.max(Number.parseInt(arg('n'), 10) || 100, 10), 5000) : 100;
       out(0, { esito: 'benchmark', scritture_database: 0, lwin_file: idx.stats, risultato: commercialBenchmark(idx, { n }) });
     } else if (command === 'stage' && target) {
-      // l'URL del banco non si passa negli argomenti (resterebbe visibile nell'elenco dei processi): solo da ambiente
-      if (has('db-url')) out(2, { esito: 'rifiutato', motivo: 'URL del database negli argomenti non ammesso: usare la variabile d\'ambiente VINEA_STAGING_DB_URL' });
-      let url;
-      try {
-        url = stagingUrlFromEnv(deps.env ?? {});
-      } catch (e) {
-        out(2, { esito: 'rifiutato', motivo: String(e?.message ?? e).replace(/\s+/g, ' ').slice(0, 160) });
-      }
+      const url = benchUrl();
       const loaded = loadSnapshot(target);
       const partner = loaded.manifest.source_kind === 'partner_file' ? loaded.manifest.partner : null;
+      // la conferma di una consegna fuori ordine NON viaggia con l'import ordinario: è una decisione del curatore (comando `restore`)
+      if (has('confirm-over') || has('reason')) out(2, { esito: 'rifiutato', motivo: 'ordine_consegne', cause: ['conferma_fuori_dal_percorso_ordinario'], per_procedere: 'la decisione si emette con il comando restore (ruolo curatore); l\'import ordinario non accetta --confirm-over/--reason' });
       if (partner && releaseExpired(partner.release, deps.now())) out(2, { esito: 'rifiutato', motivo: 'liberatoria scaduta: nessuna scrittura' });
-      // il database raggiunto deve essere un banco isolato, non solo un indirizzo loopback
-      const admin = await deps.connectAdmin(url);
-      try {
-        await assertIsolatedBench(admin);
-        if (partner) await assertPartnerSourceAuthorized(admin, partner);
-      } catch (e) {
-        out(2, { esito: 'rifiutato', motivo: String(e?.message ?? e).replace(/\s+/g, ' ').slice(0, 160) });
-      } finally {
-        await admin.close();
-      }
+      await assertBench(url, partner);
       const sourceCode = loaded.manifest.source_code;
       const parserVersion = partner ? loaded.manifest.parser_version : sourceCode === ELID_SOURCE_CODE ? ELID_PARSER_VERSION : sourceCode === BCL_SOURCE_CODE ? BCL_PARSER_VERSION : null;
       const coverage = coverageForManifest(loaded.manifest);
       const db = await deps.connectLocal(url, { role: 'catalog_loader' });
       try {
-        const guard = partner ? (conn) => checkDeliveryOrder(conn, { sourceCode, catalogDate: loaded.manifest.partner_delivery?.catalog_date ?? null,
-          rows: loaded.prepared.rows, confirmOver: has('confirm-over') ? arg('confirm-over') : null, reason: arg('reason') }) : null;
         const res = await stageToDatabase(db, { sourceCode, snapshot: { dir: target, manifest: loaded.manifest }, coverage, parserVersion, rows: loaded.prepared.rows,
-          expectedRows: loaded.prepared.rows.length, allowMassRemoval: has('allow-mass-removal'), takeover: has('takeover'), guard });
+          expectedRows: loaded.prepared.rows.length, allowMassRemoval: has('allow-mass-removal'), takeover: has('takeover'),
+          partner: partner ? { catalogDate: loaded.manifest.partner_delivery?.catalog_date ?? null } : null });
         out(0, { esito: 'staging', copertura: coverage.mode, ...res });
       } catch (e) {
         if (e instanceof DeliveryRefused) out(2, { esito: 'rifiutato', motivo: 'ordine_consegne', ...e.detail });
@@ -226,7 +233,48 @@ export async function runCli(argv, deps) {
       } finally {
         await db.close();
       }
-    } else out(2, { esito: 'rifiutato', motivo: 'comando non riconosciuto (fetch partner|elid|bcl, inspect, measure, benchmark, stage)' });
+    } else if (command === 'restore' && target) {
+      // decisione intenzionale del curatore: legata alla consegna CORRENTE (--confirm-over) e al contenuto di questa consegna
+      const url = benchUrl();
+      const loaded = loadSnapshot(target);
+      const partner = loaded.manifest.source_kind === 'partner_file' ? loaded.manifest.partner : null;
+      if (!partner) out(2, { esito: 'rifiutato', motivo: 'il ripristino riguarda le sole consegne dei produttori' });
+      if (releaseExpired(partner.release, deps.now())) out(2, { esito: 'rifiutato', motivo: 'liberatoria scaduta: nessuna scrittura' });
+      if (!has('confirm-over') || !arg('reason') || !arg('actor')) out(2, { esito: 'rifiutato', motivo: 'servono --confirm-over <id della consegna corrente>, --reason "<motivo>" e --actor "<chi decide>"' });
+      await assertBench(url, partner);
+      const digest = deliveryContentDigest(loaded.prepared.rows);
+      const db = await deps.connectLocal(url, { role: 'catalog_curator' });
+      try {
+        const res = await db.query('select catalog.partner_delivery_restore_authorize($1, $2::uuid, $3, $4, $5)::text as id', [loaded.manifest.source_code, arg('confirm-over'), digest, arg('reason'), arg('actor')]);
+        out(0, { esito: 'ripristino_autorizzato', evento: res.rows[0].id, fonte: loaded.manifest.source_code, content_sha256: digest, valida_ore: 12, scritture_staging: 0,
+          per_procedere: 'lanciare ora lo stage di questo stesso snapshot, senza opzioni: la porta del database consuma la decisione' });
+      } catch (e) {
+        if (e instanceof Exit) throw e;
+        out(2, { esito: 'rifiutato', motivo: String(e?.message ?? e).replace(/\s+/g, ' ').slice(0, 160) });
+      } finally {
+        await db.close();
+      }
+    } else if ((command === 'import-authorize' || command === 'import-revoke') && target) {
+      // autorizzazione TECNICA dell'import, distinta da quella legale della fonte: porta del curatore, con motivo ed esecutore
+      const url = benchUrl();
+      if (!/^PARTNER-[A-Z0-9][A-Z0-9_-]{0,50}$/.test(target)) out(2, { esito: 'rifiutato', motivo: 'il codice deve essere quello di una fonte Partner (PARTNER-…)' });
+      if (!arg('reason') || !arg('actor')) out(2, { esito: 'rifiutato', motivo: 'servono --reason "<motivo>" e --actor "<chi decide>"' });
+      const until = command === 'import-authorize' ? Date.parse(arg('until') ?? '') : null;
+      if (command === 'import-authorize' && Number.isNaN(until)) out(2, { esito: 'rifiutato', motivo: 'serve --until <data ISO> (al massimo 90 giorni)' });
+      await assertBench(url, null);
+      const db = await deps.connectLocal(url, { role: 'catalog_curator' });
+      try {
+        const res = command === 'import-authorize'
+          ? await db.query('select catalog.partner_import_authorize($1, $2::timestamptz, $3, $4)::text as id', [target, new Date(until).toISOString(), arg('reason'), arg('actor')])
+          : await db.query('select catalog.partner_import_revoke($1, $2, $3)::text as id', [target, arg('reason'), arg('actor')]);
+        out(0, { esito: command === 'import-authorize' ? 'import_autorizzato' : 'import_revocato', evento: res.rows[0].id, fonte: target, ...(until ? { valido_fino_a: new Date(until).toISOString() } : {}) });
+      } catch (e) {
+        if (e instanceof Exit) throw e;
+        out(2, { esito: 'rifiutato', motivo: String(e?.message ?? e).replace(/\s+/g, ' ').slice(0, 160) });
+      } finally {
+        await db.close();
+      }
+    } else out(2, { esito: 'rifiutato', motivo: 'comando non riconosciuto (fetch partner|elid|bcl, inspect, measure, benchmark, stage, restore, import-authorize, import-revoke)' });
   } catch (e) {
     if (e instanceof Exit) return { code: e.code, body: e.body };
     if (e instanceof AcquisitionStop) return { code: 1, body: { esito: 'fermata', motivo: e.reason, ...e.detail } };

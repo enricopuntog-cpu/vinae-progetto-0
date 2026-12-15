@@ -287,7 +287,9 @@ test('stage partner: fonte autorizzata = staging con la copertura dichiarata; ag
   const begin = db.calls.find((c) => c.text.includes('begin_import_run'));
   assert.equal(begin.params[0], 'PARTNER-SINT');
   assert.equal(begin.params[1], snap.acquisition_id);
-  const finish = db.calls.find((c) => c.text.includes('finish_import_run'));
+  const finish = db.calls.find((c) => c.text.includes('partner_import_finish'));
+  assert.ok(finish, 'la fonte Partner si chiude dalla porta del database, non da finish_import_run');
+  assert.equal(db.calls.some((c) => /catalog\.finish_import_run\(/.test(c.text)), false);
   assert.equal(JSON.parse(finish.params[2]).coverage, 'partial');
 }));
 

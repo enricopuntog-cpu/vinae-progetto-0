@@ -9,7 +9,11 @@
 //   node tools/wine-catalog/acquire.mjs inspect <cartella snapshot>                                   (dry-run: nessuna scrittura)
 //   node tools/wine-catalog/acquire.mjs measure <cartella snapshot> --lwin <file LWIN locale> [--out <file privato>]   (sola lettura)
 //   VINEA_STAGING_DB_URL=<locale> bun tools/wine-catalog/acquire.mjs stage <cartella snapshot> [--allow-mass-removal] [--takeover]  (solo banco isolato)
-//        [--confirm-over <id consegna corrente> --reason "<motivo>"]   (file produttore: applicare una consegna di ordine non dimostrabile)
+//        (file produttore: l'ordine delle consegne lo decide il DATABASE nella porta di chiusura; l'import ordinario non accetta conferme)
+//   VINEA_STAGING_DB_URL=<locale> bun tools/wine-catalog/acquire.mjs restore <cartella snapshot> --confirm-over <id consegna corrente> --reason "<motivo>" --actor "<chi decide>"
+//        (ruolo curatore: decisione motivata, legata alla consegna corrente e a QUESTO contenuto, a uso singolo, 12 ore; poi si lancia stage senza opzioni)
+//   VINEA_STAGING_DB_URL=<locale> bun tools/wine-catalog/acquire.mjs import-authorize|import-revoke <PARTNER-…> [--until <data ISO, max 90 giorni>] --reason "<motivo>" --actor "<chi decide>"
+//        (autorizzazione TECNICA dell'import, distinta dall'autorizzazione legale della fonte)
 //
 // `fetch` scrive SOLO sul disco privato (fuori dal repository). `inspect` e `measure` non scrivono database. `stage` scrive lo
 // staging di un database LOCALE e ISOLATO (URL solo da ambiente; la guardia verifica anche che non ci siano utenti reali).
