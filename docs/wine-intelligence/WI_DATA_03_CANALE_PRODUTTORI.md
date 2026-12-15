@@ -275,11 +275,12 @@ Fino ad allora: nessuna fonte Partner è registrata in Production e nessun dato 
 
 ## 10. Verifiche
 
-- Banco locale azzerato con `supabase db reset` (201 migration in ordine): griglie `wi021a` 27/27 e `wi021b` 27/27; `12zs` e `12zy` aggiornate agli
+- Banco locale azzerato con `supabase db reset` (201 migration in ordine): griglie `wi021a` 27/27 e `wi021b` 28/28; `12zs` e `12zy` aggiornate agli
   elenchi chiusi (66 funzioni definer, 30 porte del curatore); `wi017a/b/c`, `wi018a/a2/b`, `wi019a`, `wi012e`, `wi015c`, `wi020`, `12zz` invariate e verdi.
   Impronta della promozione LWIN `64e038526a78f44070a54498fd0ff607` e impronta delle viste `b352be426a3a32762fb7fa5140b7ee88` invariate.
 - RED/GREEN: prima della migration A 20/27 (7 casi rossi); prima della B un caricatore chiudeva con `finish_import_run` una consegna nuova e una
   vecchia già superata, in silenzio; senza il lock di dominio due consegne con lo stesso produttore venivano entrambe applicate
-  (`wi021b_concorrenza.sh`: 6/9 senza lock, 9/9 con).
+  (`wi021b_concorrenza.sh`: 6/9 senza lock, 10/10 con, compreso il rifiuto dell'isolamento REPEATABLE READ); uno storico senza produttori registrati spegneva
+  in silenzio il controllo di identità e di produttore nuovo (caso 28: senza correzione entrambe le consegne passavano).
 - `node --test tools/wine-catalog/test/*.test.mjs` e `bun tools/wine-catalog/test/pg-partner.mjs` sul banco reale (dati sintetici): conteggi in `CHANGES.log`.
 - Production non toccata: nessuna scrittura, nessuna connessione; ledger 199 verificato in sola lettura.
