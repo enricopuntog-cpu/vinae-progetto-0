@@ -4,8 +4,8 @@
 -- `catalog.propose_attribute_claim`, con il ruolo `catalog_curator`, sull'annata che il record stesso dichiara. Nulla nasce
 -- accettato: ogni proposta si decide con `catalog.review_attribute_claim`.
 --
--- Si rifiuta di girare: su un database con utenti reali; senza la correzione `partner-sostegno-gradazione.sql` (altrimenti
--- una gradazione superata dalla fonte resterebbe leggibile); per un codice che non sia `PARTNER-...`.
+-- Si rifiuta di girare: su un database con utenti reali; senza la migration `20261225100000_wi_partner_release_01_a_sostegno_gradazione`
+-- (altrimenti una gradazione superata dalla fonte resterebbe leggibile); per un codice che non sia `PARTNER-...`.
 --
 -- Uso (dopo `stage`, le decisioni sui vini e `catalog.source_proposals_reexamine`):
 --   docker cp tools/wine-catalog/partner-gradazione.sql <contenitore-db>:/tmp/g.sql
@@ -26,7 +26,7 @@ begin
   end if;
   if to_regprocedure('catalog.source_alcohol_record_supports(bigint,uuid,numeric)') is null
      or position('source_alcohol_claim_live' in pg_get_functiondef('private.vino_canonico_documentazione(uuid,uuid)'::regprocedure)) = 0 then
-    raise exception 'gradazione bloccata: applicare prima partner-sostegno-gradazione.sql';
+    raise exception 'gradazione bloccata: il database non ha la migration 20261225100000 (sostegno corrente della gradazione)';
   end if;
 end $porte$;
 
