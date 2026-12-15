@@ -243,7 +243,7 @@ begin
   perform pg_temp.rec(10, 'il record non dichiara più alcuna gradazione — non si legge (RED prima della migration)',
     pg_temp.scheda('Vino G Gamma', 2016) = '' and pg_temp.st((select id from cl where k = 'c')) = 'accepted', pg_temp.scheda('Vino G Gamma', 2016));
   perform pg_temp.revise(jsonb_build_object('GE1', pg_temp.pl('GE1', 'Cantina G Epsilon', 'Altro Vino G', 2016, 750, 12.5)));
-  perform pg_temp.rec(11, 'codice riga riusato per un altro vino (stesso valore, nome diverso) — non sostiene più il vino di prima (già coperto dal sostegno dell'annata: non-regressione)',
+  perform pg_temp.rec(11, 'codice riga riusato per un altro vino (stesso valore, nome diverso) — non sostiene più il vino di prima (già coperto dal sostegno dell''annata: non-regressione)',
     pg_temp.scheda('Vino G Epsilon', 2016) = '', pg_temp.scheda('Vino G Epsilon', 2016));
 end $$;
 
@@ -320,18 +320,22 @@ begin
   perform pg_temp.rec(27, 'fonte di nuovo autorizzata — la gradazione sostenuta (14.0) torna leggibile', pg_temp.scheda('Vino G Alfa', 2016) = '14.0', pg_temp.scheda('Vino G Alfa', 2016));
 end $$;
 
-select pg_temp.rec(22, 'privilegi — le tre funzioni di sostegno non sono eseguibili da PUBLIC, anon, authenticated, service_role, caricatore, curatore',
-  not exists (select 1 from unnest(array['anon', 'authenticated', 'service_role', 'catalog_loader', 'catalog_curator']) r,
+select pg_temp.rec(22, 'privilegi — nessuna delle tre funzioni di sostegno è eseguibile da PUBLIC, anon, authenticated, service_role o caricatore; il curatore esegue solo le due letture booleane',
+  not exists (select 1 from unnest(array['anon', 'authenticated', 'service_role', 'catalog_loader']) r,
                    unnest(array['catalog.source_record_identifies_wine(bigint,uuid)', 'catalog.source_alcohol_record_supports(bigint,uuid,numeric)',
                                 'catalog.source_alcohol_claim_live(bigint)']) f
                where has_function_privilege(r, f::regprocedure, 'EXECUTE'))
+  and not has_function_privilege('catalog_curator', 'catalog.source_record_identifies_wine(bigint,uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('catalog_curator', 'catalog.source_alcohol_record_supports(bigint,uuid,numeric)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('catalog_curator', 'catalog.source_alcohol_claim_live(bigint)'::regprocedure, 'EXECUTE')
   and not exists (select 1 from pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
                    where p.oid in ('catalog.source_record_identifies_wine(bigint,uuid)'::regprocedure, 'catalog.source_alcohol_record_supports(bigint,uuid,numeric)'::regprocedure,
                                    'catalog.source_alcohol_claim_live(bigint)'::regprocedure) and a.grantee = 0),
   'ok');
-select pg_temp.rec(23, 'audit di superficie — nessuna funzione dello schema catalog viola le regole (le tre nuove sono interne, SECURITY DEFINER, search_path vuoto)',
+select pg_temp.rec(23, 'audit di superficie — nessuna funzione dello schema catalog viola le regole (una interna, due letture del curatore SECURITY DEFINER, search_path vuoto)',
   (select count(*) from catalog.surface_audit() where not ok) = 0
-  and (select count(*) from catalog.surface_audit() where fn like '%source_alcohol_claim_live%' and kind = 'internal') = 1,
+  and (select count(*) from catalog.surface_audit() where fn like '%source_record_identifies_wine%' and kind = 'internal') = 1
+  and (select count(*) from catalog.surface_audit() where (fn like '%source_alcohol_claim_live%' or fn like '%source_alcohol_record_supports%') and kind = 'curator_report') = 2,
   coalesce((select string_agg(fn || ':' || why, '; ') from catalog.surface_audit() where not ok), 'ok'));
 select pg_temp.rec(24, 'impronta della promozione LWIN e impronta delle viste invariate (64e03852…, b352be42…)',
   catalog.promotion_logic_fingerprint('lwin-conservative-v1') = '64e038526a78f44070a54498fd0ff607'

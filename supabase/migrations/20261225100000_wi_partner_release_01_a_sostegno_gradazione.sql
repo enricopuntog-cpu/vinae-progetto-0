@@ -75,6 +75,8 @@ returns boolean language sql stable security definer set search_path = '' as $$
           where i.source_id = r.source_id and i.scheme = 'source_record' and i.status = 'active'
             and i.wine_id in (select id from m)
             and o.id <> r.id and o.removed_from_source_at is null
+            -- un record che non descrive più il vino deciso (nome cambiato: codice riga riusato) non è un'altra voce dello stesso vino
+            and catalog.source_record_identifies_wine(o.id, v.wine_id)
             and catalog.record_declares_variant(o.payload, v.vintage_year, v.is_non_vintage, null)
             and case when jsonb_typeof(o.payload #> '{attributes,alcohol_pct}') = 'number'
                      then (o.payload #>> '{attributes,alcohol_pct}')::numeric <> p_value else false end));
@@ -96,7 +98,11 @@ $$;
 revoke all on function catalog.source_record_identifies_wine(bigint, uuid), catalog.source_alcohol_record_supports(bigint, uuid, numeric),
                       catalog.source_alcohol_claim_live(bigint)
   from public, anon, authenticated, service_role, catalog_loader, catalog_curator;
--- (nessun grant: le chiamano solo funzioni SECURITY DEFINER dello stesso proprietario)
+-- `source_record_identifies_wine` resta interna (la chiamano solo funzioni SECURITY DEFINER dello stesso proprietario). Le altre due sono
+-- LETTURE booleane che anche il curatore deve poter chiamare (lo strumento locale `partner-gradazione.sql` le usa per proporre solo ciò che è
+-- sostenuto e per elencare ciò che non lo è); non scrivono e non sono eseguibili da nessun altro ruolo.
+grant execute on function catalog.source_alcohol_record_supports(bigint, uuid, numeric), catalog.source_alcohol_claim_live(bigint)
+  to catalog_curator;
 
 -- [4] scheda del vino e dati documentati: una condizione in più, il resto del corpo invariato (ACL e configurazione conservate)
 create or replace function private.vino_canonico_documentazione(p_wine uuid, p_annata uuid default null)

@@ -26,7 +26,7 @@ is_relevant_path() {
       | supabase/tests/12u_* | supabase/tests/12v_* | supabase/tests/12w_* \
       | supabase/tests/12x_* | supabase/tests/12y_* | supabase/tests/12z* \
       | supabase/tests/wi004_* | supabase/tests/wi005b_* | supabase/functions/ai-sommelier/* \
-      | supabase/tests/wi008* | supabase/tests/wi010_* | supabase/tests/wi01[1-9]* | supabase/tests/wi020* \
+      | supabase/tests/wi008* | supabase/tests/wi010_* | supabase/tests/wi01[1-9]* | supabase/tests/wi020* | supabase/tests/wi021* \
       | supabase/tests/wiporte01_* | supabase/tests/wipay0* \
       | tools/company-brain/* \
       | frontend-next/src/lib/autenticita/* \

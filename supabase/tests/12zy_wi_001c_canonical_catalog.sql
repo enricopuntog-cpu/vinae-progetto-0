@@ -107,13 +107,16 @@ begin
     --   conferma indipendente del curatore, registrazione del sostegno); il riesame cambia firma (4 argomenti, cursore) senza cambiare numero
     -- WI-EXECUTION-18 B: +5 definer interne senza EXECUTE (validazione e lettura della composizione dei vitigni, riscontro per la ricerca, vitalità della rivendicazione)
     -- WI-EXECUTION-19 A: +5 definer interne senza EXECUTE (dichiarazione corrente della variante, arricchimento dopo la decisione, firma, equivalenza e conflitto delle composizioni)
-    and (select count(*) from pg_proc p where p.pronamespace = 'catalog'::regnamespace and p.prosecdef) = 58
+    -- WI-PARTNER-RELEASE-01 A: +3 definer (una interna senza EXECUTE, due letture del curatore); B: +5 (due porte del caricatore, tre del curatore)
+    and (select count(*) from pg_proc p where p.pronamespace = 'catalog'::regnamespace and p.prosecdef) = 66
     and (select count(*) from catalog.surface_audit() where kind = 'internal' and fn in
           ('catalog.contribution_submissions_removed()', 'catalog.minimize_decided_submissions(text)') and ok) = 2
-    and (select count(*) from catalog.surface_audit() where kind = 'curator_door') = 27
+    -- WI-PARTNER-RELEASE-01 B: +3 porte del curatore (autorizzazione tecnica, revoca, decisione di ripristino di una consegna)
+    and (select count(*) from catalog.surface_audit() where kind = 'curator_door') = 30
     and (select array_agg(fn order by fn) from catalog.surface_audit() where kind = 'curator_report')
         -- WI-015B: terzo rapporto, il riepilogo dell'aggiornamento LWIN
-        = array['catalog.lwin_native_conflicts(integer)', 'catalog.promotion_simulation(text,text,integer)', 'catalog.source_proposals_unauthorized_list(integer)', 'catalog.update_summary()'],
+        -- WI-PARTNER-RELEASE-01 A: +2 letture booleane del sostegno della gradazione (eseguibili dal curatore)
+        = array['catalog.lwin_native_conflicts(integer)', 'catalog.promotion_simulation(text,text,integer)', 'catalog.source_alcohol_claim_live(bigint)', 'catalog.source_alcohol_record_supports(bigint,uuid,numeric)', 'catalog.source_proposals_unauthorized_list(integer)', 'catalog.update_summary()'],
     (select string_agg(fn || ': ' || why, ' | ') from catalog.surface_audit() where not ok));
   perform pg_temp.rec('A04', 'nessuna funzione del catalogo con EXECUTE a PUBLIC (le funzioni WI-001C non nascono eseguibili da PUBLIC)',
     not exists (select 1 from pg_proc p where p.pronamespace = 'catalog'::regnamespace
@@ -1163,6 +1166,19 @@ begin
     perform catalog.source_revoke('SINT-Q08', 'prova Q08', 'qa');
     reset role;
   end;
+  -- WI-PARTNER-RELEASE-01 B: le tre porte del curatore delle consegne lasciano il proprio evento (consegna eseguita dal proprietario, che le porte non limitano)
+  declare v_pr uuid;
+  begin
+    insert into catalog.sources (code, name, authorization_status, trust_tier, license, attribution_text) values ('PARTNER-Q08', 'Casa Q08', 'authorized', 3, 'licenza di prova', 'attribuzione');
+    perform catalog.partner_import_authorize('PARTNER-Q08', now() + interval '2 days', 'prova Q08 della porta tecnica', 'qa');
+    v_pr := (catalog.begin_import_run('PARTNER-Q08', repeat('c', 64), 'q08p.csv', 1, 'qa') ->> 'run_id')::uuid;
+    perform catalog.stage_source_records(v_pr, jsonb_build_array(jsonb_build_object(
+      'external_id', 'Q08P-1', 'status', 'active', 'scope', 'wine', 'country', 'Italy',
+      'payload', jsonb_build_object('producer', jsonb_build_object('name', 'Casa Q08'), 'wine', jsonb_build_object('name', 'Vino Q08P')), 'raw', '{}'::jsonb, 'content_hash', md5('q08p') || md5('q08px'))));
+    perform catalog.partner_import_finish(v_pr, 1, '{"data_rows":1,"partner_catalog_date":"2026-01-01"}');
+    perform catalog.partner_delivery_restore_authorize('PARTNER-Q08', v_pr, repeat('a', 64), 'prova Q08 del ripristino', 'qa');
+    perform catalog.partner_import_revoke('PARTNER-Q08', 'prova Q08 della revoca tecnica', 'qa');
+  end;
   perform pg_temp.rec('Q08', 'FIX-02: OGNI porta del curatore ricavata dal catalogo ha lasciato almeno un evento proprio (stessa azione), con attore e login; nessun elenco fisso, nessun conteggio complessivo di tipi di evento',
     not exists (select 1 from catalog.surface_audit() a
                  where a.kind = 'curator_door'
@@ -1233,8 +1249,8 @@ begin
   perform pg_temp.rec('R07', 'B2: senza EXECUTE al curatore la funzione è «interna» (conforme)',
     exists (select 1 from catalog.surface_audit() a where a.fn like '%zz_bad_door%' and a.kind = 'internal' and a.ok));
   drop function catalog.zz_bad_door();
-  perform pg_temp.rec('R08', 'B2: la superficie torna conforme e le porte del curatore sono 27',
-    not exists (select 1 from catalog.surface_audit() where not ok) and (select count(*) from catalog.surface_audit() where kind = 'curator_door') = 27);
+  perform pg_temp.rec('R08', 'B2: la superficie torna conforme e le porte del curatore sono 30',
+    not exists (select 1 from catalog.surface_audit() where not ok) and (select count(*) from catalog.surface_audit() where kind = 'curator_door') = 30);
 
   -- B3: produttori già fusi --------------------------------------------------------------------------------------------------------
   set local role catalog_curator;

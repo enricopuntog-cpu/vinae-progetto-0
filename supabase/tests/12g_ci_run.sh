@@ -481,6 +481,10 @@ run_grid "wi019a integrità del Living Catalog (WI-EXECUTION-19)" wi019a_integri
 # WI-EXECUTION-19 / Fase B (wi019b): porta del dizionario dei vitigni per l'interprete (stesso dizionario del server), vino collegato con composizione
 run_grid "wi019b dizionario dei vitigni (WI-EXECUTION-19)" wi019b_dizionario.sql 3
 run_grid "wi019c cronologia Sommelier e costo personale (WI-EXECUTION-19)" wi019c_storico_costo.sql 3
+# WI-PARTNER-RELEASE-01 / A (wi021a): sostegno corrente della gradazione su tutte le superfici; B (wi021b): protezione delle consegne dei produttori nel database
+# (autorizzazione tecnica, ordine, ripristino intenzionale legato alla consegna corrente e a quella da applicare, nessun bypass del ruolo caricatore)
+run_grid "wi021a sostegno corrente della gradazione (WI-PARTNER-RELEASE-01)" wi021a_sostegno_gradazione.sql 3
+run_grid "wi021b protezione delle consegne dei produttori (WI-PARTNER-RELEASE-01)" wi021b_consegne_partner.sql 3
 run_grid "wi016 infrastruttura AI" wi016_infrastruttura.sql 3
 wi016_conc="$(E2E_DB_URL="$E2E_DB_URL" bash "$TESTS/wi016_concorrenza.sh")" \
   || { printf '%s\n' "$wi016_conc" | tail -n 40; die "wi016 concorrenza e processi veri: fallita."; }

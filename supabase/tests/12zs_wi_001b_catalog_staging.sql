@@ -146,6 +146,12 @@ begin
                         'catalog.contribution_submissions_removed()', 'catalog.minimize_decided_submissions(text)',
                         -- WI-015B: rapporto di sola lettura dell'aggiornamento LWIN (classe curator_report in surface_audit)
                         'catalog.update_summary()',
+                        -- WI-PARTNER-RELEASE-01 A: sostegno corrente della gradazione (una interna, due letture del curatore)
+                        'catalog.source_record_identifies_wine(bigint,uuid)', 'catalog.source_alcohol_record_supports(bigint,uuid,numeric)', 'catalog.source_alcohol_claim_live(bigint)',
+                        -- WI-PARTNER-RELEASE-01 B: consegne dei produttori (due porte del caricatore, tre del curatore)
+                        'catalog.partner_import_enabled(uuid)', 'catalog.partner_import_finish(uuid,bigint,jsonb)',
+                        'catalog.partner_import_authorize(text,timestamp with time zone,text,text)', 'catalog.partner_import_revoke(text,text,text)',
+                        'catalog.partner_delivery_restore_authorize(text,uuid,text,text,text)',
                         -- WI-EXECUTION-15 C: osservazioni economiche (porta del caricatore, due porte del curatore)
                         'catalog.price_observation_register(text,jsonb)', 'catalog.price_observation_revoke(text,bigint,text)',
                         'catalog.source_purpose_set(text,text,text,boolean,text)'])));
