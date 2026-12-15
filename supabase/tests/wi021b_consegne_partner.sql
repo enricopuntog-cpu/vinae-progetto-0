@@ -408,6 +408,27 @@ begin
     v_res = 'OK' and ms < 120000, v_res || ' ' || round(ms / 1000, 1)::text || ' s');
 end $$;
 
+-- 28. uno storico senza produttori registrati (consegna precedente alla migration, o nessun record con produttore) non spegne i controlli
+insert into catalog.sources (code, name, authorization_status, trust_tier, license, attribution_text) values
+  ('PARTNER-T4', 'Casa T4 sintetica', 'authorized', 3, 'licenza di prova', 'attribuzione'),
+  ('PARTNER-T5', 'Casa T5 sintetica', 'authorized', 3, 'licenza di prova', 'attribuzione');
+select pg_temp.cura($$select catalog.partner_import_authorize('PARTNER-T4', now() + interval '2 days', 'storico senza produttori', 'curatore di prova')$$);
+select pg_temp.cura($$select catalog.partner_import_authorize('PARTNER-T5', now() + interval '2 days', 'storico senza produttori', 'curatore di prova')$$);
+insert into fx select 'r28a', pg_temp.consegna('PARTNER-T5', pg_temp.dl('D', 'Casa Duplicata', 2, 1), '2026-06-01');
+insert into fx select 'r28b', pg_temp.consegna('PARTNER-T4', pg_temp.dl('E', 'Altra Casa', 2, 1), '2026-06-01');
+-- lo storico di T4 perde i produttori (come una consegna applicata prima della registrazione dei produttori)
+set local session_replication_role = replica;  -- il tentativo chiuso non si modifica: lo storico si altera solo per simulare una consegna antica
+update catalog.import_runs set counts = jsonb_set(counts, '{partner_delivery,producers}', '[]'::jsonb)
+ where id = pg_temp.corrente('PARTNER-T4');
+set local session_replication_role = origin;
+insert into fx select 'r28c', pg_temp.consegna('PARTNER-T4', pg_temp.dl('F', 'Casa Nuova', 2, 1), '2026-07-01');
+insert into fx select 'r28d', pg_temp.consegna('PARTNER-T4', pg_temp.dl('G', 'Casa Duplicata', 2, 1), '2026-07-02');
+select pg_temp.rec(28, 'storico senza produttori: il produttore nuovo richiede comunque la decisione e la casa già sotto un''altra fonte è rifiutata (non derogabile)',
+  (select v from fx where k = 'r28a') = 'OK' and (select v from fx where k = 'r28b') = 'OK'
+  and pg_temp.vuoto((select v from fx where k = 'r28c'), 'produttore_nuovo_nella_fonte')
+  and pg_temp.vuoto((select v from fx where k = 'r28d'), 'identita_produttore_ambigua'),
+  'c=' || left((select v from fx where k = 'r28c'), 120) || ' d=' || left((select v from fx where k = 'r28d'), 120));
+
 select id, descrizione, passed, detail from esiti order by id;
 
 rollback;

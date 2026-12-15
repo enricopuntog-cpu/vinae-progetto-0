@@ -20,7 +20,7 @@ import { readLedger, recordRequest, withLock } from './ledger.mjs';
 import { DeliveryRefused, deliveryContentDigest, validCatalogDate } from './delivery-order.mjs';
 import { stagingUrlFromEnv, assertIsolatedBench } from './staging-guard.mjs';
 import { assertCloudAuthorized, CLOUD_ENABLE_ENV } from '../lib/cloud-target.mjs';
-import { assertCloudSession, assertLoaderPrivileges } from '../lib/cloud-guards.mjs';
+import { assertCloudSession, assertLoaderPrivileges, applySessionLimits } from '../lib/cloud-guards.mjs';
 
 /** Tetto di una consegna sul percorso cloud: oltre, il percorso non ha il controllo del WAL del caricatore LWIN (vedi CLOUD_IMPORT_RUNBOOK). */
 export const PARTNER_CLOUD_MAX_ROWS = 20000;
@@ -295,7 +295,8 @@ export async function runCli(argv, deps) {
         cloudTarget = assertCloudAuthorized({ url: env.CATALOG_DATABASE_URL ?? null, env,
           flags: { cloud: true, targetRef: arg('target-ref'), allowProduction: has('allow-production'), databaseUrlOnCommandLine: has('database-url') } });
       } catch (e) {
-        return out(2, { esito: 'rifiutato', motivo: String(e?.message ?? e).replace(/\s+/g, ' ').slice(0, 200), disattivato_di_default: env[CLOUD_ENABLE_ENV] === undefined });
+        // nessuna cifra nel motivo: un URL malformato non deve rimandare indietro pezzi di sé (porta, host) nell'esito
+        return out(2, { esito: 'rifiutato', motivo: String(e?.message ?? e).replace(/\d{2,}/g, '#').replace(/\s+/g, ' ').slice(0, 200), disattivato_di_default: env[CLOUD_ENABLE_ENV] === undefined });
       }
       const db = await deps.connectCloud(env.CATALOG_DATABASE_URL, { role: 'catalog_loader', caFile: arg('ca-file') });
       try {
@@ -303,11 +304,18 @@ export async function runCli(argv, deps) {
         await assertCloudSession(q, { kind: cloudTarget.kind, clientTlsVerified: db.clientTlsVerified === true, preRoleSsl: db.preRoleSsl ?? null,
           expectedLogin: cloudTarget.kind === 'pooler' ? cloudTarget.user.slice(0, -(cloudTarget.ref.length + 1)) : null });
         await assertLoaderPrivileges(q);
+        // il controllo generico guarda finish_import_run: la porta delle consegne Partner va verificata a parte (migration WI-PARTNER-RELEASE-01 B applicata e eseguibile)
+        const door = await q("select coalesce(has_function_privilege('catalog_loader', to_regprocedure('catalog.partner_import_finish(uuid,bigint,jsonb)'), 'EXECUTE'), false) as can_finish_partner", []);
+        if (door.rows?.[0]?.can_finish_partner !== true) throw new Error('la porta di chiusura delle consegne dei produttori non è disponibile per il caricatore: migration non applicata');
+        await applySessionLimits(db, { statementTimeoutMs: 120_000, lockTimeoutMs: 30_000, idleTxTimeoutMs: 60_000 });
         const sourceCode = loaded.manifest.source_code;
         const res = await stageToDatabase(db, { sourceCode, snapshot: { dir: target, manifest: loaded.manifest }, coverage: coverageForManifest(loaded.manifest),
           parserVersion: loaded.manifest.parser_version, rows: loaded.prepared.rows, expectedRows: loaded.prepared.rows.length,
           allowMassRemoval: has('allow-mass-removal'), takeover: false, partner: { catalogDate: loaded.manifest.partner_delivery?.catalog_date ?? null } });
-        out(0, { esito: 'staging_cloud', destinazione: { tipo: cloudTarget.kind, produzione: cloudTarget.production }, ...res, pubblicazione: 'nessuna', promozione: 'nessuna' });
+        // solo conteggi e codici: l'esito della porta contiene anche i nomi dei produttori e la decisione (dati coperti da licenza): non escono
+        const { result, ...head } = res;
+        const counts = Object.fromEntries(Object.entries(result ?? {}).filter(([, v]) => typeof v === 'number' || typeof v === 'boolean'));
+        out(0, { esito: 'staging_cloud', destinazione: { tipo: cloudTarget.kind, produzione: cloudTarget.production }, ...head, risultato: counts, pubblicazione: 'nessuna', promozione: 'nessuna' });
       } catch (e) {
         if (e instanceof Exit) throw e;
         if (e instanceof DeliveryRefused) out(2, { esito: 'rifiutato', motivo: 'ordine_consegne', ...e.detail });

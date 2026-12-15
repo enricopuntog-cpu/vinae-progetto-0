@@ -29,18 +29,22 @@ const goodSession = {
 const goodAudit = { login_found: true, login_can_login: true, login_powers: false, reachable: ['catalog_loader'], powerful: [], admin_over: [], direct_grants: 0, owned_objects: 0, db_create: false, public_create: false, catalog_create: false };
 const goodPrivs = { sr_insert: true, sr_update: true, sr_delete: false, sr_truncate: false, stage_insert: true, sources_insert: false, sources_update: false, canonical_select: false, canonical_insert: false, curator_member: false, public_create: false, can_finish: true };
 
-function cloudDb({ session = goodSession, privs = goodPrivs, refuseTechnical = false } = {}) {
+function cloudDb({ session = goodSession, privs = goodPrivs, refuseTechnical = false, partnerDoor = true } = {}) {
   const st = { calls: [], closed: 0 };
   return Object.assign(st, {
     clientTlsVerified: true,
+    async setLimits(text, params) { st.calls.push({ text, params }); },
     async query(text, params = []) {
       st.calls.push({ text, params });
       if (text.includes('server_version_num')) return { rows: [session] };
+      if (text.includes('can_finish_partner')) return { rows: [{ can_finish_partner: partnerDoor }] };
+      if (text.includes('set_config')) return { rows: [{}] };
       if (text.includes('has_table_privilege')) return { rows: [privs] };
       if (text.includes('pg_auth_members') || text.includes('login_found')) return { rows: [{ audit: goodAudit }] };
       if (text.includes('select catalog.begin_import_run(') && refuseTechnical) throw Object.assign(new Error('catalog: la fonte non ha l\'autorizzazione tecnica all\'import'), { errno: '42501' });
       if (text.includes('select catalog.begin_import_run(')) return { rows: [{ r: { mode: 'import', run_id: '00000000-0000-4000-8000-000000000001', attempt_no: 1 } }] };
       if (text.includes('select catalog.stage_source_records(')) return { rows: [{ r: { received: JSON.parse(params[1]).length } }] };
+      if (text.includes('select catalog.partner_import_finish(')) return { rows: [{ r: { status: 'succeeded', rows: 1, partner_delivery: { producers: ['cantina riservata'] }, decision: { reason: 'riservato' } } }] };
       return { rows: [{ r: {} }] };
     },
     async close() { st.closed += 1; },
@@ -125,6 +129,7 @@ test('sessione non conforme (login con poteri, connessione non cifrata, privileg
     [{ session: { ...goodSession, session_curator: true } }, /catalog_curator/],
     [{ privs: { ...goodPrivs, canonical_insert: true } }, /tabelle canoniche/],
     [{ privs: { ...goodPrivs, sr_delete: true } }, /DELETE/],
+    [{ partnerDoor: false }, /porta di chiusura/],
   ]) {
     const db = cloudDb(opts);
     const r = await runCli(['stage-cloud', snapshot, '--target-ref', REF], make(ENABLED(), db));
@@ -160,6 +165,10 @@ test('percorso conforme (destinazione NON Production): ruolo caricatore, porta p
   assert.equal(db.closed, 1);
   // l'URL con la password non compare nell'esito
   assert.doesNotMatch(JSON.stringify(r.body), /password-sintetica|loader_login/);
+  // l'esito non porta i nomi dei produttori né la decisione: solo conteggi e codici
+  assert.doesNotMatch(JSON.stringify(r.body), /cantina riservata|riservato|partner_delivery|decision/);
+  assert.equal(r.body.risultato.rows, 1);
+  assert.equal(db.calls.some((c) => c.text.includes('set_config')), true, 'timeout di sessione applicati');
 }));
 
 test('il comando `stage` del banco resta locale: l\'ambiente cloud non lo sblocca', () => world(async ({ snapshot, connections, make }) => {

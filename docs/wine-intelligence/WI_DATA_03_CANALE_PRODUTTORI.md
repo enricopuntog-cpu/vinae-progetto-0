@@ -201,6 +201,9 @@ Limiti dichiarati:
 
 - la data del catalogo è quella che l'operatore riporta, non è firmata; per togliere singoli vini serve un file completo che non li
   contiene; una composizione senza annata («non millesimato») vale per il vino;
+- **confine di fiducia**: la protezione è contro l'errore del CLI e contro un chiamante diretto che non passa dalla porta, **non** contro un caricatore
+  ostile con autorizzazione tecnica valida: l'impronta del singolo record (`content_hash`) e la data del catalogo le fornisce il chiamante e la tabella
+  di staging è scrivibile dal caricatore; il database non ricalcola l'impronta dal payload. La chiusura è rifiutata se la transazione non è in READ COMMITTED;
 - la protezione vale per un accesso che raggiunge soltanto il ruolo caricatore (login dedicato, verificato dal percorso cloud);
   il proprietario delle funzioni e i ruoli amministrativi di Supabase non sono vincolati dal trigger (sono fuori dal perimetro del caricatore);
 - le difese per impronta non vedono un file vecchio se nel frattempo cambiano le impronte (colonne autorizzate, `column_map`, testo
@@ -264,7 +267,9 @@ Restano, per aprire davvero il percorso, decisioni che non sono tecniche (servon
 2. per ogni produttore: liberatoria firmata, fonte registrata da una persona (`insert` della §4, porta 3), autorizzazione tecnica con scadenza (porta 4);
 3. un login dedicato `catalog_loader` per il percorso cloud, creato e inserito dal founder (nessun agente lo crea né lo legge), e l'approvazione
    di Production con un riferimento scritto;
-4. il piano di ritorno: revoca tecnica (`import-revoke`) e, per i dati già in staging, ritiro per assenza con un file completo.
+4. verifiche da fare **dopo** la distribuzione, in sola lettura: ACL e trigger delle funzioni nuove sul remoto, che `catalog_loader` (e il login dedicato) non possa
+   impostare `session_replication_role` (metadati `pg_parameter_acl`), ledger 201 riletto e confrontato con le migration su `origin/main`, impronta LWIN invariata;
+5. il piano di ritorno: revoca tecnica (`import-revoke`) e, per i dati già in staging, ritiro per assenza con un file completo.
 
 Fino ad allora: nessuna fonte Partner è registrata in Production e nessun dato di un produttore la raggiunge.
 

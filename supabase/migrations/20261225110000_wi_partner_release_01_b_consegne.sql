@@ -11,7 +11,7 @@
 --      porte del curatore `partner_import_authorize` / `partner_import_revoke` (evento di audit, scadenza massima 90 giorni,
 --      l'ultimo evento decide). Senza autorizzazione tecnica valida un tentativo Partner non nasce e non si chiude.
 --   2. PORTA DI CHIUSURA `catalog.partner_import_finish`, l'UNICO modo di chiudere con successo un tentativo Partner: ricalcola
---      dallo staging (non da ciò che dichiara il chiamante) l'impronta di contenuto della consegna e i produttori, confronta
+--      dallo staging (non dal riepilogo del chiamante) l'impronta di contenuto della consegna e i produttori, confronta
 --      con lo storico delle consegne applicate (`import_runs.counts -> 'partner_delivery'`, scritto solo da questa porta), e
 --      rifiuta (errcode VD001) ciò che non è ordinato: data del catalogo assente/precedente, stesso giorno con contenuto
 --      diverso, contenuto già superato, record che tornano a valori precedenti, ritirati che ricompaiono, produttore nuovo.
@@ -26,6 +26,12 @@
 --      (il caricatore) di scrivere record/eventi di una fonte Partner o di chiudere con successo un suo tentativo, e di
 --      iniziare un tentativo senza autorizzazione tecnica. `finish_import_run` per le altre fonti (LWIN compresa) non cambia:
 --      i trigger riconoscono la fonte Partner dal codice `PARTNER-%` e per le altre fonti non fanno nulla.
+--
+-- CONFINE DI FIDUCIA (dichiarato): le difese proteggono dall'errore del CLI e da un chiamante diretto che non conosce la porta, non
+-- da un caricatore ostile con autorizzazione tecnica valida: il `content_hash` e la data del catalogo li fornisce il chiamante e
+-- `import_stage` è scrivibile dal caricatore. Un'impronta incoerente col payload non si rifiuta qui (nessun ricalcolo del payload).
+-- La chiusura è rifiutata se la transazione non è in READ COMMITTED: le letture sulle altre fonti devono vedere ciò che un'altra
+-- chiusura ha già confermato dopo l'attesa del lock di dominio.
 --
 -- Non cambia: la promozione LWIN e la sua impronta (`64e038526a78f44070a54498fd0ff607`: nessuna delle funzioni dell'elenco,
 -- nessun trigger sulle tabelle del catalogo). I nuovi trigger stanno su `source_records`, `source_record_events`,
@@ -197,6 +203,9 @@ begin
   if jsonb_typeof(v_sum) is distinct from 'object' then
     raise exception 'catalog: riepilogo non valido' using errcode = '22023';
   end if;
+  if current_setting('transaction_isolation') <> 'read committed' then
+    raise exception 'catalog: la chiusura di una consegna richiede l''isolamento READ COMMITTED' using errcode = '25001';
+  end if;
   select source_id into v_source from catalog.import_runs where id = p_run_id;
   if v_source is null then
     raise exception 'catalog: tentativo di import non in corso' using errcode = '55000';
@@ -248,7 +257,9 @@ begin
   -- storico delle consegne già applicate a questa fonte
   select r.id, r.counts -> 'partner_delivery' into v_cur_run, v_cur
     from catalog.import_runs r where r.source_id = v_source and r.status = 'succeeded' order by r.seq desc limit 1;
-  select coalesce(array_agg(distinct e), '{}'), coalesce(bool_or(r.counts #> '{partner_delivery,producers}' is not null), false)
+  -- e is not null: una consegna senza produttori registrati (storico precedente, o nessun produttore nei record) darebbe un NULL nell'array e
+  -- spegnerebbe in silenzio `p = any (v_prev)` (NULL, mai vero né falso) e quindi i controlli di identità e di produttore nuovo
+  select coalesce(array_agg(distinct e) filter (where e is not null), '{}'), coalesce(bool_or(r.counts #> '{partner_delivery,producers}' is not null), false)
     into v_prev, v_prev_known
     from catalog.import_runs r
     left join lateral jsonb_array_elements_text(coalesce(r.counts #> '{partner_delivery,producers}', '[]'::jsonb)) e on true

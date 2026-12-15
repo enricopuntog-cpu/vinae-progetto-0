@@ -8,10 +8,10 @@ set -euo pipefail
 
 die() { echo "ERRORE: $*" >&2; exit "${2:-1}"; }
 [ -n "${E2E_DB_URL:-}" ] || die "E2E_DB_URL mancante." 2
-case "$E2E_DB_URL" in
-  *@127.0.0.1:*|*@localhost:*) ;;
-  *) die "solo destinazioni loopback." 2 ;;
-esac
+# l'host si estrae dopo l'ultima «@» dell'autorità e deve essere esattamente loopback; nessun parametro di connessione nell'URL
+case "$E2E_DB_URL" in *\?*) die "l'URL non deve avere parametri." 2 ;; esac
+_auth="${E2E_DB_URL#*://}"; _auth="${_auth%%/*}"; _host="${_auth##*@}"; _host="${_host%%:*}"
+case "$_host" in 127.0.0.1|localhost) ;; *) die "solo destinazioni loopback." 2 ;; esac
 PSQL=(psql "$E2E_DB_URL" -X -q -v ON_ERROR_STOP=1 --no-psqlrc)
 sql() { "${PSQL[@]}" -At -c "$1"; }
 
@@ -157,6 +157,17 @@ select catalog.begin_import_run('PARTNER-CC1', md5('c' || clock_timestamp()::tex
 SQL
 )"
 check "S3 dopo la revoca nessun nuovo tentativo si apre" "$(echo "$rif" | grep -qi 'autorizz' && echo true || echo false)" "$(echo "$rif" | head -c 200)"
+
+# =============== S4: la porta non si fida di un'istantanea più vecchia dell'attesa sul lock ===============================
+run_rr="$(prepara PARTNER-CC2 CC2-9 'Casa Isolamento')"
+rr="$("${PSQL[@]}" -At 2>&1 <<SQL || true
+begin isolation level repeatable read;
+set local role catalog_loader;
+select catalog.partner_import_finish('$run_rr'::uuid, 1, '{"data_rows":1}'::jsonb);
+rollback;
+SQL
+)"
+check "S4 la chiusura in isolamento REPEATABLE READ è rifiutata (le letture sulle altre fonti sarebbero vecchie)" "$(echo "$rr" | grep -qi 'isolamento' && echo true || echo false)" "$(echo "$rr" | head -c 200)"
 
 echo "wi021b concorrenza: $pass superati, $fail falliti"
 [ "$fail" = "0" ] || exit 1

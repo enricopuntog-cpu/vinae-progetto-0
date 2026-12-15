@@ -48,7 +48,8 @@ returns boolean language sql stable security definer set search_path = '' as $$
        -- un identificativo nato senza proposta (decisione diretta) non ha altro nome di riferimento
        and (nullif(i.evidence ->> 'contribution_id', '') is null
             or public.vini_normalizza((r.payload #>> '{producer,name}') || ' ' || (r.payload #>> '{wine,name}'))
-               = (select k.identity_key from catalog.contributions k where k.id = (i.evidence ->> 'contribution_id')::bigint)));
+               = (select k.identity_key from catalog.contributions k
+                   where k.id = case when i.evidence ->> 'contribution_id' similar to '[0-9]{1,18}' then (i.evidence ->> 'contribution_id')::bigint end)));
 $$;
 
 -- [2] il record di fonte sostiene ORA questo valore per questa annata
