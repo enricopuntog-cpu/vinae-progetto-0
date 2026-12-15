@@ -19,6 +19,11 @@ import { loadPartnerProfile, readDelivery, releaseExpired, assertPartnerSourceAu
 import { readLedger, recordRequest, withLock } from './ledger.mjs';
 import { DeliveryRefused, deliveryContentDigest, validCatalogDate } from './delivery-order.mjs';
 import { stagingUrlFromEnv, assertIsolatedBench } from './staging-guard.mjs';
+import { assertCloudAuthorized, CLOUD_ENABLE_ENV } from '../lib/cloud-target.mjs';
+import { assertCloudSession, assertLoaderPrivileges } from '../lib/cloud-guards.mjs';
+
+/** Tetto di una consegna sul percorso cloud: oltre, il percorso non ha il controllo del WAL del caricatore LWIN (vedi CLOUD_IMPORT_RUNBOOK). */
+export const PARTNER_CLOUD_MAX_ROWS = 20000;
 
 class Exit extends Error {
   constructor(code, body) {
@@ -274,7 +279,43 @@ export async function runCli(argv, deps) {
       } finally {
         await db.close();
       }
-    } else out(2, { esito: 'rifiutato', motivo: 'comando non riconosciuto (fetch partner|elid|bcl, inspect, measure, benchmark, stage, restore, import-authorize, import-revoke)' });
+    } else if (command === 'stage-cloud' && target) {
+      // PERCORSO CLOUD DELLE CONSEGNE DEI PRODUTTORI — DISABILITATO DI DEFAULT. Distinto da `stage` (che resta solo banco isolato): stesse
+      // condizioni dell'import cloud del caricatore LWIN (cloud-target.mjs) e in più: solo file di un produttore, nessuna conferma di
+      // ripristino, ruolo caricatore, login dedicato. L'ammissione tecnica, l'ordine e l'identità sono del DATABASE (partner_import_finish).
+      if (has('confirm-over') || has('reason')) out(2, { esito: 'rifiutato', motivo: 'ordine_consegne', cause: ['conferma_fuori_dal_percorso_ordinario'] });
+      const loaded = loadSnapshot(target);
+      const partner = loaded.manifest.source_kind === 'partner_file' ? loaded.manifest.partner : null;
+      if (!partner) out(2, { esito: 'rifiutato', motivo: 'il percorso cloud riguarda le sole consegne dei produttori' });
+      if (releaseExpired(partner.release, deps.now())) out(2, { esito: 'rifiutato', motivo: 'liberatoria scaduta: nessuna scrittura' });
+      if (loaded.prepared.rows.length > PARTNER_CLOUD_MAX_ROWS) out(2, { esito: 'rifiutato', motivo: `consegna oltre ${PARTNER_CLOUD_MAX_ROWS} record: il percorso cloud non ha il controllo del WAL` });
+      const env = deps.env ?? {};
+      let cloudTarget;
+      try {
+        cloudTarget = assertCloudAuthorized({ url: env.CATALOG_DATABASE_URL ?? null, env,
+          flags: { cloud: true, targetRef: arg('target-ref'), allowProduction: has('allow-production'), databaseUrlOnCommandLine: has('database-url') } });
+      } catch (e) {
+        return out(2, { esito: 'rifiutato', motivo: String(e?.message ?? e).replace(/\s+/g, ' ').slice(0, 200), disattivato_di_default: env[CLOUD_ENABLE_ENV] === undefined });
+      }
+      const db = await deps.connectCloud(env.CATALOG_DATABASE_URL, { role: 'catalog_loader', caFile: arg('ca-file') });
+      try {
+        const q = (t, p) => db.query(t, p);
+        await assertCloudSession(q, { kind: cloudTarget.kind, clientTlsVerified: db.clientTlsVerified === true, preRoleSsl: db.preRoleSsl ?? null,
+          expectedLogin: cloudTarget.kind === 'pooler' ? cloudTarget.user.slice(0, -(cloudTarget.ref.length + 1)) : null });
+        await assertLoaderPrivileges(q);
+        const sourceCode = loaded.manifest.source_code;
+        const res = await stageToDatabase(db, { sourceCode, snapshot: { dir: target, manifest: loaded.manifest }, coverage: coverageForManifest(loaded.manifest),
+          parserVersion: loaded.manifest.parser_version, rows: loaded.prepared.rows, expectedRows: loaded.prepared.rows.length,
+          allowMassRemoval: has('allow-mass-removal'), takeover: false, partner: { catalogDate: loaded.manifest.partner_delivery?.catalog_date ?? null } });
+        out(0, { esito: 'staging_cloud', destinazione: { tipo: cloudTarget.kind, produzione: cloudTarget.production }, ...res, pubblicazione: 'nessuna', promozione: 'nessuna' });
+      } catch (e) {
+        if (e instanceof Exit) throw e;
+        if (e instanceof DeliveryRefused) out(2, { esito: 'rifiutato', motivo: 'ordine_consegne', ...e.detail });
+        out(2, { esito: 'rifiutato', motivo: String(e?.message ?? e).replace(/\s+/g, ' ').slice(0, 200) });
+      } finally {
+        await db.close();
+      }
+    } else out(2, { esito: 'rifiutato', motivo: 'comando non riconosciuto (fetch partner|elid|bcl, inspect, measure, benchmark, stage, restore, import-authorize, import-revoke, stage-cloud)' });
   } catch (e) {
     if (e instanceof Exit) return { code: e.code, body: e.body };
     if (e instanceof AcquisitionStop) return { code: 1, body: { esito: 'fermata', motivo: e.reason, ...e.detail } };

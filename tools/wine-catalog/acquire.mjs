@@ -14,6 +14,9 @@
 //        (ruolo curatore: decisione motivata, legata alla consegna corrente e a QUESTO contenuto, a uso singolo, 12 ore; poi si lancia stage senza opzioni)
 //   VINEA_STAGING_DB_URL=<locale> bun tools/wine-catalog/acquire.mjs import-authorize|import-revoke <PARTNER-…> [--until <data ISO, max 90 giorni>] --reason "<motivo>" --actor "<chi decide>"
 //        (autorizzazione TECNICA dell'import, distinta dall'autorizzazione legale della fonte)
+//   CATALOG_DATABASE_URL=… CATALOG_CLOUD_IMPORT=enabled bun tools/wine-catalog/acquire.mjs stage-cloud <cartella snapshot> --target-ref <ref> [--allow-production] [--ca-file <CA>]
+//        (percorso cloud, DISABILITATO di default: stesse condizioni di lwin-load.mjs; solo file di un produttore, max 20.000 record; su Production serve anche
+//         CATALOG_PRODUCTION_APPROVAL, che nessun agente imposta. Vedi docs/wine-intelligence/WI_DATA_03_CANALE_PRODUTTORI.md §9)
 //
 // `fetch` scrive SOLO sul disco privato (fuori dal repository). `inspect` e `measure` non scrivono database. `stage` scrive lo
 // staging di un database LOCALE e ISOLATO (URL solo da ambiente; la guardia verifica anche che non ci siano utenti reali).
@@ -30,6 +33,14 @@ const deps = {
   async connectLocal(url, opts) {
     const { connectLocal } = await import('./lib/db-bun.mjs');
     return connectLocal(url, opts);
+  },
+  // percorso cloud (stage-cloud): TLS verificato (verify-full) con la CA da variabile o file, ruolo caricatore; mai raggiunto senza i controlli di cloud-target
+  async connectCloud(url, { role, caFile }) {
+    const { connectCloud } = await import('./lib/db-bun.mjs');
+    const { loadCaPem } = await import('./lib/cloud-tls.mjs');
+    const { readFileSync } = await import('node:fs');
+    const caPem = loadCaPem({ caFile: caFile ?? null, envPem: process.env.CATALOG_DB_CA_PEM ?? null, readFile: (p) => readFileSync(p, 'utf8') });
+    return connectCloud(url, { role, caPem });
   },
   // connessione con l'utente dell'URL, SOLO per la verifica del banco (lettura): mai per scrivere
   async connectAdmin(url) {
