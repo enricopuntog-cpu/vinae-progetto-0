@@ -485,6 +485,11 @@ run_grid "wi019c cronologia Sommelier e costo personale (WI-EXECUTION-19)" wi019
 # (autorizzazione tecnica, ordine, ripristino intenzionale legato alla consegna corrente e a quella da applicare, nessun bypass del ruolo caricatore)
 run_grid "wi021a sostegno corrente della gradazione (WI-PARTNER-RELEASE-01)" wi021a_sostegno_gradazione.sql 3
 run_grid "wi021b protezione delle consegne dei produttori (WI-PARTNER-RELEASE-01)" wi021b_consegne_partner.sql 3
+# concorrenza vera: sessioni psql distinte (chiusure simultanee con lo stesso produttore, due tentativi sulla stessa fonte, revoca durante la chiusura)
+wi021b_conc="$(E2E_DB_URL="$E2E_DB_URL" bash "$TESTS/wi021b_concorrenza.sh")" \
+  || { printf '%s\n' "$wi021b_conc" | tail -n 40; die "wi021b concorrenza delle consegne dei produttori: fallita."; }
+printf '%s\n' "$wi021b_conc" | tail -n 12
+summary "- wi021b concorrenza delle consegne dei produttori: ok"
 run_grid "wi016 infrastruttura AI" wi016_infrastruttura.sql 3
 wi016_conc="$(E2E_DB_URL="$E2E_DB_URL" bash "$TESTS/wi016_concorrenza.sh")" \
   || { printf '%s\n' "$wi016_conc" | tail -n 40; die "wi016 concorrenza e processi veri: fallita."; }

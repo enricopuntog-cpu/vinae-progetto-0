@@ -215,6 +215,10 @@ begin
     raise exception 'catalog: importazione tecnica non autorizzata per la fonte (o autorizzazione scaduta o revocata)' using errcode = '42501';
   end if;
 
+  -- identità del produttore TRA fonti: due consegne di fonti diverse che chiudono insieme non si vedono finché una non ha confermato; il lock di dominio
+  -- le serializza (preso dopo quello della fonte e della riga, in un solo ordine: nessun altro percorso lo prende prima di quelli)
+  perform pg_advisory_xact_lock(hashtext('catalog.partner-identita'));
+
   -- data del catalogo dichiarata dal produttore (prova dell'ordine); assente = null, malformata = errore dell'operatore
   v_date := v_sum ->> 'partner_catalog_date';
   if v_date is not null then
